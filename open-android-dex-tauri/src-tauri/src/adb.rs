@@ -2788,6 +2788,10 @@ pub fn adb_start_launcher(
         "── launcher deployed in {}ms ──",
         deploy_started.elapsed().as_millis()
     );
+    // The desktop on this computer's other monitors too, now that the launcher
+    // they show is up; and back on those already open, which the force-stop
+    // above emptied (screens.rs).
+    crate::screens::open(&app, &serial);
 
     Ok(started_out)
 }

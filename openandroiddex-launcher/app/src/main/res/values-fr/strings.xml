@@ -1283,4 +1283,5 @@ Si vous la désactivez plus tard, Android forcera la fermeture de Linux et le bu
     <string name="pr_easy_title">Activer l\'Accès facile ?</string>
     <string name="pr_easy_body">Un ordinateur autorisé peut alors voir l\'écran de ce téléphone à tout moment, sans personne devant ce téléphone, même quand ce téléphone est verrouillé. Android n\'affiche d\'abord aucune question sur ce téléphone et montre toujours un signe pendant le partage de l\'écran. Avec le contrôle activé, l\'ordinateur peut aussi toucher l\'écran et taper du texte sur ce téléphone. Seuls les ordinateurs autorisés avec le code affiché sur ce téléphone peuvent se connecter. L\'Accès facile peut être désactivé ici à tout moment.</string>
     <string name="pr_easy_yes">Activer</string>
+    <string name="cap_move_to_screen">Déplacer vers l\'écran %1$d</string>
 </resources>

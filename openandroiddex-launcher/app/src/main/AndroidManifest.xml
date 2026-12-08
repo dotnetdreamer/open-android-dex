@@ -228,6 +228,26 @@
             </intent-filter>
         </activity>
 
+        <!-- Another screen of the desktop: the computer starts one on each display it
+             makes past the first, one per monitor (ScreenActivity). Started by explicit
+             component from the computer's shell, so exported and with no filter.
+
+             Standard, under an affinity of its own: the computer starts it with
+             NEW_TASK | MULTIPLE_TASK, a task of its own per display, and nothing
+             started from the first screen can join one of these tasks or the other way
+             round. Out of Recents, like the desktop it is part of. The config changes
+             are LauncherActivity's, for the same reason (a density change rebuilds the
+             views in place). -->
+        <activity
+            android:name=".ScreenActivity"
+            android:exported="true"
+            android:launchMode="standard"
+            android:taskAffinity="com.ccrstech.openandroiddex.launcher.screen"
+            android:excludeFromRecents="true"
+            android:resizeableActivity="true"
+            android:stateNotNeeded="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|keyboard|keyboardHidden|navigation|uiMode" />
+
         <!-- The app's icon, on the phone's home screen and in any other display's
              launcher. It opens the desktop as LauncherActivity's own entry did, and
              leaves one already running on a display of its own where it is rather

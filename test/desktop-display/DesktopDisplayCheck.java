@@ -44,6 +44,12 @@ public final class DesktopDisplayCheck {
         return DesktopDisplay.pick(Arrays.asList(tasks), DESKTOP, lastSeen);
     }
 
+    private static final String SCREEN = L + "/" + L + ".ScreenActivity";
+
+    private static boolean screen(int display, DesktopDisplay.Task... tasks) {
+        return DesktopDisplay.isScreen(Arrays.asList(tasks), display, DESKTOP, SCREEN);
+    }
+
     public static void main(String[] args) {
         check("the desktop's own display, past a window on it and the other display's app",
                 pick(-1, task(13, CALCULATOR, CALCULATOR), task(13, DESKTOP, DESKTOP),
@@ -67,6 +73,24 @@ public final class DesktopDisplayCheck {
                 pick(13, task(13, CALCULATOR, CALCULATOR), task(15, CLOCK, CLOCK)), 13);
         check(".and no desktop once that display is empty, not the other display's app",
                 pick(13, task(15, CLOCK, CLOCK), task(0, HOME, HOME)), -1);
+
+        // A computer with more than one monitor: the desktop on 13, another screen of it
+        // on 15 (ScreenActivity), the Clock on a third display of another app's, 17.
+        DesktopDisplay.Task[] multi = {
+                task(13, CALCULATOR, CALCULATOR), task(13, DESKTOP, DESKTOP),
+                task(15, SCREEN, SCREEN), task(15, CLOCK, CLOCK),
+                task(17, CLOCK, CLOCK), task(0, HOME, HOME), task(0, DESKTOP, DESKTOP)};
+        check("TODISPLAY: the desktop's own display is a screen of the desktop",
+                screen(13, multi) ? 1 : 0, 1);
+        check(".and so is another screen of it", screen(15, multi) ? 1 : 0, 1);
+        check(".but not another app's display", screen(17, multi) ? 1 : 0, 0);
+        check(".nor the phone's own screen, with the desktop drawn there",
+                screen(0, multi) ? 1 : 0, 0);
+        check(".nor a display with nothing on it", screen(21, multi) ? 1 : 0, 0);
+        check(".and the screen activity under another app's on top of its task counts",
+                screen(15, task(15, PERMISSION, SCREEN)) ? 1 : 0, 1);
+        check("DESKTOP is still the first screen, not another screen of it",
+                pick(-1, task(15, SCREEN, SCREEN), task(13, DESKTOP, DESKTOP)), 13);
 
         System.out.println("done " + failed);
     }

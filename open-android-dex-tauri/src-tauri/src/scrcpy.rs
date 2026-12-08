@@ -143,6 +143,14 @@ pub struct MirrorOptions {
     pub app_id: Option<String>,
     #[serde(skip)]
     pub icon_dir: Option<std::path::PathBuf>,
+    /// Another screen of a desktop, on a computer with more than one monitor
+    /// (screens.rs): its number, 2 and up, or 0 for every other session. It is
+    /// a display of the desktop's own and a window of its own, and nothing else
+    /// of the desktop's: no sound, no enforcer, no clipboard, no game
+    /// controllers, no reconnect of its own, its size and place worked out by
+    /// screens.rs. Never sent by the frontend.
+    #[serde(skip)]
+    pub screen: u32,
 }
 
 fn default_true() -> bool {
@@ -151,19 +159,30 @@ fn default_true() -> bool {
 
 impl MirrorOptions {
     /// One session per phone screen ("<serial>"), per virtual desktop
-    /// ("<serial>|desktop"), per app window ("<serial>|<package>") — or the
-    /// desktop's audio companion ("<serial>|audio"), which must be branched
-    /// first: it has neither a package nor a display and would otherwise
-    /// collide with the plain phone-screen mirror.
+    /// ("<serial>|desktop") and each other screen of it ("<serial>|screen<n>"),
+    /// per app window ("<serial>|<package>") — or the desktop's audio companion
+    /// ("<serial>|audio"), which must be branched first: it has neither a
+    /// package nor a display and would otherwise collide with the plain
+    /// phone-screen mirror.
     fn session_key(&self) -> String {
         if self.audio_only {
             return format!("{}|audio", self.serial);
+        }
+        if self.screen > 0 {
+            return format!("{}|screen{}", self.serial, self.screen);
         }
         match (&self.app_package, &self.new_display) {
             (Some(pkg), _) => format!("{}|{}", self.serial, pkg),
             (None, Some(_)) => format!("{}|desktop", self.serial),
             (None, None) => self.serial.clone(),
         }
+    }
+
+    /// The desktop itself: its display, and everything that hangs off it (sound,
+    /// the enforcer, the launcher's deploy). Not an app's window, not the sound,
+    /// and not another screen of the desktop.
+    fn main_desktop(&self) -> bool {
+        self.new_display.is_some() && self.app_package.is_none() && !self.audio_only && self.screen == 0
     }
 }
 
@@ -1095,7 +1114,7 @@ pub(crate) fn forget_window(app: &AppHandle, serial: &str) {
 /// toggle: a maximized window keeps its display, and is maximized again once
 /// it appears ([`reshow_window`]).
 fn reopen_where_it_was(app: &AppHandle, opts: &mut MirrorOptions) -> Option<Remembered> {
-    if opts.flex.is_none() || opts.app_package.is_some() || opts.audio_only {
+    if opts.flex.is_none() || opts.app_package.is_some() || opts.audio_only || opts.screen > 0 {
         return None;
     }
     let r = *windows().lock().unwrap().get(&adb::restore_key(app, &opts.serial))?;
@@ -1197,6 +1216,27 @@ pub(crate) fn desktop_base_dpi(app: &AppHandle, serial: &str) -> Option<i32> {
     map.get(&format!("{serial}|desktop"))
         .map(|s| s.base_dpi.load(Ordering::SeqCst))
         .filter(|d| *d > 0)
+}
+
+/// The density this phone's running desktop's display is at now — its Display
+/// size, which the desktop's other screens are made at too (screens.rs).
+pub(crate) fn desktop_density(app: &AppHandle, serial: &str) -> Option<i32> {
+    let state = app.state::<MirrorState>();
+    let map = state.0.lock().unwrap();
+    map.get(&format!("{serial}|desktop"))
+        .map(|s| s.density.load(Ordering::SeqCst))
+        .filter(|d| *d > 0)
+}
+
+/// This phone's live sessions whose keys start with `prefix` after the serial's
+/// "|": the desktop's other screens are "screen<n>" (screens.rs).
+pub(crate) fn session_keys(app: &AppHandle, serial: &str, prefix: &str) -> Vec<String> {
+    let state = app.state::<MirrorState>();
+    let map = state.0.lock().unwrap();
+    let head = format!("{serial}|{prefix}");
+    let mut keys: Vec<String> = map.keys().filter(|k| k.starts_with(&head)).cloned().collect();
+    keys.sort();
+    keys
 }
 
 /// The dpi baked into `--new-display=WxH/DPI`.
@@ -1821,7 +1861,8 @@ fn uhid_key(app: &AppHandle, serial: &str) -> String {
 /// phone whose shell was seen to open /dev/uhid, and has not failed a gamepad
 /// since in this run.
 fn wants_gamepad(opts: &MirrorOptions, map: &HashMap<String, String>, uhid: Option<bool>) -> bool {
-    opts.new_display.is_some() && !opts.audio_only && stored_gamepad(map) && uhid == Some(true)
+    // Not another screen of the desktop: the desktop's own window already makes them.
+    opts.new_display.is_some() && !opts.audio_only && opts.screen == 0 && stored_gamepad(map) && uhid == Some(true)
 }
 
 /// What a preparation saw of /dev/uhid on `serial`, kept with what came before:
@@ -1844,7 +1885,8 @@ fn apply_stored_config(app: &AppHandle, opts: &mut MirrorOptions) {
     let phone = uhid_key(app, &opts.serial);
     let uhid = uhid_seen().lock().unwrap().get(&phone).copied();
     opts.gamepad = wants_gamepad(opts, &map, uhid);
-    if opts.app_package.is_some() || opts.new_display.is_none() {
+    // Another screen of the desktop is sized for its own monitor (screens.rs).
+    if opts.app_package.is_some() || opts.new_display.is_none() || opts.screen > 0 {
         return;
     }
     // Before the size: how large a display this phone's encoder takes is
@@ -2101,6 +2143,7 @@ fn audio_companion_options(serial: &str, dup: bool) -> MirrorOptions {
         flex: None,
         app_id: None,
         icon_dir: None,
+        screen: 0,
     }
 }
 
@@ -2378,7 +2421,8 @@ fn default_density(size: &str) -> i32 {
 /// auto-reconnect without a zoom flash. Any dpi we previously appended is
 /// replaced.
 fn apply_stored_density(app: &AppHandle, opts: &mut MirrorOptions) {
-    if opts.app_package.is_some() {
+    // Another screen of the desktop takes the desktop's own density (screens.rs).
+    if opts.app_package.is_some() || opts.screen > 0 {
         return;
     }
     let Some(nd) = &opts.new_display else {
@@ -2546,6 +2590,25 @@ const RESTART_TTL_SECS: u32 = 60;
 /// re-takes instantly — not the number of steals a session survives.
 const MAX_RECLAIM_ATTEMPTS: u8 = 3;
 
+/// How long a window that came over from another screen of the desktop is left to the
+/// launcher, which places it (the window bar's "Move to screen"). The window daemon gives
+/// it its rect within a second of the move, and the poll runs several times a second.
+const FROM_SCREEN_GRACE: Duration = Duration::from_millis(2500);
+
+/// Does this display show another screen of the desktop: the launcher's ScreenActivity,
+/// which only the desktop's other screens run (screens.rs)? A window there is still the
+/// desktop's, one monitor over.
+fn shows_a_screen(displays: &[(i32, Vec<TaskRec>)], display: i32) -> bool {
+    displays.iter().any(|(d, tasks)| {
+        *d == display
+            && tasks.iter().any(|t| {
+                t.is_ours()
+                    && (t.comp.ends_with(".ScreenActivity")
+                        || t.root_comp.ends_with(".ScreenActivity"))
+            })
+    })
+}
+
 /// Window managers round and clamp bounds, so "did our resize land" has to
 /// allow a little slack rather than demand an exact rect.
 fn near(a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)) -> bool {
@@ -2592,6 +2655,12 @@ struct Enforcer {
     /// Which display each task was on at the previous poll — the instrument behind
     /// `track_moves`.
     seen_on: HashMap<u32, i32>,
+    /// Windows that came over from another screen of the desktop, and when. The launcher
+    /// gives such a window its place, so the launch shaping leaves it be for
+    /// FROM_SCREEN_GRACE: on a Galaxy S25 Ultra the task first lands filling the display
+    /// and gets its rect a few milliseconds later, and a poll in between read that as a
+    /// launch and gave it the default window.
+    from_screens: HashMap<u32, Instant>,
     /// Socket to the shell-uid daemon. Only `reclaim_pass` uses it, and only once
     /// something has actually gone missing, so a device without the daemon never pays
     /// for it — and Android 10's windows (`stacks`), which nothing else can make.
@@ -2768,6 +2837,9 @@ impl Enforcer {
                 };
                 match self.seen_on.get(&rec.id) {
                     Some(prev) if prev != display => {
+                        if *display == desktop && shows_a_screen(displays, *prev) {
+                            self.from_screens.insert(rec.id, Instant::now());
+                        }
                         let note = if *display == desktop {
                             " — ONTO the desktop"
                         } else if *prev == desktop {
@@ -2843,6 +2915,11 @@ impl Enforcer {
         // Windows of ours that are somewhere else, with a try still left on the clock.
         let mut stolen: Vec<(i32, u32, String)> = Vec::new();
         for (other, tasks) in elsewhere {
+            // Another screen of the desktop, one monitor over: a window moved there is
+            // still the desktop's, not taken by the phone.
+            if shows_a_screen(elsewhere, *other) {
+                continue;
+            }
             for rec in tasks {
                 let Some(pkg) = self.owned.get(&rec.id).cloned() else {
                     continue; // never ours
@@ -3135,6 +3212,11 @@ impl Enforcer {
             }
 
             let Some(state) = self.wins.get(&id) else {
+                // Moved here from another screen of the desktop, not launched: the
+                // launcher places it, and its rect may not have landed yet.
+                if self.from_screens.get(&id).is_some_and(|at| at.elapsed() < FROM_SCREEN_GRACE) {
+                    continue;
+                }
                 // Unknown task: a launch. Anything already filling the screen
                 // is pulled into a window — never counted as a maximize press.
                 // A portrait-locked app is re-shaped even when it did not
@@ -4299,6 +4381,7 @@ fn spawn_freeform_enforcer(
                 reclaims: Default::default(),
                 unshapeable: Default::default(),
                 seen_on: Default::default(),
+                from_screens: Default::default(),
                 wm,
                 stacks: false,
                 front: None,
@@ -4617,8 +4700,10 @@ fn monitor(
             let reason = explain_failure(&tail);
             log::error!("mirror [{key}] could not start: {reason}");
 
+            // Not another screen of the desktop: its options are the desktop's,
+            // which already worked, and a screen that will not start is left out.
             if let (false, true, Some(minimal)) = (
-                tried_fallback,
+                tried_fallback || opts.screen > 0,
                 worth_degrading(&tail),
                 fallback_options(&opts),
             ) {
@@ -4647,15 +4732,19 @@ fn monitor(
                 log::error!("mirror [{key}] the reduced retry could not be spawned either");
             }
 
-            let _ = app.emit(
-                "mirror:failed",
-                serde_json::json!({
-                    "sessionKey": key,
-                    "serial": opts.serial,
-                    "reason": reason,
-                    "detail": tail,
-                }),
-            );
+            // The launch screen takes this as the desktop failing. Another screen
+            // of it failing is no reason to take the desktop down: the log says.
+            if opts.screen == 0 {
+                let _ = app.emit(
+                    "mirror:failed",
+                    serde_json::json!({
+                        "sessionKey": key,
+                        "serial": opts.serial,
+                        "reason": reason,
+                        "detail": tail,
+                    }),
+                );
+            }
             // fall through to cleanup: no reconnect loop for a configuration
             // that has already proved it cannot start
         } else if !intentional && opts.auto_reconnect && !success {
@@ -4687,7 +4776,7 @@ fn monitor(
             // set up, with nothing on the phone left to take it off again; the
             // window starts it over instead, as a fresh connect does.
             let back = wait_for_device(&app, &opts.serial, &stop) && !stop.load(Ordering::SeqCst);
-            if back && opts.new_display.is_some() && opts.app_package.is_none() && !desktop_still_set_up(&app, &opts.serial) {
+            if back && opts.main_desktop() && !desktop_still_set_up(&app, &opts.serial) {
                 log::info!("mirror [{key}] the phone undid the session while it was away — setting it up again");
                 let _ = app.emit("desktop:relaunch", serde_json::json!({ "sessionKey": key }));
             } else if back {
@@ -4730,7 +4819,7 @@ fn monitor(
                         // The audio companion has no reconnect of its own — it
                         // died with the cable. A desktop that just came back
                         // brings it back too.
-                        if opts.new_display.is_some() && opts.app_package.is_none() {
+                        if opts.main_desktop() {
                             reconcile_audio_session_bg(&app, &opts.serial);
                         }
                         continue;
@@ -4767,8 +4856,10 @@ fn monitor(
         // never race a new desktop's freshly reconciled companion. A caller
         // that started a desktop for this serial earlier than that would have
         // its companion killed by this line — as silence, not as a leak.
-        if opts.new_display.is_some() && opts.app_package.is_none() && !opts.audio_only {
+        if opts.main_desktop() {
             stop_audio_companion(&app, &opts.serial);
+            // …and so do the desktop's other screens, which are nothing without it.
+            crate::screens::close_all(&app, &opts.serial);
         }
         let app_window = opts.app_package.is_some();
         emit_status(
@@ -5099,8 +5190,11 @@ pub fn start_mirror(app: AppHandle, mut options: MirrorOptions) -> Result<Sessio
 
     // Before anything is spawned: a phone that will not take input gives
     // back a desktop that streams and ignores you, which is worse than a
-    // desktop that never started.
-    preflight_input(&app, &options)?;
+    // desktop that never started. Another screen of a desktop comes after
+    // the desktop itself, which has already asked.
+    if options.screen == 0 {
+        preflight_input(&app, &options)?;
+    }
     // Game controllers, now that the preparation has asked about /dev/uhid.
     let phone = uhid_key(&app, &options.serial);
     let uhid = uhid_seen().lock().unwrap().get(&phone).copied();
@@ -5123,9 +5217,13 @@ pub fn start_mirror(app: AppHandle, mut options: MirrorOptions) -> Result<Sessio
     // The phone's own log for as long as this session lives: scrcpy's server
     // logs there too, and so does our launcher. Not for the audio companion —
     // its lifetime nests inside a desktop session that is already streaming
-    // this same log, and a second logcat would double every line.
-    if !options.audio_only {
+    // this same log, and a second logcat would double every line — and not for
+    // another screen of the desktop, for the same reason.
+    if !options.audio_only && options.screen == 0 {
         diag::stream_device_log(&app, &options.serial, &key, stop.clone());
+    }
+    if options.main_desktop() {
+        crate::screens::desktop_started(&options);
     }
 
     emit_status(
@@ -5141,7 +5239,7 @@ pub fn start_mirror(app: AppHandle, mut options: MirrorOptions) -> Result<Sessio
         },
     );
 
-    let shared = (options.freeform && options.new_display.is_some() && options.app_package.is_none())
+    let shared = (options.freeform && options.main_desktop())
         .then(|| {
             let size = options.new_display.as_deref().and_then(parse_display_size);
             spawn_freeform_enforcer(
@@ -5158,7 +5256,7 @@ pub fn start_mirror(app: AppHandle, mut options: MirrorOptions) -> Result<Sessio
     // not — "phone only") to match the stored choice. On a thread, because
     // the reconcile asks the phone its API level and this command is on the
     // launch pipeline's critical path.
-    if options.new_display.is_some() && options.app_package.is_none() && !options.audio_only {
+    if options.main_desktop() {
         reconcile_audio_session_bg(&app, &options.serial);
     }
 

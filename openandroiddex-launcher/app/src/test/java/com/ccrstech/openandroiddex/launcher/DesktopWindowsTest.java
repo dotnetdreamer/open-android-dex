@@ -66,6 +66,8 @@ public class DesktopWindowsTest {
     private static final String WEB = PKG + ".WebActivity";
     /** A Linux app's window: its taskbar tiles are its own (LinuxWindows), one per X window. */
     private static final String LINUX_APP_WINDOW = PKG + ".LinuxWindowActivity";
+    /** Another screen of the desktop: no window, the desktop itself on another display. */
+    private static final String SCREEN = PKG + ".ScreenActivity";
 
     private Context app;
 
@@ -100,6 +102,9 @@ public class DesktopWindowsTest {
             String affinity = attr(a, "taskAffinity");
             String theme = attr(a, "theme");
             if (affinity == null) continue;                     // the desktop's own task
+            // Another screen of the desktop (a computer with more than one monitor): the
+            // desktop itself, on a display of its own, in a task of its own.
+            if (SCREEN.equals(PKG + name)) continue;
             if (theme != null && (theme.contains("Detour") || theme.contains(".Send"))) continue;
             out.add(name.startsWith(".") ? PKG + name : name);
         }
@@ -153,6 +158,8 @@ public class DesktopWindowsTest {
         assertTrue("every desktop window wears a bar, keeps clear of it and is listed: " + broken,
                 broken.isEmpty());
         assertTrue("and the desktop never wears one", desktop(cs, PKG + ".LauncherActivity"));
+        assertFalse("another screen of the desktop is not a window", windows.contains(SCREEN));
+        assertTrue("…and wears no bar either", desktop(cs, SCREEN));
     }
 
     // ── the taskbar ─────────────────────────────────────────────────────────

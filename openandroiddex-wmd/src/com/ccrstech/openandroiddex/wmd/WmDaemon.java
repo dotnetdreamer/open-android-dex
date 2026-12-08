@@ -588,6 +588,75 @@ public final class WmDaemon {
                 return;
             }
 
+            case "TODISPLAY": {
+                // "TODISPLAY <from> <task> <to> <l> <t> <r> <b> [px]" — a window moved from
+                // one of the desktop's screens to another (a computer with more than one
+                // monitor, a screen of the desktop on each), landing at the given rect,
+                // with its title bar's strip of px kept at its top as RESIZE keeps it.
+                //
+                // Only between two of the desktop's screens, each showing the launcher's
+                // desktop or screen activity: never to or from the phone's own screen,
+                // which is the phone's owner's, nor to another app's display (a screen
+                // recorder's, a car's), and the launcher's uid is the Linux guest's too.
+                //
+                // The task keeps its id, its activities and its state: the platform
+                // reparents it (moveRootTaskToDisplay), so the app is not restarted. The
+                // rect is applied once the task is seen on the new screen, which takes a
+                // pass of the window manager; until then the old bounds stand, and a
+                // window bigger than the new screen would hang off it.
+                int from = i(a, 1);
+                int taskId = i(a, 2);
+                int to = i(a, 3);
+                if (from <= 0 || to <= 0 || from == to || a.length < 8) {
+                    out.println("ERR bad displays");
+                    return;
+                }
+                if (!Wm.hasRootTaskMove()) {
+                    out.println("ERR unsupported");
+                    return;
+                }
+                Rect want = new Rect(i(a, 4), i(a, 5), i(a, 6), i(a, 7));
+                if (want.isEmpty()) {
+                    out.println("ERR empty bounds rejected");   // see BOUNDS
+                    return;
+                }
+                if (!Wm.desktopScreen(LAUNCHER, from) || !Wm.desktopScreen(LAUNCHER, to)) {
+                    out.println("ERR not a screen of the desktop");
+                    return;
+                }
+                int strip = a.length > 8 ? i(a, 8) : 0;
+                Wm.TaskRec was = Wm.taskById(from, taskId);     // there, or WmError
+                if (LAUNCHER.equals(was.pkg) && was.activity != null
+                        && (was.activity.endsWith(".LauncherActivity")
+                        || was.activity.endsWith(".ScreenActivity"))) {
+                    out.println("ERR a screen's own desktop stays");
+                    return;
+                }
+                Wm.moveTaskToDisplay(taskId, to);
+                Wm.TaskRec moved = null;
+                long until = System.currentTimeMillis() + 1000L;   // inside the client's 1.5 s read
+                while (moved == null && System.currentTimeMillis() < until) {
+                    for (Wm.TaskRec t : Wm.tasksOnDisplay(to)) {
+                        if (t.taskId == taskId) moved = t;
+                    }
+                    if (moved == null) sleep(40);
+                }
+                if (moved == null) {
+                    out.println("ERR not moved");
+                    return;
+                }
+                // Bounds and the strip in one transaction, as RESIZE: app bounds left from
+                // the old screen would lay the app out where the window no longer is.
+                Rect app = new Rect(want);
+                if (strip > 0) app.top += strip;
+                Object wct = Wm.newTransaction();
+                Wm.setBounds(wct, moved.token, want);
+                Wm.setAppBounds(wct, moved.token, app);
+                Wm.applyTransaction(wct);
+                out.println("OK " + moved.windowingMode);
+                return;
+            }
+
             case "SIZE": {
                 // One frame of a resize by a window's edge (the launcher's ResizeEdges):
                 // bounds AND caption strip in one applyTransaction, so the app relayouts

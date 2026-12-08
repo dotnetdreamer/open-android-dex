@@ -118,6 +118,33 @@ final class CaptionMath {
     }
 
     /**
+     * Where a window lands on another screen of the desktop, More's Move to screen: the same
+     * size, no bigger than the new screen's room, and in the same place in proportion, so
+     * one at the right edge of its screen lands at the right edge of the other. A window
+     * that filled its room in one direction is put in the middle of the new room that way.
+     *
+     * @param window the window's rect now, its bar included
+     * @param from   the maximised rect of the screen it is on
+     * @param to     the maximised rect of the screen it goes to
+     */
+    static int[] carry(int[] window, int[] from, int[] to) {
+        int w = Math.min(window[2] - window[0], to[2] - to[0]);
+        int h = Math.min(window[3] - window[1], to[3] - to[1]);
+        int left = along(window[0], window[2] - window[0], from[0], from[2], to[0], to[2], w);
+        int top = along(window[1], window[3] - window[1], from[1], from[3], to[1], to[3], h);
+        return new int[]{left, top, left + w, top + h};
+    }
+
+    /** One direction of {@link #carry}: where the window starts in the new room. */
+    private static int along(int at, int size, int fromLo, int fromHi, int toLo, int toHi, int newSize) {
+        int spareFrom = (fromHi - fromLo) - size;
+        int spareTo = (toHi - toLo) - newSize;
+        float k = spareFrom > 0 ? (at - fromLo) / (float) spareFrom : 0.5f;
+        k = Math.max(0f, Math.min(1f, k));
+        return toLo + Math.round(k * spareTo);
+    }
+
+    /**
      * Whether a press on a menu's button is the press that has just closed that same menu,
      * as a press outside it: the menu hears a press go down, the button hears it come up, a
      * moment apart. Only that bar's that button, and only within {@code withinMs}.

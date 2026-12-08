@@ -1283,4 +1283,5 @@ Wenn du sie später wieder abschaltest, erzwingt Android das Beenden von Linux u
     <string name="pr_easy_title">Einfachen Zugriff einschalten?</string>
     <string name="pr_easy_body">Ein Computer, dem du Zugriff erlaubt hast, kann dann den Bildschirm dieses Handys jederzeit sehen, auch wenn niemand am Handy ist und auch wenn dieses Handy gesperrt ist. Android stellt vorher keine Frage auf diesem Handy und zeigt weiterhin ein Zeichen, solange der Bildschirm geteilt wird. Mit eingeschalteter Steuerung kann der Computer auf diesem Handy auch tippen und Text eingeben. Nur Computer, die mit dem Code auf diesem Handy zugelassen wurden, können sich verbinden. Einfacher Zugriff lässt sich hier jederzeit ausschalten.</string>
     <string name="pr_easy_yes">Einschalten</string>
+    <string name="cap_move_to_screen">Auf Bildschirm %1$d verschieben</string>
 </resources>

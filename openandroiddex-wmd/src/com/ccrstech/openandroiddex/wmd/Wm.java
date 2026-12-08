@@ -254,6 +254,16 @@ final class Wm {
         return display;
     }
 
+    /** Is {@code displayId} one of the desktop's screens? {@link DesktopDisplay#isScreen}. */
+    static boolean desktopScreen(String pkg, int displayId) {
+        List<DesktopDisplay.Task> tasks = new ArrayList<>();
+        for (TaskRec t : allTasks()) {
+            tasks.add(new DesktopDisplay.Task(t.displayId, t.pkg + "/" + t.activity, t.root));
+        }
+        return DesktopDisplay.isScreen(tasks, displayId, pkg + "/" + pkg + ".LauncherActivity",
+                pkg + "/" + pkg + ".ScreenActivity");
+    }
+
     static TaskRec taskById(int displayId, int taskId) {
         for (TaskRec t : tasksOnDisplay(displayId)) {
             if (t.taskId == taskId) return t;

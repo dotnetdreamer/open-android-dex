@@ -1283,4 +1283,5 @@ Se desativar isto mais tarde, o Android força o encerramento do Linux e o ambie
     <string name="pr_easy_title">Ativar o Acesso fácil?</string>
     <string name="pr_easy_body">Assim, um computador que tenha autorizado pode ver o ecrã deste telemóvel a qualquer momento, sem ninguém junto a este telemóvel, mesmo quando este telemóvel está bloqueado. O Android não mostra antes nenhuma pergunta neste telemóvel e continua a mostrar um sinal enquanto o ecrã é partilhado. Com o controlo ativado, o computador também pode tocar e escrever neste telemóvel. Só se podem ligar os computadores autorizados com o código deste telemóvel. O Acesso fácil pode ser desativado aqui a qualquer momento.</string>
     <string name="pr_easy_yes">Ativar</string>
+    <string name="cap_move_to_screen">Mover para o ecrã %1$d</string>
 </resources>

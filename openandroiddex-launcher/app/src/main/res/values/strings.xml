@@ -1664,4 +1664,5 @@ If you switch this off again later, Android force-closes Linux and the desktop r
     <string name="pr_easy_title">Turn on Easy access?</string>
     <string name="pr_easy_body">A computer you have allowed can then see this phone\'s screen at any time, with nobody at this phone, even while this phone is locked. Android shows no question on this phone first, and still shows a sign while the screen is shared. With control on, the computer can also tap and type on this phone. Only computers allowed with the code on this phone can connect. Easy access can be turned off here at any time.</string>
     <string name="pr_easy_yes">Turn on</string>
+    <string name="cap_move_to_screen">Move to screen %1$d</string>
 </resources>

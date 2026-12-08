@@ -1283,4 +1283,5 @@ Si lo desactivas más adelante, Android cerrará Linux a la fuerza y el escritor
     <string name="pr_easy_title">¿Activar Acceso fácil?</string>
     <string name="pr_easy_body">Así, un ordenador al que hayas dado acceso puede ver la pantalla de este teléfono en cualquier momento, sin nadie junto a este teléfono, incluso si este teléfono está bloqueado. Android no muestra antes ninguna pregunta en este teléfono y sigue mostrando un aviso mientras se comparte la pantalla. Con el control activado, el ordenador también puede tocar la pantalla y escribir en este teléfono. Solo pueden conectarse los ordenadores autorizados con el código de este teléfono. Acceso fácil se puede desactivar aquí en cualquier momento.</string>
     <string name="pr_easy_yes">Activar</string>
+    <string name="cap_move_to_screen">Mover a la pantalla %1$d</string>
 </resources>

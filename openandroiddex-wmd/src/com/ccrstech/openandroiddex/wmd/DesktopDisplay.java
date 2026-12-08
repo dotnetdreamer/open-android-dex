@@ -57,4 +57,24 @@ final class DesktopDisplay {
         }
         return -1;
     }
+
+    /**
+     * Is {@code display} one of the desktop's screens: the desktop's own, or another screen
+     * of it (a computer with more than one monitor), each with the launcher's desktop or
+     * screen activity at the top or the root of a task there? Never the phone's own screen.
+     *
+     * @param desktop the desktop activity, as "pkg/cls"
+     * @param screen  the other screens' activity, as "pkg/cls"
+     */
+    static boolean isScreen(List<Task> tasks, int display, String desktop, String screen) {
+        if (display <= 0) return false;
+        for (Task t : tasks) {
+            if (t.display != display) continue;
+            if (desktop.equals(t.top) || desktop.equals(t.root)
+                    || screen.equals(t.top) || screen.equals(t.root)) {
+                return true;
+            }
+        }
+        return false;
+    }
 }

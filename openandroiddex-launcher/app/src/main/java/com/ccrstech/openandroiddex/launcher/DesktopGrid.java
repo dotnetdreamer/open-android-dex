@@ -521,6 +521,13 @@ class DesktopGrid extends ViewGroup {
         items.clear();
         widgets.clear();
         settling.clear();
+        // Another screen of the desktop has a bare wallpaper: the icons and widgets are
+        // one set, kept for the first screen, and a widget id can be hosted once.
+        if (host.extraScreen()) {
+            requestLayout();
+            invalidate();
+            return;
+        }
         loadWidgets();
         String stored = host.getSharedPreferences(LauncherActivity.PREFS, Context.MODE_PRIVATE)
                 .getString(KEY_ITEMS, "");
@@ -821,10 +828,13 @@ class DesktopGrid extends ViewGroup {
         final int prefCol = cell != null ? cell[0] : 0;
         final int prefRow = cell != null ? cell[1] : 0;
         LinearLayout panel = newMenuPanel();
-        panel.addView(menuRow(host.getString(R.string.lx_add_widget),
-                        () -> host.showWidgetPicker(prefCol, prefRow)),
-                new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,
-                        LayoutParams.WRAP_CONTENT));
+        // Widgets live on the first screen (see reload).
+        if (!host.extraScreen()) {
+            panel.addView(menuRow(host.getString(R.string.lx_add_widget),
+                            () -> host.showWidgetPicker(prefCol, prefRow)),
+                    new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,
+                            LayoutParams.WRAP_CONTENT));
+        }
         // Not on the phone's own screen, which has Android's own display size
         // and nothing of ours to change.
         if (!host.onPhone()) {

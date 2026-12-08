@@ -443,7 +443,7 @@ pub fn main_screen(app: &AppHandle) -> Option<Screen> {
     app.primary_monitor().ok().flatten().map(|m| screen_of(&m))
 }
 
-fn screen_of(monitor: &tauri::Monitor) -> Screen {
+pub(crate) fn screen_of(monitor: &tauri::Monitor) -> Screen {
     let work = monitor.work_area();
     let scale = monitor.scale_factor();
     #[cfg(target_os = "macos")]

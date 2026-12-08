@@ -128,7 +128,11 @@ public final class CaptionService extends AccessibilityService {
     static void restoreTask(int taskId) {
         CaptionService s = live;
         if (s == null || s.wm == null) return;
-        final int display = s.desktopDisplayId;
+        // Where it was minimised: another screen of the desktop un-hides its own windows.
+        Min m = s.minimised.get(taskId);
+        WmClient.Task t = s.tasks.get(taskId);
+        final int display = m != null ? m.on(s.desktopDisplayId)
+                : t != null && t.displayId > 0 ? t.displayId : s.desktopDisplayId;
         s.wm.post(() -> s.wm.show(display, taskId));
     }
 
@@ -596,6 +600,7 @@ public final class CaptionService extends AccessibilityService {
         restoreBounds.clear();
         // Before the client goes: the edges' last word is "the pointer is an arrow again".
         if (edges != null) edges.clear();
+        clearOtherEdges();
         dropAnchor();
         if (wm != null) {
             // Leave no window permanently inset if we go away. (Below API 34 none was.)
@@ -607,10 +612,16 @@ public final class CaptionService extends AccessibilityService {
             // ours: a task left hidden as this service goes — the session ending, the restart
             // every reconnect makes — stays invisible wherever it goes next, the phone's own
             // screen after Exit DeX included, with nothing left that knows to show it.
-            final List<Integer> hidden = new ArrayList<>(minimised.keySet());
+            // Each on the screen it was hidden on: the desktop may have more than one.
+            final Map<Integer, Integer> hidden = new HashMap<>();
+            for (Map.Entry<Integer, Min> e : minimised.entrySet()) {
+                hidden.put(e.getKey(), e.getValue().on(display));
+            }
             client.post(() -> {
-                for (int id : hidden) client.show(display, id);
-                for (WmClient.Task t : snapshot.values()) client.unstrip(display, t.taskId);
+                for (Map.Entry<Integer, Integer> e : hidden.entrySet()) {
+                    client.show(e.getValue(), e.getKey());
+                }
+                for (WmClient.Task t : snapshot.values()) client.unstrip(t.displayId, t.taskId);
                 client.shutdown();
             });
         }
@@ -640,6 +651,24 @@ public final class CaptionService extends AccessibilityService {
             wm.post(() -> {
                 final int display = wm.desktopDisplay();
                 final List<WmClient.Task> live = display < 0 ? null : wm.list(display);
+                // The desktop's other screens, one per further monitor of the computer
+                // (ScreenActivity). Their windows are dressed as the first screen's are.
+                // One that did not answer makes the whole pass "no information", like a
+                // first screen that did not: see the null rule below.
+                final SparseArray<List<WmClient.Task>> others = new SparseArray<>();
+                boolean othersRead = true;
+                if (live != null) {
+                    for (int d : ScreenActivity.displays()) {
+                        if (d == display || d <= 0) continue;
+                        List<WmClient.Task> l = wm.list(d);
+                        if (l == null) {
+                            othersRead = false;
+                            break;
+                        }
+                        others.put(d, l);
+                    }
+                }
+                final boolean complete = othersRead;
                 main.post(() -> {
                     if (!running) return;
                     if (display != desktopDisplayId) {
@@ -662,12 +691,13 @@ public final class CaptionService extends AccessibilityService {
                     if (ticks++ % 25 == 0) {
                         trace("tick display=" + display + " tasks="
                                 + (live == null ? "?" : live.size())
+                                + (others.size() > 0 ? " screens=" + (others.size() + 1) : "")
                                 + " captions=" + captions.size());
                     }
                     // A null list is "the daemon did not answer", not "nothing is open" —
                     // see WmClient#list. Skipping the pass costs one tick; acting on it
                     // would release every caption and un-pin every minimised window.
-                    boolean busy = live != null && applyTasks(display, live);
+                    boolean busy = live != null && complete && applyTasks(display, live, others);
                     main.removeCallbacks(reconcile);
                     // Poll fast while geometry is actually changing, idle slowly otherwise.
                     // A fixed 400ms tick means a window moved by anything other than our own
@@ -731,8 +761,39 @@ public final class CaptionService extends AccessibilityService {
                 && !WebActivity.class.getName().equals(t.activity);
     }
 
-    /** @return true if any caption geometry changed, i.e. windows are on the move. */
-    private boolean applyTasks(int display, List<WmClient.Task> live) {
+    /**
+     * The windows of one display, in the daemon's order — TOPMOST FIRST, because stacking
+     * depends on it: the freeform ones into {@code stack} (and {@link #tasks}), every shown
+     * one into {@code shown} when it is asked for.
+     */
+    private void collect(List<WmClient.Task> live, List<WmClient.Task> stack,
+                         List<WmClient.Task> shown) {
+        for (WmClient.Task t : live) {
+            if (!t.visible || isDesktopTask(t)) continue;
+            if (t.isFreeform()) {
+                tasks.put(t.taskId, t);
+                stack.add(t);
+                if (shown != null) shown.add(t);
+            } else if (t.windowingMode == MODE_FULLSCREEN) {
+                if (shown != null) shown.add(t);
+            }
+        }
+    }
+
+    /**
+     * The other screens' windows as the last pass found them, by display, topmost first:
+     * what a window on one of them is measured against, as {@link #lastStack} is for the
+     * first screen's.
+     */
+    private SparseArray<List<WmClient.Task>> otherStacks = new SparseArray<>();
+
+    /**
+     * @param others the windows of the desktop's other screens, by display (ScreenActivity):
+     *               dressed like the first screen's, each on its own display
+     * @return true if any caption geometry changed, i.e. windows are on the move.
+     */
+    private boolean applyTasks(int display, List<WmClient.Task> live,
+                               SparseArray<List<WmClient.Task>> others) {
         trackDensity(display);
         moved = false;
         tasks.clear();
@@ -740,16 +801,18 @@ public final class CaptionService extends AccessibilityService {
         // The map alone cannot carry this; HashMap order is not the z-order.
         List<WmClient.Task> stack = new ArrayList<>();
         List<WmClient.Task> shown = new ArrayList<>();
-        for (WmClient.Task t : live) {
-            if (!t.visible || isDesktopTask(t)) continue;
-            if (t.isFreeform()) {
-                tasks.put(t.taskId, t);
-                stack.add(t);
-                shown.add(t);
-            } else if (t.windowingMode == MODE_FULLSCREEN) {
-                shown.add(t);
-            }
+        collect(live, stack, shown);
+        // Every list read this pass, for the questions that do not care which screen a
+        // window is on (is a minimised one still there?).
+        List<WmClient.Task> everything = new ArrayList<>(live);
+        SparseArray<List<WmClient.Task>> stacks = new SparseArray<>();
+        for (int i = 0; i < others.size(); i++) {
+            List<WmClient.Task> s = new ArrayList<>();
+            collect(others.valueAt(i), s, null);
+            stacks.put(others.keyAt(i), s);
+            everything.addAll(others.valueAt(i));
         }
+        otherStacks = stacks;
         // Kept because `tasks` cannot carry it — see onShowDesktop, which is
         // the one caller that has to put windows back in the order it found
         // them.
@@ -778,7 +841,7 @@ public final class CaptionService extends AccessibilityService {
                     minimised.entrySet().iterator(); it.hasNext(); ) {
                 Map.Entry<Integer, Min> e = it.next();
                 Min m = e.getValue();
-                WmClient.Task t = byId(live, e.getKey());
+                WmClient.Task t = byId(everything, e.getKey());
                 if (t == null) {
                     it.remove();                       // closed while it was minimised
                     changed = true;
@@ -802,6 +865,73 @@ public final class CaptionService extends AccessibilityService {
             return false;
         }
 
+        int missing = dress(display, stack, windows);
+        int total = stack.size();
+        // The other screens, each against its own display's windows. One whose windows are
+        // not listed this pass keeps the bars it has: its tasks are in `tasks`, so the
+        // sweep below leaves them be.
+        SparseArray<List<AccessibilityWindowInfo>> otherWindows = new SparseArray<>();
+        for (int i = 0; i < stacks.size(); i++) {
+            int d = stacks.keyAt(i);
+            List<AccessibilityWindowInfo> w = windowsOnDisplay(d);
+            if (w == null) continue;
+            otherWindows.put(d, w);
+            missing += dress(d, stacks.valueAt(i), w);
+            total += stacks.valueAt(i).size();
+        }
+        if (missing > 0) {
+            moved = true;          // poll fast until every task has a bar
+            if (ticks % 25 == 0) {
+                trace("waiting for a caption host on " + missing + "/" + total
+                        + " tasks");
+            }
+        }
+
+        // Drop captions whose task is gone (closed, or no longer freeform/visible).
+        // Nothing else releases them: the loop above only ever visits LIVE tasks, so a
+        // closed window's SurfaceControlViewHost would be held for the life of the
+        // service. Descending, because removal shifts later indices.
+        for (int i = captions.size() - 1; i >= 0; i--) {
+            int taskId = captions.keyAt(i);
+            if (tasks.containsKey(taskId)) continue;
+            release(captions.valueAt(i));
+            captions.removeAt(i);
+            captionHeights.remove(taskId);
+            hostWaitSince.remove(taskId);
+            noCurtain.remove(taskId);
+            maximized.remove(taskId);
+            restoreBounds.remove(taskId);
+        }
+
+        // Curtains outlive their caption's absence, so sweep them on the same rule: a task
+        // that is no longer live (closed, or no longer freeform/visible) must not keep an
+        // opaque strip floating where its window used to be.
+        for (int i = curtains.size() - 1; i >= 0; i--) {
+            int taskId = curtains.keyAt(i);
+            if (tasks.containsKey(taskId)) continue;
+            hideCurtain(taskId);
+            noCurtain.remove(taskId);
+        }
+        // A task that closed while still waiting for a host never reaches the sweep above,
+        // because it never had a caption to release.
+        hostWaitSince.keySet().retainAll(tasks.keySet());
+        updateEdges(edges, display, stack, windows);
+        updateOtherEdges(stacks, otherWindows);
+        List<WmClient.Task> all = new ArrayList<>(stack);
+        for (int i = 0; i < stacks.size(); i++) all.addAll(stacks.valueAt(i));
+        rememberGeometry(all);
+        reportOwnBars();
+        return moved;
+    }
+
+    /**
+     * Dress one display's windows: a bar on each, the strip it needs reserved, a curtain
+     * over the platform's caption while the host is not there yet.
+     *
+     * @return how many of them are still waiting for a bar
+     */
+    private int dress(int display, List<WmClient.Task> stack,
+                      List<AccessibilityWindowInfo> windows) {
         // One caption per TASK. For each task pick the single best host window — see
         // pickHost — rather than decorating every a11y window that overlaps the rect.
         // Height is measured from the platform's own decoration first, because the strip
@@ -867,46 +997,7 @@ public final class CaptionService extends AccessibilityService {
             }
             ensureCaption(host, t, onApp);
         }
-        if (missing > 0) {
-            moved = true;          // poll fast until every task has a bar
-            if (ticks % 25 == 0) {
-                trace("waiting for a caption host on " + missing + "/" + stack.size()
-                        + " tasks");
-            }
-        }
-
-        // Drop captions whose task is gone (closed, or no longer freeform/visible).
-        // Nothing else releases them: the loop above only ever visits LIVE tasks, so a
-        // closed window's SurfaceControlViewHost would be held for the life of the
-        // service. Descending, because removal shifts later indices.
-        for (int i = captions.size() - 1; i >= 0; i--) {
-            int taskId = captions.keyAt(i);
-            if (tasks.containsKey(taskId)) continue;
-            release(captions.valueAt(i));
-            captions.removeAt(i);
-            captionHeights.remove(taskId);
-            hostWaitSince.remove(taskId);
-            noCurtain.remove(taskId);
-            maximized.remove(taskId);
-            restoreBounds.remove(taskId);
-        }
-
-        // Curtains outlive their caption's absence, so sweep them on the same rule: a task
-        // that is no longer live (closed, or no longer freeform/visible) must not keep an
-        // opaque strip floating where its window used to be.
-        for (int i = curtains.size() - 1; i >= 0; i--) {
-            int taskId = curtains.keyAt(i);
-            if (tasks.containsKey(taskId)) continue;
-            hideCurtain(taskId);
-            noCurtain.remove(taskId);
-        }
-        // A task that closed while still waiting for a host never reaches the sweep above,
-        // because it never had a caption to release.
-        hostWaitSince.keySet().retainAll(tasks.keySet());
-        updateEdges(display, stack, windows);
-        rememberGeometry(display, stack);
-        reportOwnBars();
-        return moved;
+        return missing;
     }
 
     /**
@@ -937,7 +1028,7 @@ public final class CaptionService extends AccessibilityService {
      * which cannot grow. Where our windows are drawn under the apps (Samsung, untrusted
      * display) the edges could never be reached, so there are none and One UI's own stay.
      */
-    private void updateEdges(int display, List<WmClient.Task> stack,
+    private void updateEdges(ResizeEdges edges, int display, List<WmClient.Task> stack,
                              List<AccessibilityWindowInfo> windows) {
         if (edges == null) return;
         Display d = getSystemService(android.hardware.display.DisplayManager.class)
@@ -968,6 +1059,37 @@ public final class CaptionService extends AccessibilityService {
         covers.add(new int[]{0, size.y - taskbar, size.x, size.y});
         edges.update(display, density, stack, resizable, covers, whole, limits,
                 !captionless(display));
+    }
+
+    /**
+     * The resize edges of the desktop's other screens: a set of strips per display, as
+     * {@link ResizeEdges} keeps one display's. A screen that has gone takes its strips with
+     * it; one whose windows were not listed this pass keeps them as they were.
+     */
+    private final SparseArray<ResizeEdges> otherEdges = new SparseArray<>();
+
+    private void updateOtherEdges(SparseArray<List<WmClient.Task>> stacks,
+                                  SparseArray<List<AccessibilityWindowInfo>> windows) {
+        for (int i = otherEdges.size() - 1; i >= 0; i--) {
+            if (stacks.indexOfKey(otherEdges.keyAt(i)) >= 0) continue;
+            otherEdges.valueAt(i).clear();
+            otherEdges.removeAt(i);
+        }
+        if (edges == null) return;          // none on the first screen: none anywhere
+        for (int i = 0; i < windows.size(); i++) {
+            int d = windows.keyAt(i);
+            ResizeEdges e = otherEdges.get(d);
+            if (e == null) {
+                e = new ResizeEdges(this);
+                otherEdges.put(d, e);
+            }
+            updateEdges(e, d, stacks.get(d), windows.valueAt(i));
+        }
+    }
+
+    private void clearOtherEdges() {
+        for (int i = 0; i < otherEdges.size(); i++) otherEdges.valueAt(i).clear();
+        otherEdges.clear();
     }
 
     /**
@@ -1059,8 +1181,11 @@ public final class CaptionService extends AccessibilityService {
     void grabbed(int taskId) {
         maximized.remove(taskId);
         restoreBounds.remove(taskId);
-        final int display = desktopDisplayId;
-        boolean top = !lastStack.isEmpty() && lastStack.get(0).taskId == taskId;
+        // The screen the window is on: another screen of the desktop has a stack of its own.
+        WmClient.Task t = tasks.get(taskId);
+        final int display = t != null && t.displayId > 0 ? t.displayId : desktopDisplayId;
+        List<WmClient.Task> stack = display == desktopDisplayId ? lastStack : otherStacks.get(display);
+        boolean top = stack != null && !stack.isEmpty() && stack.get(0).taskId == taskId;
         if (!top && wm != null) wm.post(() -> wm.front(display, taskId));
     }
 
@@ -1167,9 +1292,10 @@ public final class CaptionService extends AccessibilityService {
      *
      * Only tasks in {@code stack} are considered, which is already the right
      * set: freeform, visible, and not the desktop itself. A minimised window is
-     * not in it, so a minimise cannot be mistaken for a move.
+     * not in it, so a minimise cannot be mistaken for a move. Every screen's
+     * windows at once, each remembered against its own display's size.
      */
-    private void rememberGeometry(int display, List<WmClient.Task> stack) {
+    private void rememberGeometry(List<WmClient.Task> stack) {
         if (stack.isEmpty()) {
             geometrySeen.clear();
             geometrySince.clear();
@@ -1200,7 +1326,7 @@ public final class CaptionService extends AccessibilityService {
             if (key != null) {
                 WindowMemory.remember(this, key,
                         new android.graphics.Rect(t.left, t.top, t.right, t.bottom),
-                        displaySize(display));
+                        displaySize(t.displayId));
             }
         }
         // A closed window's entries would otherwise be held for the life of the
@@ -1719,9 +1845,11 @@ public final class CaptionService extends AccessibilityService {
         }
     }
 
-    /** 1x1 invisible window that exists only to own a valid host token. */
-    private View anchorView;
-    private int anchorDisplay = -1;
+    /**
+     * 1x1 invisible windows that exist only to own a valid host token: one per display a
+     * bar is drawn on, the desktop's first screen and each of its other screens.
+     */
+    private final SparseArray<View> anchors = new SparseArray<>();
 
     /**
      * Our own token source, so captions do not depend on the launcher Activity being up.
@@ -1735,8 +1863,12 @@ public final class CaptionService extends AccessibilityService {
      */
     private Object anchorToken(Display display) {
         try {
-            if (anchorView == null || anchorDisplay != display.getDisplayId()) {
-                dropAnchor();
+            int id = display.getDisplayId();
+            View anchorView = anchors.get(id);
+            if (anchorView == null) {
+                // A display that is gone takes its anchor's window with it; its entry
+                // goes here, the next time any anchor is asked for.
+                dropGoneAnchors();
                 android.content.Context ctx = createDisplayContext(display)
                         .createWindowContext(
                                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, null);
@@ -1747,9 +1879,9 @@ public final class CaptionService extends AccessibilityService {
                                 | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
                         PixelFormat.TRANSLUCENT);
                 ctx.getSystemService(WindowManager.class).addView(v, lp);
+                anchors.put(id, v);
                 anchorView = v;
-                anchorDisplay = display.getDisplayId();
-                trace("anchor added on display " + anchorDisplay);
+                trace("anchor added on display " + id);
             }
             android.view.AttachedSurfaceControl root = anchorView.getRootSurfaceControl();
             return root == null ? null : root.getInputTransferToken();
@@ -1759,15 +1891,28 @@ public final class CaptionService extends AccessibilityService {
         }
     }
 
-    private void dropAnchor() {
-        if (anchorView == null) return;
+    /** The anchors of displays that no longer exist. */
+    private void dropGoneAnchors() {
+        android.hardware.display.DisplayManager dm =
+                getSystemService(android.hardware.display.DisplayManager.class);
+        for (int i = anchors.size() - 1; i >= 0; i--) {
+            if (dm != null && dm.getDisplay(anchors.keyAt(i)) != null) continue;
+            removeAnchor(anchors.valueAt(i));
+            anchors.removeAt(i);
+        }
+    }
+
+    private static void removeAnchor(View anchorView) {
         try {
             anchorView.getContext().getSystemService(WindowManager.class)
                     .removeViewImmediate(anchorView);
         } catch (Throwable ignored) {
         }
-        anchorView = null;
-        anchorDisplay = -1;
+    }
+
+    private void dropAnchor() {
+        for (int i = 0; i < anchors.size(); i++) removeAnchor(anchors.valueAt(i));
+        anchors.clear();
     }
 
     /**
@@ -2342,12 +2487,73 @@ public final class CaptionService extends AccessibilityService {
             items.add(CaptionMenu.item(getString(R.string.cap_tablet_size), null, tablet,
                     () -> sizeAs(task.taskId, true)));
         }
+        // A computer with more than one monitor shows a screen of the desktop on each: one
+        // row per other screen, numbered as the computer's windows for them are.
+        WmClient.Task now = tasks.containsKey(task.taskId) ? tasks.get(task.taskId) : task;
+        List<Integer> screens = screens();
+        if (screens.size() > 1 && !captionsOff) {
+            items.add(CaptionMenu.separator());
+            for (int n = 0; n < screens.size(); n++) {
+                final int to = screens.get(n);
+                if (to == now.displayId) continue;
+                items.add(CaptionMenu.item(getString(R.string.cap_move_to_screen, n + 1), null,
+                        false, () -> moveToScreen(task.taskId, to)));
+            }
+        }
         if (LauncherActivity.touchpadOffered()) {
             items.add(CaptionMenu.separator());
             items.add(CaptionMenu.item(getString(R.string.cap_touchpad), null, false,
                     LauncherActivity::openTouchpadFromCaption));
         }
         openMenu(task, button, CaptionMenu.MORE, items);
+    }
+
+    /**
+     * The desktop's screens in the order people number them: the first screen, then each
+     * other one (a computer with more than one monitor) in the order it opened. Main thread.
+     */
+    private List<Integer> screens() {
+        List<Integer> out = new ArrayList<>();
+        if (desktopDisplayId > 0) out.add(desktopDisplayId);
+        for (int d : ScreenActivity.displays()) {
+            if (d > 0 && !out.contains(d)) out.add(d);
+        }
+        return out;
+    }
+
+    /**
+     * More's Move to screen: the window to another screen of the desktop, its app left
+     * running as it is (the daemon reparents the task). It keeps its size and its place in
+     * proportion ({@link CaptionMath#carry}); a maximised one fills the new screen, and its
+     * ▢ still brings it back to its own size there.
+     */
+    private void moveToScreen(int taskId, int to) {
+        WmClient.Task t = tasks.get(taskId);
+        if (t == null || wm == null) return;
+        final int from = t.displayId;
+        if (from == to) return;
+        final int px = captionHeight(taskId);
+        final int[] fromMax = maxRect(from);
+        final int[] toMax = maxRect(to);
+        final boolean wasMax = near(t, fromMax);
+        final int[] r = wasMax ? toMax
+                : CaptionMath.carry(new int[]{t.left, t.top, t.right, t.bottom}, fromMax, toMax);
+        int[] back = restoreBounds.get(taskId);
+        if (wasMax && back != null) {
+            restoreBounds.put(taskId, CaptionMath.carry(back, fromMax, toMax));
+        } else if (!wasMax) {
+            maximized.remove(taskId);
+            restoreBounds.remove(taskId);
+        }
+        trace("move task " + taskId + " from display " + from + " to " + to + " -> "
+                + r[0] + "," + r[1] + "," + r[2] + "," + r[3]);
+        wm.post(() -> {
+            boolean moved = wm.toDisplay(from, taskId, to, r[0], r[1], r[2], r[3], px);
+            main.post(() -> {
+                if (!moved) trace("move task " + taskId + ": the daemon refused or is too old");
+                kick();
+            });
+        });
     }
 
     /**
@@ -2685,7 +2891,9 @@ public final class CaptionService extends AccessibilityService {
     private void onMinimise(WmClient.Task task) {
         final int display = task.displayId;
         final int id = task.taskId;
-        minimised.put(id, new Min(task.pkg, task.activity, SystemClock.uptimeMillis()));
+        Min m = new Min(task.pkg, task.activity, SystemClock.uptimeMillis());
+        m.display = display;
+        minimised.put(id, m);
         publishMinimised();
         wm.post(() -> wm.hide(display, id));
     }
@@ -2716,10 +2924,21 @@ public final class CaptionService extends AccessibilityService {
         /** Not part of a batch — restore before anything that is. */
         static final int LOOSE = -1;
 
+        /**
+         * The display the window was hidden on, -1 if not known: the desktop can have
+         * more than one screen, and a window is shown again where it is.
+         */
+        int display = -1;
+
         Min(String pkg, String activity, long since) {
             this.pkg = pkg;
             this.activity = activity;
             this.since = since;
+        }
+
+        /** Where to show it again: its own display, or {@code fallback} if not known. */
+        int on(int fallback) {
+            return display > 0 ? display : fallback;
         }
     }
 
@@ -2797,7 +3016,8 @@ public final class CaptionService extends AccessibilityService {
         java.util.Collections.sort(back, (a, b) -> b.getValue().depth - a.getValue().depth);
         for (Map.Entry<Integer, Min> e : back) {
             final int id = e.getKey();
-            wm.post(() -> wm.show(display, id));
+            final int on = e.getValue().on(display);
+            wm.post(() -> wm.show(on, id));
         }
     }
 
@@ -2828,7 +3048,12 @@ public final class CaptionService extends AccessibilityService {
             // unordered walk — and `minimised` is a HashMap — would hand back
             // a desktop shuffled into an arbitrary order with the wrong window
             // focused.
-            List<Map.Entry<Integer, Min>> back = new ArrayList<>(minimised.entrySet());
+            // This screen's alone: a window minimised on another screen of the desktop
+            // stays where its own taskbar can bring it back.
+            List<Map.Entry<Integer, Min>> back = new ArrayList<>();
+            for (Map.Entry<Integer, Min> e : minimised.entrySet()) {
+                if (e.getValue().on(display) == display) back.add(e);
+            }
             java.util.Collections.sort(back, (a, b) -> b.getValue().depth - a.getValue().depth);
             for (Map.Entry<Integer, Min> e : back) {
                 final int id = e.getKey();
@@ -2845,6 +3070,7 @@ public final class CaptionService extends AccessibilityService {
             WmClient.Task t = open.get(i);
             Min m = new Min(t.pkg, t.activity, SystemClock.uptimeMillis());
             m.depth = i;
+            m.display = display;
             minimised.put(t.taskId, m);
             final int id = t.taskId;
             wm.post(() -> wm.hide(display, id));
@@ -2865,12 +3091,21 @@ public final class CaptionService extends AccessibilityService {
                     // of the package, the taskbar's meaning.
                     String activity = i.getStringExtra("activity");
                     final int display = desktopDisplayId;
+                    // The screen whose taskbar asked, when one did: a window minimised
+                    // there is the one meant, ahead of the same app's on another screen.
+                    final int from = i.getIntExtra("display", -1);
+                    Map.Entry<Integer, Min> pick = null;
                     for (Map.Entry<Integer, Min> e : minimised.entrySet()) {
                         if (!pkg.equals(e.getValue().pkg)) continue;
                         if (activity != null && !activity.equals(e.getValue().activity)) continue;
-                        final int taskId = e.getKey();
+                        if (pick == null || e.getValue().on(display) == from) pick = e;
+                        if (from < 0 || e.getValue().on(display) == from) break;
+                    }
+                    if (pick != null) {
+                        final int taskId = pick.getKey();
+                        final int on = pick.getValue().on(display);
                         // The reconcile drops it from `minimised` once it is visible again.
-                        wm.post(() -> unhide(display, taskId, pkg, 0));
+                        wm.post(() -> unhide(on, taskId, pkg, 0));
                         return;
                     }
                     // Not minimised. Every sender means "show me this window": the Task
@@ -2878,7 +3113,8 @@ public final class CaptionService extends AccessibilityService {
                     // A window that is open behind others is shown by bringing it to the
                     // front, as a click on it does. This used to do nothing at all, so the
                     // Task Manager's row only ever worked on a minimised window.
-                    wm.post(() -> raise(display, pkg, activity));
+                    final int first = from > 0 ? from : display;
+                    wm.post(() -> raiseOnAnyScreen(first, display, pkg, activity));
                 }
             };
 
@@ -2890,9 +3126,9 @@ public final class CaptionService extends AccessibilityService {
      * survive a restart of the service) is un-hidden, since a reorder alone leaves it
      * hidden.
      */
-    private void raise(int display, String pkg, String activity) {
+    private boolean raise(int display, String pkg, String activity) {
         List<WmClient.Task> live = wm.list(display);
-        if (live == null) return;
+        if (live == null) return false;
         for (WmClient.Task t : live) {                       // topmost first
             if (!pkg.equals(t.pkg) || isDesktopTask(t)) continue;
             if (activity != null && !activity.equals(t.activity)) continue;
@@ -2901,7 +3137,21 @@ public final class CaptionService extends AccessibilityService {
             } else {
                 unhide(display, t.taskId, pkg, 0);
             }
-            return;
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * {@link #raise} on {@code first}, then on the desktop's first screen, then on every
+     * other screen of the desktop: a window of ours (Settings, the Task Manager) is open
+     * once, on whichever screen it was opened or moved to. On the daemon's thread.
+     */
+    private void raiseOnAnyScreen(int first, int desktop, String pkg, String activity) {
+        if (raise(first, pkg, activity)) return;
+        if (desktop != first && raise(desktop, pkg, activity)) return;
+        for (int d : ScreenActivity.displays()) {
+            if (d != first && d != desktop && raise(d, pkg, activity)) return;
         }
     }
 
@@ -2997,20 +3247,25 @@ public final class CaptionService extends AccessibilityService {
     private void publishMinimised() {
         StringBuilder pkgs = new StringBuilder();
         StringBuilder activities = new StringBuilder();
+        StringBuilder displays = new StringBuilder();
         for (Min m : minimised.values()) {
             if (pkgs.length() > 0) {
                 pkgs.append(',');
                 activities.append(',');
+                displays.append(',');
             }
             pkgs.append(m.pkg);
             activities.append(m.activity);
+            displays.append(m.on(desktopDisplayId));
         }
         sendBroadcast(new android.content.Intent(LauncherActivity.ACTION_MINIMISED)
                 .setPackage(getPackageName())
                 .putExtra("pkgs", pkgs.toString())
                 // aligned with pkgs — the launcher needs the per-window view
                 // to route its own two windows' restore correctly
-                .putExtra("activities", activities.toString()));
+                .putExtra("activities", activities.toString())
+                // aligned too: each screen of the desktop keeps its own windows' pins
+                .putExtra("displays", displays.toString()));
     }
 
     private void release(Caption c) {

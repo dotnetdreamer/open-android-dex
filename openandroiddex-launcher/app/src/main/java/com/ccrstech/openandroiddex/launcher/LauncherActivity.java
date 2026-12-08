@@ -283,6 +283,36 @@ public class LauncherActivity extends Activity implements WidgetLaunch.Desktop {
     }
 
     /**
+     * True on another screen of the desktop ({@link ScreenActivity}): a computer with more
+     * than one monitor shows the desktop on each, every one a display of its own on the
+     * phone, and this activity on every one of them.
+     *
+     * Such a screen has its own wallpaper, taskbar and Start menu, and opens apps on its own
+     * display. What belongs to the phone as a whole stays with the first screen, the one
+     * the computer opened the desktop with: the request queue to the computer (density,
+     * animations, pointer speed), the desktop icons and widgets (one host id per app),
+     * Linux, the notification banners, the phone's touchpad, and the computer's own
+     * broadcasts, which name that screen's windows. Never {@link #live} either: everything
+     * that asks for "the desktop" means that first screen.
+     */
+    boolean extraScreen() {
+        return false;
+    }
+
+    /**
+     * Another screen of the desktop is already on this display, so this one closes as it
+     * opens: the computer starts a screen on each of its displays again after the launcher
+     * restarts, not knowing whether the restart took the one there (ScreenActivity). The
+     * first screen is singleTask and never has a twin.
+     */
+    boolean duplicate() {
+        return false;
+    }
+
+    /** onCreate got past {@link #duplicate}: there is a desktop here to take down. */
+    private boolean built;
+
+    /**
      * A bind/configure detour finished. The widget id is the whole staleness
      * test: the detour names the widget it was opened for even when the system
      * hands back a data-less RESULT_CANCELED, which is the one case the old
@@ -536,20 +566,29 @@ public class LauncherActivity extends Activity implements WidgetLaunch.Desktop {
             // a minimised window is not visible, so it would otherwise vanish from the
             // taskbar the moment it is minimised — indistinguishable from being closed.
             next.addAll(minimisedPkgs);
-            // keep icon order stable: surviving entries keep their slot,
-            // newly opened apps append on the right
-            LinkedHashSet<String> merged = new LinkedHashSet<>();
-            for (String p : runningPkgs) {
-                if (next.contains(p)) merged.add(p);
-            }
-            merged.addAll(next);
-            if (!merged.equals(runningPkgs)) {
-                runningPkgs.clear();
-                runningPkgs.addAll(merged);
-                refreshOpenApps();
-            }
+            showRunning(next);
         }
     };
+
+    /**
+     * The apps open on this display are now {@code next}: the taskbar's row follows. From
+     * the computer's broadcast on the first screen, from this display's own task list on
+     * another screen ({@link ScreenActivity}).
+     */
+    void showRunning(LinkedHashSet<String> next) {
+        // keep icon order stable: surviving entries keep their slot,
+        // newly opened apps append on the right
+        LinkedHashSet<String> merged = new LinkedHashSet<>();
+        for (String p : runningPkgs) {
+            if (next.contains(p)) merged.add(p);
+        }
+        merged.addAll(next);
+        if (!merged.equals(runningPkgs)) {
+            runningPkgs.clear();
+            runningPkgs.addAll(merged);
+            refreshOpenApps();
+        }
+    }
 
     /**
      * The Default density the desktop app moved the display to. Kept, and
@@ -679,18 +718,26 @@ public class LauncherActivity extends Activity implements WidgetLaunch.Desktop {
         @Override
         public void onReceive(Context ctx, Intent intent) {
             String csv = intent.getStringExtra("pkgs");
-            LinkedHashSet<String> next = new LinkedHashSet<>();
-            if (csv != null) {
-                for (String p : csv.split(",")) {
-                    if (!p.trim().isEmpty()) next.add(p.trim());
-                }
-            }
-            LinkedHashSet<String> nextActs = new LinkedHashSet<>();
             String activitiesCsv = intent.getStringExtra("activities");
-            if (activitiesCsv != null) {
-                for (String a : activitiesCsv.split(",")) {
-                    if (!a.trim().isEmpty()) nextActs.add(a.trim());
+            String displaysCsv = intent.getStringExtra("displays");
+            // Aligned lists. A window minimised on another screen of the desktop is
+            // that screen's to show and bring back, not this one's.
+            String[] pkgs = csv == null ? new String[0] : csv.split(",", -1);
+            String[] acts = activitiesCsv == null ? new String[0] : activitiesCsv.split(",", -1);
+            String[] ons = displaysCsv == null ? new String[0] : displaysCsv.split(",", -1);
+            int mine = displayId();
+            LinkedHashSet<String> next = new LinkedHashSet<>();
+            LinkedHashSet<String> nextActs = new LinkedHashSet<>();
+            for (int k = 0; k < pkgs.length; k++) {
+                if (k < ons.length && !ons[k].trim().isEmpty()) {
+                    try {
+                        if (Integer.parseInt(ons[k].trim()) != mine) continue;
+                    } catch (NumberFormatException ignored) {
+                        // no screen named: everyone's, as before screens had their own
+                    }
                 }
+                if (!pkgs[k].trim().isEmpty()) next.add(pkgs[k].trim());
+                if (k < acts.length && !acts[k].trim().isEmpty()) nextActs.add(acts[k].trim());
             }
             // Two of our OWN windows share one package, so the package set can
             // stay identical while the set of minimised windows changes — react
@@ -875,6 +922,15 @@ public class LauncherActivity extends Activity implements WidgetLaunch.Desktop {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (duplicate()) {
+            // Nothing built, nothing to take down (onDestroy): Android goes straight
+            // from here to onDestroy for an activity finished in onCreate.
+            DexLog.step("launcher", "a screen of the desktop is already on display "
+                    + displayId() + " — this one closes");
+            finish();
+            return;
+        }
+        built = true;
         refreshDisplayMetrics();
         // First line the PC sees from us: which display we actually landed on
         // (it asked for one specific id), at what scale, and which of the two
@@ -884,62 +940,75 @@ public class LauncherActivity extends Activity implements WidgetLaunch.Desktop {
                 + (compact ? " — compact chrome" : ""));
         theme = DexTheme.of(this);
         loadRecents();
-        rememberBaseDpi(getIntent());
-        reapplyDensity();
-        reapplyPerfMode();
-        reapplyPointerSpeed();
-        // before buildUi — the desktop grid rebuilds its widget views from
-        // these on every reload()
-        widgetManager = AppWidgetManager.getInstance(this);
-        widgetHost = new DexWidgetHost(this);
-        // Before any createView — that call copies the host's handler onto the
-        // view and applies the provider's first RemoteViews in one go, so this
-        // is the last moment a widget's own clicks can be claimed.
-        WidgetLaunch.install(widgetHost, this);
-        try {
-            // for the activity's whole life, not onStart..onStop: the desktop
-            // spends most of a session STOPPED behind maximized app windows,
-            // and it is exactly then that its widgets stay visible beside them
-            widgetHost.startListening();
-        } catch (Exception e) {
-            DexLog.warn("widgets", "startListening failed — widgets will not update", e);
+        // What belongs to the phone as a whole is the first screen's to do; see
+        // extraScreen for the list, and the guards below for each.
+        final boolean extra = extraScreen();
+        if (!extra) {
+            rememberBaseDpi(getIntent());
+            reapplyDensity();
+            reapplyPerfMode();
+            reapplyPointerSpeed();
+            // before buildUi — the desktop grid rebuilds its widget views from
+            // these on every reload()
+            widgetManager = AppWidgetManager.getInstance(this);
+            widgetHost = new DexWidgetHost(this);
+            // Before any createView — that call copies the host's handler onto the
+            // view and applies the provider's first RemoteViews in one go, so this
+            // is the last moment a widget's own clicks can be claimed.
+            WidgetLaunch.install(widgetHost, this);
+            try {
+                // for the activity's whole life, not onStart..onStop: the desktop
+                // spends most of a session STOPPED behind maximized app windows,
+                // and it is exactly then that its widgets stay visible beside them
+                widgetHost.startListening();
+            } catch (Exception e) {
+                DexLog.warn("widgets", "startListening failed — widgets will not update", e);
+            }
+            live = new WeakReference<>(this);
+            // A recreate() (language change) leaves the previous instance's detour
+            // task standing, and releaseOrphanedAdd is about to free the id that
+            // dialog is bound to. Close it first, so the release is honest. The
+            // forget covers the other direction: an entry from a life that ended
+            // without an onDestroy can name a task id nothing will ever retire.
+            WidgetDetourActivity.dismiss();
+            WidgetDetourActivity.forgetTasks();
+            releaseOrphanedAdd();
         }
-        live = new WeakReference<>(this);
-        // A recreate() (language change) leaves the previous instance's detour
-        // task standing, and releaseOrphanedAdd is about to free the id that
-        // dialog is bound to. Close it first, so the release is honest. The
-        // forget covers the other direction: an entry from a life that ended
-        // without an onDestroy can name a task id nothing will ever retire.
-        WidgetDetourActivity.dismiss();
-        WidgetDetourActivity.forgetTasks();
-        releaseOrphanedAdd();
         buildUi();
         setupTaskbar();
-        // After the dock, which is what its button reports into.
-        restorePad();
-        // Posted, and late: this is a flyout anchored to the dock, and onCreate
-        // is the one moment the dock may still be an in-activity bar waiting on
-        // the overlay app-op (see scheduleOverlayUpgrade).
-        handler.postDelayed(this::maybeOfferHome, 1500);
-        loadApps();
-        IntentFilter filter = new IntentFilter(ACTION_RUNNING);
-        if (android.os.Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(runningReceiver, filter, Context.RECEIVER_EXPORTED);
-        } else {
-            registerReceiver(runningReceiver, filter);
+        if (!extra) {
+            // After the dock, which is what its button reports into.
+            restorePad();
+            // Posted, and late: this is a flyout anchored to the dock, and onCreate
+            // is the one moment the dock may still be an in-activity bar waiting on
+            // the overlay app-op (see scheduleOverlayUpgrade).
+            handler.postDelayed(this::maybeOfferHome, 1500);
         }
-        // Our own windows report themselves directly — no broadcast, they are
-        // in this very process. Registering REPLACES any earlier listener, so a
-        // density-driven relaunch of the desktop cannot leave a dead one behind.
-        OwnWindows.setListener(ownWindowsListener);
-        LinuxWindows.get(this).addListener(linuxWindowsListener);
-        // Same again for the notification listener: it is a service in this
-        // very process, so it reports directly rather than over a broadcast.
-        // Registered whether or not the grant is in place — the service binds
-        // whenever the user (or the PC's deploy) turns access on, which can
-        // happen mid-session, and this is what picks it up without a relaunch.
-        DexNotifications.setListener(notificationListener);
-        // Same process, so not exported.
+        loadApps();
+        // The computer's broadcasts name the first screen's windows, its gestures and
+        // its file transfers: another screen keeps its taskbar from its own display's
+        // task list (ScreenActivity), and leaves the rest to the first screen.
+        if (!extra) {
+            IntentFilter filter = new IntentFilter(ACTION_RUNNING);
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(runningReceiver, filter, Context.RECEIVER_EXPORTED);
+            } else {
+                registerReceiver(runningReceiver, filter);
+            }
+            // Our own windows report themselves directly — no broadcast, they are
+            // in this very process. Registering REPLACES any earlier listener, so a
+            // density-driven relaunch of the desktop cannot leave a dead one behind.
+            OwnWindows.setListener(ownWindowsListener);
+            LinuxWindows.get(this).addListener(linuxWindowsListener);
+            // Same again for the notification listener: it is a service in this
+            // very process, so it reports directly rather than over a broadcast.
+            // Registered whether or not the grant is in place — the service binds
+            // whenever the user (or the PC's deploy) turns access on, which can
+            // happen mid-session, and this is what picks it up without a relaunch.
+            DexNotifications.setListener(notificationListener);
+        }
+        // Same process, so not exported. Every screen: each keeps the pins of the
+        // windows minimised on it (the broadcast names the screen of each).
         IntentFilter minimisedFilter = new IntentFilter(ACTION_MINIMISED);
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             registerReceiver(minimisedReceiver, minimisedFilter, Context.RECEIVER_NOT_EXPORTED);
@@ -952,34 +1021,36 @@ public class LauncherActivity extends Activity implements WidgetLaunch.Desktop {
         } else {
             registerReceiver(settingsReceiver, settingsFilter);
         }
-        IntentFilter gestureFilter = new IntentFilter(ACTION_GESTURE);
-        if (android.os.Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(gestureReceiver, gestureFilter, Context.RECEIVER_EXPORTED);
-        } else {
-            registerReceiver(gestureReceiver, gestureFilter);
-        }
-        // From the PC (adb), like the running-apps broadcast: exported.
-        IntentFilter transferFilter = new IntentFilter(ACTION_TRANSFER);
-        if (android.os.Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(transferReceiver, transferFilter, Context.RECEIVER_EXPORTED);
-        } else {
-            registerReceiver(transferReceiver, transferFilter);
-        }
-        // Also from the PC (adb), so exported for the same reason.
-        IntentFilter filesFilter = new IntentFilter(ACTION_FILES);
-        if (android.os.Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(filesReceiver, filesFilter, Context.RECEIVER_EXPORTED);
-        } else {
-            registerReceiver(filesReceiver, filesFilter);
-        }
-        // And again, from the shell alone (see the receiver).
-        IntentFilter defaultDensityFilter = new IntentFilter(ACTION_DEFAULT_DENSITY);
-        String shellOnly = android.Manifest.permission.WRITE_SECURE_SETTINGS;
-        if (android.os.Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(defaultDensityReceiver, defaultDensityFilter, shellOnly, null,
-                    Context.RECEIVER_EXPORTED);
-        } else {
-            registerReceiver(defaultDensityReceiver, defaultDensityFilter, shellOnly, null);
+        if (!extra) {
+            IntentFilter gestureFilter = new IntentFilter(ACTION_GESTURE);
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(gestureReceiver, gestureFilter, Context.RECEIVER_EXPORTED);
+            } else {
+                registerReceiver(gestureReceiver, gestureFilter);
+            }
+            // From the PC (adb), like the running-apps broadcast: exported.
+            IntentFilter transferFilter = new IntentFilter(ACTION_TRANSFER);
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(transferReceiver, transferFilter, Context.RECEIVER_EXPORTED);
+            } else {
+                registerReceiver(transferReceiver, transferFilter);
+            }
+            // Also from the PC (adb), so exported for the same reason.
+            IntentFilter filesFilter = new IntentFilter(ACTION_FILES);
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(filesReceiver, filesFilter, Context.RECEIVER_EXPORTED);
+            } else {
+                registerReceiver(filesReceiver, filesFilter);
+            }
+            // And again, from the shell alone (see the receiver).
+            IntentFilter defaultDensityFilter = new IntentFilter(ACTION_DEFAULT_DENSITY);
+            String shellOnly = android.Manifest.permission.WRITE_SECURE_SETTINGS;
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(defaultDensityReceiver, defaultDensityFilter, shellOnly, null,
+                        Context.RECEIVER_EXPORTED);
+            } else {
+                registerReceiver(defaultDensityReceiver, defaultDensityFilter, shellOnly, null);
+            }
         }
         // sticky: returns the latest battery snapshot immediately
         lastBattery = registerReceiver(batteryReceiver,
@@ -1001,9 +1072,9 @@ public class LauncherActivity extends Activity implements WidgetLaunch.Desktop {
         android.hardware.display.DisplayManager dm =
                 (android.hardware.display.DisplayManager) getSystemService(DISPLAY_SERVICE);
         dm.registerDisplayListener(displayListener, handler);
-        DexLog.step("launcher", "desktop ready — " + allApps.size() + " apps, taskbar "
-                + taskbarWhere());
-        maybeOfferTouchpad();
+        DexLog.step("launcher", (extra ? "another screen of the desktop" : "desktop")
+                + " ready — " + allApps.size() + " apps, taskbar " + taskbarWhere());
+        if (!extra) maybeOfferTouchpad();
     }
 
 
@@ -1153,6 +1224,7 @@ public class LauncherActivity extends Activity implements WidgetLaunch.Desktop {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        if (!built) return;   // closed as it opened (duplicate)
         // Drops the sampler's view references. The gauge lives in the
         // activity's own view tree now, so it goes with the window either way.
         detachPerfGauge();
@@ -1211,8 +1283,10 @@ public class LauncherActivity extends Activity implements WidgetLaunch.Desktop {
         if (shotHud != null) shotHud.detach();
         if (live != null && live.get() == this) live = null;
         // never end a session — or a recreate — with a detour task standing
-        // on the display, waiting for a desktop that is going away
-        WidgetDetourActivity.dismiss();
+        // on the display, waiting for a desktop that is going away. Another
+        // screen never opens one (it has no widgets), and the first screen's
+        // may still be open.
+        if (!extraScreen()) WidgetDetourActivity.dismiss();
         try {
             if (torchCallback != null) {
                 ((CameraManager) getSystemService(CAMERA_SERVICE))
@@ -1321,7 +1395,7 @@ public class LauncherActivity extends Activity implements WidgetLaunch.Desktop {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        if (rememberBaseDpi(intent)) reapplyDensity();
+        if (!extraScreen() && rememberBaseDpi(intent)) reapplyDensity();
         handler.post(this::maybeRebuildForDisplay);
     }
 
@@ -1912,6 +1986,10 @@ public class LauncherActivity extends Activity implements WidgetLaunch.Desktop {
     static void captionServiceChanged() {
         LauncherActivity desktop = liveDesktop();
         if (desktop != null) desktop.handler.post(desktop::retakeTaskbarWindow);
+        // Every other screen's bar is the same service's overlay, on its own display.
+        for (LauncherActivity screen : ScreenActivity.all()) {
+            screen.handler.post(screen::retakeTaskbarWindow);
+        }
     }
 
     private void retakeTaskbarWindow() {
@@ -2144,7 +2222,9 @@ public class LauncherActivity extends Activity implements WidgetLaunch.Desktop {
         // has — the app list, the grid, the taskbar overlay and the caption
         // service all land in the same second — and anything that arms a
         // platform deadline against the main thread is asking to miss it.
-        if (Linux.abiSupported()) {
+        //
+        // The first screen's alone: Linux is the phone's, whatever screens show it.
+        if (Linux.abiSupported() && !extraScreen()) {
             // The shared folder exists from the first desktop session, not
             // from the first Linux launch: someone staging files in My Files
             // or over USB before ever opening Linux has to find it there. Off
@@ -2972,6 +3052,9 @@ public class LauncherActivity extends Activity implements WidgetLaunch.Desktop {
      */
     private void startDesktopDrag(AppEntry app) {
         if (desktopGrid == null || dragLayer == null || dragApp != null) return;
+        // The icons are the first screen's (DesktopGrid#reload): one dropped here would
+        // land there, out of sight.
+        if (extraScreen()) return;
         drawer.cancelChildTouch();
         dismissPopups();
         dragApp = app;
@@ -6528,8 +6611,9 @@ public class LauncherActivity extends Activity implements WidgetLaunch.Desktop {
         // Our own windows (Settings, Linux) never resolve to an AppEntry —
         // loadApps() skips our package — so the loop below drops them. Add them
         // by hand, or an open Linux window would have no taskbar presence at
-        // all and a minimised one no way back.
-        addOwnWindowTiles();
+        // all and a minimised one no way back. On the first screen only: the
+        // set is every one of ours, whatever screen it is on.
+        if (!extraScreen()) addOwnWindowTiles();
         for (String pkg : runningPkgs) {
             AppEntry entry = findByPackage(pkg);
             if (entry == null) continue;
@@ -7473,7 +7557,9 @@ public class LauncherActivity extends Activity implements WidgetLaunch.Desktop {
         if (minimisedPkgs.contains(pkg)) {
             sendBroadcast(new Intent(ACTION_RESTORE)
                     .setPackage(getPackageName())
-                    .putExtra("pkg", pkg));
+                    .putExtra("pkg", pkg)
+                    // this screen's window of the app, on a desktop of several screens
+                    .putExtra("display", displayId()));
             // Only CaptionService knows which task that package's minimised window is, and
             // it is restarted on every reconnect. If the restore is not acknowledged — the
             // pin disappears once the window is back — assume nobody is listening and start

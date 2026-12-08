@@ -170,6 +170,25 @@ public final class CaptionMathCheck {
         check(!withIcon[0] && countShown(withIcon) == 6 && noIcon[1] && noIcon[2] && countShown(noIcon) == 7,
                 "at 340 px a bar with an icon drops only the icon, and one with no icon keeps everything");
 
+        // ── More's Move to screen: a 1920 x 1032 room to a 2560 x 1392 one and back ──
+        final int[] fhd = {0, 0, 1916, 1032};
+        final int[] qhd = {0, 0, 2556, 1392};
+        same(CaptionMath.carry(new int[]{100, 50, 900, 650}, fhd, qhd),
+                new int[]{157, 92, 957, 692},
+                "a window keeps its size and its place in proportion on a bigger screen");
+        same(CaptionMath.carry(new int[]{1116, 432, 1916, 1032}, fhd, qhd),
+                new int[]{1756, 792, 2556, 1392},
+                "…one in the bottom-right corner stays in that corner");
+        same(CaptionMath.carry(new int[]{0, 0, 1916, 600}, fhd, qhd),
+                new int[]{320, 0, 2236, 600},
+                "…one as wide as its room comes to the middle of the new one, that way");
+        same(CaptionMath.carry(new int[]{200, 100, 2400, 1300}, qhd, fhd),
+                new int[]{0, 0, 1916, 1032},
+                "a window bigger than the new screen's room is cut down to it, inside it");
+        same(CaptionMath.carry(new int[]{-300, 900, 500, 1500}, fhd, qhd),
+                new int[]{0, 792, 800, 1392},
+                "a window hanging off its screen lands inside the new one");
+
         System.out.println("done " + checks);
         System.exit(failures == 0 ? 0 : 1);
     }

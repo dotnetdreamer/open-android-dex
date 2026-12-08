@@ -302,6 +302,16 @@ final class WmClient {
     }
 
     /**
+     * A window to another screen of the desktop, at {@code l t r b} there, with its title
+     * bar's strip of {@code px} kept at its top; the app keeps its state (the daemon
+     * reparents the task). False if the daemon refused or is too old to know the verb.
+     */
+    boolean toDisplay(int from, int taskId, int to, int l, int t, int r, int b, int px) {
+        return ok(request("TODISPLAY " + from + " " + taskId + " " + to + " "
+                + l + " " + t + " " + r + " " + b + " " + Math.max(0, px)));
+    }
+
+    /**
      * Hand a launcher -> PC request to the daemon, under the id RequestProvider already
      * gave it.
      *

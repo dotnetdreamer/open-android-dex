@@ -1282,4 +1282,5 @@
     <string name="pr_easy_title">开启轻松访问？</string>
     <string name="pr_easy_body">开启后，你允许的电脑可以随时查看这部手机的屏幕，即使这部手机旁没有人，即使这部手机已锁屏。Android 不会先在这部手机上询问，但在共享屏幕期间仍会显示标志。开启控制后，电脑还可以在这部手机上点按和输入。只有通过这部手机上的代码获得允许的电脑才能连接。可以随时在这里关闭轻松访问。</string>
     <string name="pr_easy_yes">开启</string>
+    <string name="cap_move_to_screen">移到屏幕 %1$d</string>
 </resources>

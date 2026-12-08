@@ -16,6 +16,7 @@ mod remote;
 mod remote_desktop;
 mod remote_usb;
 mod scrcpy;
+mod screens;
 mod send;
 mod shell;
 mod transfer;
