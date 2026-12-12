@@ -6,6 +6,18 @@ The launcher ships proot and its two loaders as jniLibs:
                                                       libloader.so
                                                       libloader32.so
 
+LinuxOnDroid shares these binaries and adds a native ARMv7 build for phones
+that report only 32-bit Android ABIs, even when the CPU itself is 64-bit.
+The standalone app keeps these files in its own module so the desktop launcher
+continues to ship proot only for arm64-v8a and x86_64.
+
+    openandroiddex-launcher/linuxapp/src/main/jniLibs/armeabi-v7a/libproot.so
+                                                                  libloader.so
+
+The ARMv7 build calls the NDK's `armv7a-linux-androideabi21-clang`. Its
+`PROOT_LOADER` is already ELF32. This proot ignores `PROOT_LOADER_32`, which
+only selects a supplementary loader on a 64-bit host.
+
 They are **committed binaries**, not a build-time download. `Linux.java` points
 `LINUX_PROOT` / `PROOT_LOADER` / `PROOT_LOADER_32` at them by absolute path in
 `nativeLibraryDir` — the one directory an app targeting SDK 35 may exec from
@@ -67,6 +79,56 @@ A new proot needs no `Linux.PAYLOAD_VERSION` bump: it runs from the APK's
 native-lib folder, so installing the APK is all it takes, while a bump wipes
 every user's container.
 
+### `patches/link2symlink-statx.patch`
+
+With `--link2symlink`, proot redirects reads of a simulated hard link to its
+backing file. The kernel supplies that file's metadata. For `statx`, proot
+used to overwrite the result with a different structure, `struct stat`.
+On ARM, a mode of 0100600 then read as 33152 links. Debian's `groupadd`
+rejected its own lock file and left packages unconfigured. The patch writes
+only the 32-bit link count at the Linux `stx_nlink` offset, preserving the
+inode, mode, owner, size and timestamps returned by the kernel.
+
+To check a guest that uses `statx`, run this in its terminal. The two names
+should have the same inode, two links, mode 600 and five bytes. Removing
+one name should leave the other with one link.
+
+```sh
+f=$(mktemp) && printf hello > "$f" && ln "$f" "$f.link" &&
+  stat -Lc '%i %h %a %s' "$f" "$f.link" &&
+  rm "$f.link" && stat -Lc '%i %h %a %s' "$f" && rm "$f"
+```
+
+### `patches/link2symlink-tmpfile.patch`
+
+Alpine's `apk` writes its package database to an anonymous file when the
+filesystem supports `O_TMPFILE`. It then links the file through
+`/proc/self/fd`. The `--link2symlink` extension requires a named backing
+file, so this final step fails with EPERM even after package extraction.
+
+With that extension enabled, `open` and `openat` now return EOPNOTSUPP for
+linkable anonymous files. This lets `apk` use its own named temporary file
+and atomic rename. The patch leaves open flags and permissions intact.
+Directory opens and anonymous scratch files with `O_EXCL` still work.
+
+To reproduce, use a fresh Alpine rootfs on a filesystem that supports
+`O_TMPFILE`, such as tmpfs. With `--link2symlink`, verify the package was
+recorded as well as extracted.
+
+```sh
+apk update && apk add --no-cache git &&
+  git --version && apk info -e git && grep -x git /etc/apk/world
+```
+
+### `patches/translate-fchmodat2.patch`
+
+Void's package manager sets permissions through `fchmodat2` on newer
+kernels. Without path translation the kernel looks for an unpacked guest
+file on the Android side and returns ENOENT. Register syscall 452 on each
+supported ABI and use the existing translation for a directory descriptor,
+path and flags in argument four. Kernels without this syscall still return
+ENOSYS so the guest can fall back.
+
 ## Notes
 
 - **`libloader32.so` under `arm64-v8a/` is an ELF32 on purpose.** proot needs a
@@ -78,7 +140,5 @@ every user's container.
 - **proot itself is page-size agnostic** — it reads `sysconf(_SC_PAGE_SIZE)`
   rather than assuming 4096 (`src/execve/enter.c`, `src/tracee/mem.c`), so the
   alignment was the only blocker on the proot side.
-- Only `arm64-v8a` (phones) and `x86_64` (the emulator) are built; those are the
-  two ABIs the launcher stages.
 
 [1]: https://github.com/green-green-avk/build-proot-android

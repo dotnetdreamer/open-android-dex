@@ -53,6 +53,11 @@ ROOT=${LINUX_ROOT:-/data/local/tmp/linux}
 if [ -z "$LINUX_RT_SETSID" ] && [ -x /system/bin/setsid ]; then
   LINUX_RT_SETSID=1
   export LINUX_RT_SETSID
+  # Some Android 11 builds put the child in its own process group.
+  # setsid then forks. Keep the Java Process alive until the real child exits.
+  if [ -n "$LINUX_KERNEL" ]; then
+    exec /system/bin/setsid -w /system/bin/sh "$0" "$@"
+  fi
   exec /system/bin/setsid /system/bin/sh "$0" "$@"
 fi
 
@@ -675,7 +680,36 @@ env DISPLAY=:1 DBUS_SESSION_BUS_ADDRESS=unix:abstract=dex-session-bus \
   MOZ_CRASHREPORTER_DISABLE=1 MOZ_ENABLE_WAYLAND=0 \
   startxfce4 >/root/.vnc/session.log 2>&1 &
 XFCE=$!
-/usr/bin/websockify --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901 &
+# noVNC fetches dozens of small modules over persistent loopback HTTP.
+# Send the body immediately after the headers. Keep the packaged entry
+# point, its import path and arguments for Python launchers.
+set -- /usr/bin/websockify
+if IFS= read -r shebang < /usr/bin/websockify; then
+  case "$shebang" in
+    "#!/usr/bin/python3"|"#! /usr/bin/python3")
+      set -- /usr/bin/python3 -c "
+import os, sys
+sys.argv.pop(0)
+sys.path[0] = os.path.dirname(sys.argv[0])
+import runpy, socketserver
+socketserver.StreamRequestHandler.disable_nagle_algorithm = True
+runpy.run_path(sys.argv[0], run_name=__name__)" "$@" ;;
+    "#!/bin/sh")
+      # Void ships our pinned 0.13 proxy. Its threaded HTTP server avoids
+      # starting a Python interpreter for each parallel WebView connection.
+      if [ -f /usr/local/lib/websockify/websockify/__main__.py ]; then
+        # 0.13 reads unix_listen even for a TCP-only LibProxyServer.
+        set -- /usr/bin/python3 -c "
+import sys, socketserver
+sys.path[0] = \"/usr/local/lib/websockify\"
+from websockify import websocketproxy
+websocketproxy.LibProxyServer.unix_listen = None
+socketserver.StreamRequestHandler.disable_nagle_algorithm = True
+websocketproxy.websockify_init()" --libserver
+      fi ;;
+  esac
+fi
+"$@" --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901 &
 WS=$!
 # The dock follows the screen: see dockfit.py, written above this string. It
 # waits on X for a resize and costs nothing until one comes; niced, so that its
@@ -722,7 +756,7 @@ SESSION=$(echo "$SESSION" | sed "s/GEOMETRY/$GEO/")
 # ACTIVATED, so it is spawned by dbus-daemon and inherits dbus-daemon's
 # environment, not the session command's. dbus-daemon is started from inside
 # $SESSION, so the only environment both of them share is this one.
-"$PROOT" -0 --link2symlink --kill-on-exit -r "$ROOT/rootfs" \
+"$PROOT" ${LINUX_KERNEL:+-k "$LINUX_KERNEL"} -0 --link2symlink --kill-on-exit -r "$ROOT/rootfs" \
   -b /dev -b /proc -b /sys -b "$ROOT/tmp:/tmp" -b "$ROOT/shm:/dev/shm" \
   $STORAGE_BIND $SHARED_BIND \
   -w /root /usr/bin/env -i HOME=/root TERM=xterm-256color DEBIAN_FRONTEND=noninteractive \

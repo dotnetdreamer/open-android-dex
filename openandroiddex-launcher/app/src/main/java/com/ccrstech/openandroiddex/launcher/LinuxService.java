@@ -356,14 +356,15 @@ public class LinuxService extends Service {
      * clears what the app left behind (linux-setup.sh's repair_if_dirty and
      * drop_unwanted).
      */
-    static void skipStep(Context ctx, String app) {
+    static boolean skipStep(Context ctx, String app) {
         java.util.LinkedHashSet<String> keep = new java.util.LinkedHashSet<>();
         for (String id : Linux.OPTIONAL_APPS) {
             if (!id.equals(app) && Linux.wantsApp(ctx, id)) keep.add(id);
         }
-        Linux.setApps(ctx, keep);
+        if (!Linux.setApps(ctx, keep)) return false;
         DexLog.step("linux", "skipping " + app + " — asked on the install screen");
         send(ctx, ACTION_RERUN, 0, 0);
+        return true;
     }
 
     /**
@@ -489,9 +490,12 @@ public class LinuxService extends Service {
         }
     }
 
+    // A lifetime connection from LinuxActivity. Commands still arrive as intents.
+    private final IBinder desktopBinder = new android.os.Binder();
+
     @Override
     public IBinder onBind(Intent intent) {
-        return null;
+        return desktopBinder;
     }
 
     /**
@@ -1297,7 +1301,7 @@ public class LinuxService extends Service {
             idleStop();
             return;
         }
-        if (!Linux.abiSupported()) {
+        if (!Linux.abiSupported(this)) {
             writeError("unsupported-abi");
             idleStop();
             return;
@@ -1321,6 +1325,11 @@ public class LinuxService extends Service {
             }
             copyAsset("linux/linux-setup.sh", Linux.setupScript(this));
             copyAsset("linux/linux-rt.sh", Linux.rtScript(this));
+            LinuxDistro distro = LinuxDistro.selected(this);
+            if (distro == LinuxDistro.ALPINE || distro == LinuxDistro.VOID) {
+                String script = "linux-" + distro.id + ".sh";
+                copyAsset("linux/" + script, new File(dir, script));
+            }
             if (!ensureRootfs()) {
                 // Stopped for a wipe is not a failed download: the container
                 // this would describe is about to be deleted. Nor is one cut
@@ -1333,6 +1342,10 @@ public class LinuxService extends Service {
                 return;
             }
             if (wipesQueued.get() > 0) return;
+            if (distro == LinuxDistro.VOID && Linux.needsExtraction(dir)) {
+                writeState("extracting", 15, "extract-rootfs");
+                if (!unpackXz(dir)) return;
+            }
             runSetup(); // blocks here until the script exits
         } catch (Exception e) {
             DexLog.step("linux", "provision error: " + e);
@@ -1452,6 +1465,10 @@ public class LinuxService extends Service {
         }
         // Last, after the uninstall marker: between the two, a reader would
         // see neither and take the container for one waiting to be installed.
+        if (Linux.hasHomeScreen(this) && !Linux.clearSelection(this)) {
+            Linux.setRemoveFailure(this, 0, 1, "linux-apps");
+            return;
+        }
         Linux.setRemoving(this, false);
         DexLog.step("linux", "uninstall — container removed, nothing left, provisioning off");
     }
@@ -1597,13 +1614,14 @@ public class LinuxService extends Service {
      */
     private boolean ensureRootfs() {
         File out = Linux.rootfsTarball(this);
-        String want = Linux.rootfsSha256();
+        LinuxDistro.Image image = LinuxDistro.selected(this).image(Linux.primaryAbi());
+        if (image == null) return false;
+        String want = image.sha256;
         if (out.exists() && want != null && want.equalsIgnoreCase(sha256(out))) {
             return true; // already have it, verified
         }
-        String url = Linux.rootfsUrl();
-        if (url == null || want == null) return false;
-        writeState("pushing", 0, "downloading-ubuntu");
+        String url = image.url;
+        writeState("pushing", 0, "downloading-rootfs");
         File part = new File(out.getAbsolutePath() + ".part");
         Download d;
         try {
@@ -1630,7 +1648,7 @@ public class LinuxService extends Service {
                     int pct = (int) (d.seen * 25 / total); // download spans 0..25%
                     if (pct != lastPct) {
                         lastPct = pct;
-                        writeState("pushing", pct, "downloading-ubuntu");
+                        writeState("pushing", pct, "downloading-rootfs");
                     }
                 }
             }
@@ -1652,6 +1670,30 @@ public class LinuxService extends Service {
         }
         out.delete();
         return part.renameTo(out);
+    }
+
+    /** Only the verified archive reaches the decoder. Never hand a partial tar to setup. */
+    private boolean unpackXz(File dir) throws java.io.IOException {
+        File tar = new File(dir, "linux-rootfs.tar");
+        boolean complete = false;
+        try (InputStream file = new java.io.BufferedInputStream(
+                     new java.io.FileInputStream(Linux.rootfsTarball(this)));
+             // Void uses a 64 MiB dictionary. XZ also charges decoder overhead (KiB).
+             InputStream in = new org.tukaani.xz.XZInputStream(file, 72 * 1024);
+             FileOutputStream out = new FileOutputStream(tar)) {
+            byte[] buf = new byte[65536];
+            int n;
+            while ((n = in.read(buf)) != -1) {
+                if (wipesQueued.get() > 0 || Thread.currentThread().isInterrupted()) return false;
+                out.write(buf, 0, n);
+            }
+            complete = true;
+            return true;
+        } catch (OutOfMemoryError oom) {
+            throw new java.io.IOException("Not enough memory to unpack Void Linux", oom);
+        } finally {
+            if (!complete) tar.delete();
+        }
     }
 
     /** One rootfs download, run on a thread of its own; see {@link #ensureRootfs}. */

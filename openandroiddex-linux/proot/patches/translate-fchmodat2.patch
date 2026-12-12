@@ -1,0 +1,46 @@
+--- a/src/syscall/enter.c
++++ b/src/syscall/enter.c
+@@ -395 +395,2 @@
+-	case PR_fchownat:
++	case PR_fchownat:
++	case PR_fchmodat2:
+--- a/src/syscall/seccomp.c
++++ b/src/syscall/seccomp.c
+@@ -349 +349,2 @@
+-	{ PR_fchmodat,		0 },
++	{ PR_fchmodat,		0 },
++	{ PR_fchmodat2,		0 },
+--- a/src/syscall/sysnums-arm.h
++++ b/src/syscall/sysnums-arm.h
+@@ -347 +347,2 @@
+-	[ 439 ] = PR_faccessat2,
++	[ 439 ] = PR_faccessat2,
++	[ 452 ] = PR_fchmodat2,
+--- a/src/syscall/sysnums-arm64.h
++++ b/src/syscall/sysnums-arm64.h
+@@ -268 +268,2 @@
+-	[ 439 ] = PR_faccessat2,
++	[ 439 ] = PR_faccessat2,
++	[ 452 ] = PR_fchmodat2,
+--- a/src/syscall/sysnums-i386.h
++++ b/src/syscall/sysnums-i386.h
+@@ -357 +357,2 @@
+-	[ 439 ] = PR_faccessat2,
++	[ 439 ] = PR_faccessat2,
++	[ 452 ] = PR_fchmodat2,
+--- a/src/syscall/sysnums-x86_64.h
++++ b/src/syscall/sysnums-x86_64.h
+@@ -323 +323,2 @@
+-	[ 439 ] = PR_faccessat2,
++	[ 439 ] = PR_faccessat2,
++	[ 452 ] = PR_fchmodat2,
+--- a/src/syscall/sysnums.list
++++ b/src/syscall/sysnums.list
+@@ -68,6 +68,7 @@
+ SYSNUM(fchdir)
+ SYSNUM(fchmod)
+ SYSNUM(fchmodat)
++SYSNUM(fchmodat2)
+ SYSNUM(fchown)
+ SYSNUM(fchown32)
+ SYSNUM(fchownat)

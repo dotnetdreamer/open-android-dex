@@ -41,4 +41,4 @@ COPY patches /build/patches
 COPY build-proot.sh /build/build-proot.sh
 RUN chmod +x /build/build-proot.sh && /build/build-proot.sh
 
-# Artifacts land in /build/out/<abi>/{libproot.so,libloader.so,libloader32.so}.
+# /build/out/<abi>/ holds libproot.so, libloader.so and (64-bit hosts only) libloader32.so.

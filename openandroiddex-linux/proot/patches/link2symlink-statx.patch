@@ -1,0 +1,22 @@
+--- a/src/arch.h
++++ b/src/arch.h
+@@ -38,2 +38,3 @@
++#define OFFSETOF_STATX_NLINK 16
+ #define OFFSETOF_STATX_UID 20
+ #define OFFSETOF_STATX_GID 24
+--- a/src/extension/link2symlink/link2symlink.c
++++ b/src/extension/link2symlink/link2symlink.c
+@@ -437,2 +437,11 @@
+-		else if (sysnum == PR_statx)
+-			sysarg_stat = SYSARG_5;
++		else if (sysnum == PR_statx) {
++			/* translated_path already directed the kernel to the
++			 * backing file. Its statx result has the correct inode,
++			 * mode, timestamps and ownership. Only the link count
++			 * is synthetic. Copying a whole struct stat here would
++			 * overwrite unrelated fields in struct statx. */
++			uint32_t nlink = finalStat.st_nlink;
++			word_t buf = peek_reg(tracee, ORIGINAL, SYSARG_5);
++			return write_data(tracee, buf + OFFSETOF_STATX_NLINK,
++					&nlink, sizeof(nlink));
++		}

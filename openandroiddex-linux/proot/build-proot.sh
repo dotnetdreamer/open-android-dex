@@ -1,9 +1,9 @@
 #!/bin/bash
 # build-proot.sh — runs INSIDE the Docker image (see Dockerfile). Builds proot
-# + its two loaders for the ABIs the launcher ships, 16 KB page aligned.
+# + its loaders for the launcher and LinuxOnDroid, 16 KB page aligned.
 #
 # This is a re-implementation of green-green-avk/build-proot-android's
-# `make-proot-for-apk.sh` (commit 01f83b8), trimmed to our two ABIs and with two
+# `make-proot-for-apk.sh` (commit 01f83b8), trimmed to our three ABIs and with two
 # additions:
 #
 # - $ALIGN on every link. Android 15+ devices may use 16 KB memory pages; an
@@ -35,14 +35,14 @@ mkdir -p "$BUILD" "$OUT"
 # <clang arch> <jniLibs ABI>. The 32-bit loader is built from the same
 # compiler with -m32 (clang retargets aarch64->arm, x86_64->i386), which is why
 # an ELF32 ends up inside arm64-v8a/ — proot needs it to exec 32-bit guests.
-ARCHS='aarch64:arm64-v8a x86_64:x86_64'
+ARCHS='aarch64:arm64-v8a x86_64:x86_64 armv7a:armeabi-v7a'
 
 set_arch() {
   MARCH=$1
-  case "$MARCH" in arm*) MARCH_T=arm ;; *) MARCH_T=$MARCH ;; esac
-  CC_BIN="$TOOLCHAIN/bin/$MARCH-linux-android$API-clang"
+  case "$MARCH" in armv7a) TARGET=armv7a-linux-androideabi ;; *) TARGET=$MARCH-linux-android ;; esac
+  CC_BIN="$TOOLCHAIN/bin/$TARGET$API-clang"
   export AR="$TOOLCHAIN/bin/llvm-ar"
-  export AS="$TOOLCHAIN/bin/$MARCH_T-linux-android$API-clang"
+  export AS="$CC_BIN"
   export CC="$CC_BIN"
   export CXX="$CC_BIN++"
   export RANLIB="$TOOLCHAIN/bin/llvm-ranlib"
@@ -146,10 +146,14 @@ for SPEC in $ARCHS; do
       make V=1 "PREFIX=$INSTALL_ROOT" install
 
   mkdir -p "$OUT/$ABI"
-  ( cd "$INSTALL_ROOT/bin" && "$STRIP" proot libloader.so libloader32.so )
-  cp -f "$INSTALL_ROOT/bin/proot"          "$OUT/$ABI/libproot.so"
-  cp -f "$INSTALL_ROOT/bin/libloader.so"   "$OUT/$ABI/libloader.so"
-  cp -f "$INSTALL_ROOT/bin/libloader32.so" "$OUT/$ABI/libloader32.so"
+  # ARMv7 is already 32-bit. Only the 64-bit hosts build a second loader.
+  loaders=(libloader.so)
+  if [ "$MARCH" != armv7a ]; then loaders+=(libloader32.so); fi
+  ( cd "$INSTALL_ROOT/bin"
+    "$STRIP" proot "${loaders[@]}"
+    cp -f proot "$OUT/$ABI/libproot.so"
+    cp -f "${loaders[@]}" "$OUT/$ABI/"
+  )
 done
 
 # ── the whole reason this file exists: verify, do not assume ──────────────

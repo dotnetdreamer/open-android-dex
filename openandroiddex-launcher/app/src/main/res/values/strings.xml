@@ -581,9 +581,10 @@
          session rather than this app. -->
     <string name="ln_label" translatable="false">LinuxOnDroid</string>
     <!-- Linux: what goes into the container, asked before the download starts -->
+    <string name="ln_distro">Linux distribution</string>
     <string name="ln_apps_title">Choose what to install</string>
-    <string name="ln_apps_body">Ubuntu and the XFCE desktop always go in. Untick anything you do not want and it will not be downloaded.</string>
-    <string name="ln_apps_body_again">Ubuntu and the XFCE desktop are already installed. Tick anything you want added. Unticking does not remove what is already there.</string>
+    <string name="ln_apps_body">Every distribution includes the XFCE desktop. Choose which extra apps to install.</string>
+    <string name="ln_apps_body_again">Linux and the XFCE desktop are already installed. Tick anything you want added. Unticking does not remove what is already there.</string>
     <string name="ln_apps_firefox">Firefox</string>
     <string name="ln_apps_firefox_sub">Web browser from Mozilla. A large download.</string>
     <string name="ln_apps_chromium">Chromium</string>
@@ -591,17 +592,17 @@
     <string name="ln_apps_code">Visual Studio Code</string>
     <string name="ln_apps_code_sub">Code editor from Microsoft. A large download.</string>
     <string name="ln_apps_git">Git</string>
-    <string name="ln_apps_git_sub">Small. VS Code needs it for the Source Control panel.</string>
+    <string name="ln_apps_git_sub">Track changes to your code and work with others.</string>
     <string name="ln_apps_node">Node.js</string>
-    <string name="ln_apps_node_sub">JavaScript runtime with npm. The current LTS release.</string>
+    <string name="ln_apps_node_sub">JavaScript runtime with npm.</string>
     <string name="ln_apps_gimp">GIMP</string>
     <string name="ln_apps_gimp_sub">Image editor for photos and graphics. A large download.</string>
     <string name="ln_apps_intellij">IntelliJ IDEA Community</string>
     <string name="ln_apps_intellij_sub">Java IDE from JetBrains. The biggest download here.</string>
     <string name="ln_apps_go">Install</string>
-    <string name="ln_apps_go_none">Install Ubuntu only</string>
+    <string name="ln_apps_go_none">Install Linux only</string>
     <string name="ln_apps_menu">Choose Linux apps…</string>
-    <string name="ln_installing">Installing Ubuntu…</string>
+    <string name="ln_installing">Installing Linux…</string>
     <string name="ln_waiting">Waiting for the install to start…</string>
     <!-- The install screen's controls for the step it is on, and the error screen's Skip
          (LinuxActivity.updateStepRow). %1$s is the app's name as the chooser shows it. -->
@@ -625,12 +626,12 @@
     <string name="ln_retry">Retry</string>
     <string name="ln_cannot_open">Cannot open Linux</string>
     <string name="ln_reinstall">Reinstall Linux…</string>
-    <string name="ln_reinstall_body">This deletes the Ubuntu container completely — every app you installed and every file inside it — and installs a fresh one. The download is about 1 GB. Nothing outside Linux is affected.</string>
+    <string name="ln_reinstall_body">This deletes the Linux container completely — every app you installed and every file inside it — and installs a fresh one. The download is about 1 GB. Nothing outside Linux is affected.</string>
     <string name="ln_reinstall_go">Delete and reinstall</string>
     <string name="ln_reinstall_started">Reinstalling Linux. Open the Linux window to watch it.</string>
     <string name="ln_uninstall">Uninstall Linux…</string>
-    <string name="ln_uninstall_body">This deletes the Ubuntu container and frees the storage it was using — every app you installed and every file inside it. Linux will not reinstall itself; opening Linux again downloads it fresh. Your shared folder is kept, and nothing outside Linux is affected.</string>
-    <string name="ln_uninstall_body_noshare">This deletes the Ubuntu container and frees the storage it was using — every app you installed and every file inside it. Linux will not reinstall itself; opening Linux again downloads it fresh. Nothing outside Linux is affected.</string>
+    <string name="ln_uninstall_body">This deletes the Linux container and frees the storage it was using — every app you installed and every file inside it. Linux will not reinstall itself; opening Linux again downloads it fresh. Your shared folder is kept, and nothing outside Linux is affected.</string>
+    <string name="ln_uninstall_body_noshare">This deletes the Linux container and frees the storage it was using — every app you installed and every file inside it. Linux will not reinstall itself; opening Linux again downloads it fresh. Nothing outside Linux is affected.</string>
     <string name="ln_uninstall_go">Uninstall</string>
     <string name="ln_uninstall_done">Linux uninstalled. The storage it was using is free.</string>
     <string name="ln_session_failed">The Linux session ended unexpectedly</string>
@@ -648,12 +649,12 @@
     <string name="ln_killed_off_now">That limit is off on this phone now.</string>
     <string name="ln_dev_options">Developer options</string>
     <string name="ln_close_title">Shut down Linux?</string>
-    <string name="ln_close_body">This ends the Ubuntu session and stops the container. Anything unsaved inside it is lost. To put it aside and keep it running, minimise the window instead.</string>
+    <string name="ln_close_body">This ends the Linux session and stops the container. Anything unsaved inside it is lost. To put it aside and keep it running, minimise the window instead.</string>
     <string name="ln_close_cancel">Cancel</string>
     <string name="ln_close_shutdown">Shut down</string>
     <!-- Same question on the phone, where there is no window to minimise: the
          way to put a session aside is the button beside it. -->
-    <string name="ln_close_body_phone">This ends the Ubuntu session and stops the container. Anything unsaved inside it is lost. Keep running leaves it going in the background, so you can come back to it.</string>
+    <string name="ln_close_body_phone">This ends the Linux session and stops the container. Anything unsaved inside it is lost. Keep running leaves it going in the background, so you can come back to it.</string>
     <string name="ln_close_keep">Keep running</string>
     <!-- The app-list icon, when the window is already open on the desktop. -->
     <string name="ln_on_desktop">Linux is already open on the DeX desktop. Close it there to use it on the phone.</string>
@@ -1009,7 +1010,7 @@ If you switch this off again later, Android force-closes Linux and the desktop r
     <string name="rm_battery">Android may pause remote access while the screen is off. Let this app keep running in the background so your computers can always connect.</string>
     <string name="rm_battery_allow">Allow</string>
     <string name="rm_battery_desktop">On the phone, open Settings → Apps → %1$s → Battery and choose Unrestricted.</string>
-    <string name="rm_unavailable">Remote access doesn\'t work on this phone. Remote access needs a 64-bit phone, the same as Linux.</string>
+    <string name="rm_unavailable">Remote access requires 64-bit Android.</string>
     <plurals name="rm_sessions">
         <item quantity="one">%d computer is connected</item>
         <item quantity="other">%d computers are connected</item>
@@ -1134,7 +1135,7 @@ If you switch this off again later, Android force-closes Linux and the desktop r
     <string name="hm_pill_unsupported">Not supported</string>
     <!-- Not installed yet. hm_new_space: %1$s is the free space on the phone, e.g. "45 GB". -->
     <string name="hm_new_title">Linux in your pocket</string>
-    <string name="hm_new_sub">A full Ubuntu desktop on your phone, with apps like Firefox and VS Code. No root and no computer needed.</string>
+    <string name="hm_new_sub">Choose a Linux distribution and run its desktop on your phone. No root or computer needed.</string>
     <string name="hm_new_go">Install Linux</string>
     <string name="hm_new_space">Needs about 3 GB of free space. You have %1$s.</string>
     <string name="hm_new_space_low">Needs about 3 GB of free space, and this phone has %1$s. Free up some space first.</string>
@@ -1149,22 +1150,22 @@ If you switch this off again later, Android force-closes Linux and the desktop r
     <string name="hm_failed_more">Show details</string>
     <!-- Installed and not running. -->
     <string name="hm_ready_title">Ready when you are</string>
-    <string name="hm_ready_sub">Ubuntu 24.04 with the XFCE desktop</string>
+    <string name="hm_ready_sub">%1$s with the XFCE desktop</string>
     <string name="hm_ready_go">Start Linux</string>
     <!-- Running. hm_stop_body is the question behind its Shut down button. -->
     <string name="hm_running_title">Linux is running</string>
     <string name="hm_running_sub">Pick up right where you left off</string>
     <string name="hm_running_go">Open desktop</string>
-    <string name="hm_stop_body">This ends the Ubuntu session and stops Linux. Anything unsaved inside it is lost.</string>
+    <string name="hm_stop_body">This ends the Linux session and stops Linux. Anything unsaved inside it is lost.</string>
     <!-- A phone Linux cannot run on. -->
     <string name="hm_unsupported_title">Linux can\'t run on this phone</string>
-    <string name="hm_unsupported_sub">LinuxOnDroid needs a phone with a 64-bit processor.</string>
+    <string name="hm_unsupported_sub">LinuxOnDroid does not support this processor.</string>
     <!-- What you get, shown before the first install. Bullet-like: no full stop at the end. -->
     <string name="hm_get_title">What you get</string>
-    <string name="hm_get_desktop">A real Ubuntu desktop</string>
-    <string name="hm_get_desktop_sub">Ubuntu 24.04 with the XFCE desktop, right on your phone</string>
+    <string name="hm_get_desktop">A real Linux desktop</string>
+    <string name="hm_get_desktop_sub">Linux with the XFCE desktop, right on your phone</string>
     <string name="hm_get_apps">The apps you know</string>
-    <string name="hm_get_apps_sub">Firefox, VS Code, GIMP and more. You pick what to install</string>
+    <string name="hm_get_apps_sub">Choose which apps to install, including Git and GIMP</string>
     <string name="hm_get_files">Your files, both ways</string>
     <string name="hm_get_files_sub">A shared folder connects Android and Linux</string>
     <string name="hm_get_safe">No root, no computer</string>
@@ -1188,7 +1189,7 @@ If you switch this off again later, Android force-closes Linux and the desktop r
     <string name="hm_set_graphics">Graphics for Linux apps</string>
     <string name="hm_set_gpu_none">Linux apps draw on the processor, as this phone\'s graphics chip does not work with Linux</string>
     <string name="hm_gpu_sub_virgl">Faster graphics in Linux apps, through Android\'s own graphics driver</string>
-    <string name="hm_set_gpu_32bit">Linux needs a 64-bit phone. Remote desktop uses this phone\'s graphics chip without this switch</string>
+    <string name="hm_set_gpu_32bit">Linux graphics acceleration needs a 64-bit phone. Remote desktop uses this phone\'s graphics chip without this switch</string>
     <!-- Open in a browser (LinuxBrowserServer): LinuxOnDroid's Settings and the notification. -->
     <string name="bw_set_header">Linux on a computer</string>
     <string name="bw_set_title">Open in a browser</string>
@@ -1232,8 +1233,8 @@ If you switch this off again later, Android force-closes Linux and the desktop r
     <!-- An uninstall asked for and still under way (LinuxService stops an install first, then deletes the container). The storage is only said to be free once it is (ln_uninstall_done). -->
     <string name="hm_pill_removing">Removing</string>
     <string name="hm_removing_title">Removing Linux</string>
-    <string name="hm_removing_sub">Deleting Ubuntu and everything in it. Your shared folder stays where it is.</string>
-    <string name="hm_removing_sub_noshare">Deleting Ubuntu and everything in it.</string>
+    <string name="hm_removing_sub">Deleting Linux and everything in it. Your shared folder stays where it is.</string>
+    <string name="hm_removing_sub_noshare">Deleting Linux and everything in it.</string>
     <!-- The home screen's little terminal. Commands (apt install xfce4, uname, startxfce4) stay as they are in every language; these are what Linux says back, as apt and the shell would say it in that language. hm_term_continue keeps apt's own [Y/n], with the yes letter apt uses in that language. -->
     <string name="hm_term_need">Need to get about 1 GB of archives.</string>
     <string name="hm_term_continue">Do you want to continue? [Y/n]</string>
@@ -1243,7 +1244,7 @@ If you switch this off again later, Android force-closes Linux and the desktop r
     <string name="hm_term_killed">Killed</string>
     <string name="hm_term_exit">exit status %1$d</string>
     <string name="hm_term_removing">Removing everything inside Linux…</string>
-    <string name="hm_term_needs_64">Linux needs a 64-bit phone</string>
+    <string name="hm_term_needs_64">Unsupported processor</string>
     <!-- The Add apps sheet on the home screen. An app already in Linux cannot be unticked (nothing there uninstalls), so it says Installed instead of its line. hm_apps_save: the button when the only change is dropping an app that was never fetched. -->
     <string name="hm_apps_installed">Installed</string>
     <string name="hm_apps_save">Save</string>
@@ -1253,10 +1254,10 @@ If you switch this off again later, Android force-closes Linux and the desktop r
     <string name="ln_step_preparing">Preparing</string>
     <string name="ln_step_resuming">Picking up where it stopped</string>
     <string name="ln_step_resetting">Starting over</string>
-    <string name="ln_step_download_ubuntu">Downloading Ubuntu</string>
+    <string name="ln_step_download_ubuntu">Downloading %1$s</string>
     <string name="ln_step_unpack_tools">Unpacking the Linux tools</string>
-    <string name="ln_step_unpack_ubuntu">Unpacking Ubuntu</string>
-    <string name="ln_step_configure">Configuring Ubuntu</string>
+    <string name="ln_step_unpack_ubuntu">Unpacking %1$s</string>
+    <string name="ln_step_configure">Configuring %1$s</string>
     <string name="ln_step_apt_update">Updating the package lists</string>
     <string name="ln_step_apt_install">Installing packages</string>
     <string name="ln_step_reading_lists">Reading package lists</string>

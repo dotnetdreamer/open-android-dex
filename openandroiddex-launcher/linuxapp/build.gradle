@@ -59,11 +59,9 @@ android {
         versionCode appConfig.versionCode
         versionName appConfig.versionName
 
-        // The same two the launcher ships, and for the same reason: proot is a
-        // prebuilt binary per ABI, and an APK offering a third one would
-        // install on a phone it cannot run a container on.
+        // The two shared sets of binaries plus this module's ARMv7 proot.
         ndk {
-            abiFilters 'arm64-v8a', 'x86_64'
+            abiFilters 'arm64-v8a', 'x86_64', 'armeabi-v7a'
         }
     }
 
@@ -86,6 +84,11 @@ android {
             // is what ships, and a debuggable APK raises Android's own
             // compatibility warning over the 4 KB-aligned proot prebuilts.
             debuggable project.hasProperty('debuggableLauncher')
+            // Device tests create and remove guests. Never target a real installation.
+            if (project.hasProperty('distroTest')) {
+                applicationIdSuffix '.distrotest'
+                debuggable true
+            }
         }
         release {
             minifyEnabled false
@@ -107,16 +110,14 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 
-    // :app's tree verbatim. The manifest is the ONLY file this module owns —
-    // it is what makes the difference between the two apps, and keeping it to
-    // one file is what keeps them from drifting.
+    // Share :app's tree, adding only this module's manifest and ARMv7 binaries.
     sourceSets {
         main {
             manifest.srcFile 'src/main/AndroidManifest.xml'
             java.srcDirs = ['../app/src/main/java']
             res.srcDirs = ['../app/src/main/res']
             assets.srcDirs = ['../app/src/main/assets']
-            jniLibs.srcDirs = ['../app/src/main/jniLibs']
+            jniLibs.srcDirs = ['../app/src/main/jniLibs', 'src/main/jniLibs']
         }
     }
 
@@ -161,6 +162,8 @@ android {
 }
 
 dependencies {
+    // Android's tar cannot decode the official Void .tar.xz images.
+    implementation 'org.tukaani:xz:1.10'
     // Compiled but not shipped — see the jniLibs excludes above. It is here at
     // all because the Web viewer's sources are part of the tree this module
     // reuses and they must still compile.

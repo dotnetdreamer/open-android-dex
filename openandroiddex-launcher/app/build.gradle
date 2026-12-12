@@ -159,6 +159,8 @@ android {
 // three this APK ships. That is the price of reaching a phone that has no
 // inbound route at all — see doc/web-viewer.md.
 dependencies {
+    // Android's tar cannot decode the official Void .tar.xz images.
+    implementation 'org.tukaani:xz:1.10'
     implementation 'io.github.webrtc-sdk:android:144.7559.12'
 
     // Tests only (app/src/test): not part of the APK.

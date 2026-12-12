@@ -15,6 +15,7 @@ export MSYS_NO_PATHCONV=1
 
 IMAGE=openandroiddex-proot:ndk-r23c-16k
 DEST=../../openandroiddex-launcher/app/src/main/jniLibs
+STANDALONE=../../openandroiddex-launcher/linuxapp/src/main/jniLibs
 
 docker build -t "$IMAGE" .
 
@@ -27,6 +28,13 @@ for ABI in arm64-v8a x86_64; do
     docker cp "$CID:/build/out/$ABI/$LIB" "$DEST/$ABI/$LIB"
     echo "  -> $DEST/$ABI/$LIB"
   done
+done
+
+# Only LinuxOnDroid has ARMv7 guests. Keep :app's ABI set unchanged.
+mkdir -p "$STANDALONE/armeabi-v7a"
+for LIB in libproot.so libloader.so; do
+  docker cp "$CID:/build/out/armeabi-v7a/$LIB" "$STANDALONE/armeabi-v7a/$LIB"
+  echo "  -> $STANDALONE/armeabi-v7a/$LIB"
 done
 
 # proot runs from the APK's native-lib folder, never from inside the guest, so

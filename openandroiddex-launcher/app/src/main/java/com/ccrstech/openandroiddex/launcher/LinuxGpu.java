@@ -127,6 +127,8 @@ final class LinuxGpu {
      */
     static String driver(Context ctx) {
         if (!"arm64-v8a".equals(Linux.primaryAbi())) return null;
+        // The bundled Mesa binaries need glibc. Alpine uses musl.
+        if (LinuxDistro.selected(ctx) == LinuxDistro.ALPINE) return null;
         if (new File("/dev/kgsl-3d0").exists() && !adrenoBeforeTurnip()) return "turnip";
         if (new File("/dev/dri/renderD128").exists() && isXclipse()) return "xclipse";
         if (virglServer(ctx).exists() && !virglRefused(ctx)) return "virgl";

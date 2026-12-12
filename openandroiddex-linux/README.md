@@ -7,7 +7,7 @@ storage — no shell uid, no daemon, no PC. Display is XFCE4 through TigerVNC's
 Xvnc, rendered by noVNC in a WebView window on the desktop display, with
 Firefox and Chromium installed.
 
-This directory holds the four on-device scripts — setup, the desktop runtime,
+This directory holds the on-device scripts — setup, the desktop runtime,
 `linux-ssh.sh`, remote access's sshd (see `doc/remote-access.md`), and
 `linux-win.sh`, the second X display Linux apps open on as windows of their
 own (see `doc/linux-windows.md`) — which
@@ -21,8 +21,59 @@ sftp, WinSCP — cannot run under proot (its header says why); the two builds ar
 committed under the launcher's `assets/linux/sftp/`. The Ubuntu base rootfs is
 downloaded by the app on first run.
 
-Verified end-to-end on an x86_64 Android 16 emulator (2026-08-18): full XFCE
-desktop, terminal, input, VncAuth. Not yet re-verified on the arm64 phone.
+## Standalone LinuxOnDroid
+
+The phone-only module adds the choice of distribution on a fresh install.
+The embedded launcher keeps Ubuntu. Both share the same service, XFCE session,
+viewer, app list, restart controls and teardown. No payload or feature bump is
+needed. The launcher supplies arm64 and x86_64 PRoot. The standalone module
+also packages a native ARMv7 PRoot and loader for phones with a 32-bit OS.
+
+| Choice | Verified base image | Desktop setup |
+| --- | --- | --- |
+| Ubuntu 24.04 LTS | Canonical Ubuntu Base | apt with Noble updates and security |
+| Debian 13 / 12 | Debian slim OCI layer pinned to a debuerreotype commit per ABI | apt with the image's Debian sources |
+| Alpine Linux 3.23 | Alpine minirootfs | apk via linux-alpine.sh |
+| Void Linux | Void glibc ROOTFS | XBPS via linux-void.sh |
+
+Image locations and SHA-256 values live together in LinuxDistro.java. The
+download is verified before extraction, including on retry. Only Void uses
+XZ. Android tar reads its uncompressed stream from a temporary file.
+New scripts live here and in the committed APK assets as the standalone
+Gradle build consumes the assets directly.
+
+The first line of files/linux-apps is the canonical app list. Absence of a
+second line means Ubuntu, including older installs. A non-Ubuntu choice
+adds a second line containing its ID. Both are published in one rename.
+The guest still records only the app list in apps.done. Reset keeps the
+selection, add-apps edits only the first line and a completed uninstall in
+the standalone app removes the selection. Only a fresh install can change it.
+
+On 32-bit Android, PRoot's -k with the phone's own kernel release tells the
+guest to use system calls for time. Without it, Debian on the Galaxy A13
+reported invalid seconds and apt stalled checking repository metadata.
+On the Redmi 9A, setsid forks so setup and runtime use -w to keep the child
+attached to the foreground service for its lifetime.
+
+### Testing a phone install
+
+Use the standalone debug variant with `-PdistroTest` to get an isolated
+`.distrotest` application ID. Set `ANDROID_SERIAL` to the phone under test,
+then run `./gradlew :linuxapp:installDebug -PdistroTest` from
+`openandroiddex-launcher`. Open the test app, pick a distribution, keep
+Git selected and wait for the desktop. Run this from the repository root.
+
+```sh
+node test/linux-distro-test.mjs "$ANDROID_SERIAL" alpine --restart
+```
+
+Replace `alpine` with `ubuntu`, `bookworm`, `trixie` or `void` to match
+the selection. The test compares Android and guest clocks, checks the guest
+release, XFCE processes, viewer handshake and assets, X display, audio
+sink, Git, SSH binaries, PRoot hard links and the dpkg audit where present.
+The optional `--restart` closes the test app and repeats those checks after
+launching it again. Save any open work first. To change guests, use
+**Uninstall Linux** in the test app, then **Install Linux**.
 
 ## Flow
 

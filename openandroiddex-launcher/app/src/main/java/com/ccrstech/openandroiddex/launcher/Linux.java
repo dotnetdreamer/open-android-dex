@@ -268,8 +268,17 @@ final class Linux {
      * it, and it is also the honest answer for a bare-shell run of the script.
      */
     static String apps(Context ctx) {
-        String stored = readText(appsFile(ctx)).trim();
+        String stored = selection(ctx).split("\n", 2)[0];
         return stored.isEmpty() ? DEFAULT_APPS : stored;
+    }
+
+    static String selection(Context ctx) {
+        return readText(appsFile(ctx)).trim();
+    }
+
+    static boolean clearSelection(Context ctx) {
+        File file = appsFile(ctx);
+        return !file.exists() || file.delete();
     }
 
     /** Did the user tick this id? */
@@ -282,26 +291,46 @@ final class Linux {
      * string is compared against the script's echo of it — see
      * {@link #needsProvision}.
      *
-     * A write that fails is logged and otherwise survivable: {@link #apps}
-     * falls back to everything, which is the pre-chooser behaviour, and
-     * {@code state.env} appears a moment later so the question is not asked
-     * twice. Losing a preference is worth far less than refusing to install.
+     * One atomic rename publishes both decisions to the service. A one-line
+     * selection still means Ubuntu. An add-apps request cannot change distro.
      */
-    static void setApps(Context ctx, java.util.Collection<String> picked) {
+    static boolean setApps(Context ctx, java.util.Collection<String> picked) {
+        return select(ctx, LinuxDistro.selected(ctx), picked);
+    }
+
+    static boolean select(Context ctx, LinuxDistro distro, java.util.Collection<String> picked) {
+        if (distro == LinuxDistro.UNKNOWN || isRemoving(ctx) || isUninstalled(ctx)) return false;
+        if (distro != LinuxDistro.selected(ctx) && (!hasHomeScreen(ctx) || !needsAppChoice(ctx))) {
+            return false;
+        }
         StringBuilder sb = new StringBuilder();
-        for (String[] app : GUEST_APPS) {
-            if (!picked.contains(app[0])) continue;
+        for (String id : OPTIONAL_APPS) {
+            if (!picked.contains(id) || !distro.offers(id)) continue;
             if (sb.length() > 0) sb.append(' ');
-            sb.append(app[0]);
+            sb.append(id);
         }
-        String sel = sb.length() == 0 ? NO_APPS : sb.toString();
-        try (java.io.FileOutputStream out = new java.io.FileOutputStream(appsFile(ctx))) {
-            out.write(sel.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        if (sb.length() == 0) sb.append(NO_APPS);
+        if (distro != LinuxDistro.UBUNTU) sb.append('\n').append(distro.id);
+        File dest = appsFile(ctx);
+        try {
+            File tmp = File.createTempFile("linux-apps-", ".tmp", ctx.getFilesDir());
+            try {
+                try (java.io.FileOutputStream out = new java.io.FileOutputStream(tmp)) {
+                    out.write(sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    out.getFD().sync();
+                }
+                java.nio.file.Files.move(tmp.toPath(), dest.toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                        java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+            } finally {
+                tmp.delete();
+            }
         } catch (Exception e) {
-            DexLog.warn("linux", "could not store the app selection", e);
-            return;
+            DexLog.warn("linux", "could not store the install selection", e);
+            return false;
         }
-        DexLog.step("linux", "apps selected: " + sel);
+        DexLog.step("linux", "selected " + distro.id + " apps: " + apps(ctx));
+        return true;
     }
 
     /**
@@ -613,6 +642,16 @@ final class Linux {
         return uninstalledMarker(ctx).exists();
     }
 
+    /** Older standalone builds kept the app list after removing the guest. */
+    static boolean reopenStandalone(Context ctx) {
+        if (isRemoving(ctx)) return false;
+        if (!isUninstalled(ctx)) return true;
+        if (hasHomeScreen(ctx) && !new File(root(ctx), "rootfs").isDirectory()
+                && !clearSelection(ctx)) return false;
+        setUninstalled(ctx, false);
+        return !isUninstalled(ctx);
+    }
+
     static void setUninstalled(Context ctx, boolean on) {
         File f = uninstalledMarker(ctx);
         if (!on) {
@@ -765,41 +804,23 @@ final class Linux {
         return new File(root(ctx), "linux-app.sh");
     }
 
+    /** The setup script removes all phase stamps when the payload version changes. */
+    static boolean needsExtraction(File dir) {
+        return !new File(dir, ".stamp-rootfs").exists()
+                || !Integer.toString(PAYLOAD_VERSION).equals(readText(new File(dir, ".stamp-version")).trim());
+    }
+
     static File rootfsTarball(Context ctx) {
-        return new File(root(ctx), "linux-rootfs.tar.gz");
+        return new File(root(ctx), LinuxDistro.selected(ctx) == LinuxDistro.VOID
+                ? "linux-rootfs.tar.xz" : "linux-rootfs.tar.gz");
     }
 
-    // ── the rootfs pin, per device ABI ──
-
-    /** True when this device's primary ABI has a rootfs we know how to fetch. */
     static boolean abiSupported() {
-        return rootfsUrl() != null;
+        return "arm64-v8a".equals(primaryAbi()) || "x86_64".equals(primaryAbi());
     }
 
-    /** Ubuntu 24.04 base tarball URL for this device, or null if unsupported. */
-    static String rootfsUrl() {
-        switch (primaryAbi()) {
-            case "arm64-v8a":
-                return "https://cdimage.ubuntu.com/ubuntu-base/releases/noble/release/"
-                        + "ubuntu-base-24.04.4-base-arm64.tar.gz";
-            case "x86_64":
-                return "https://cdimage.ubuntu.com/ubuntu-base/releases/noble/release/"
-                        + "ubuntu-base-24.04.4-base-amd64.tar.gz";
-            default:
-                return null;
-        }
-    }
-
-    /** SHA-256 of {@link #rootfsUrl()}; the download is rejected unless it matches. */
-    static String rootfsSha256() {
-        switch (primaryAbi()) {
-            case "arm64-v8a":
-                return "04207713ece899c3740823d33690441ad3a7f0ded1101aca744e2b0f37ac7ff2";
-            case "x86_64":
-                return "c1e67ef7b17a6300e136118bd1dc04725009cb376c1aad10abcf8cd453628d58";
-            default:
-                return null;
-        }
+    static boolean abiSupported(Context ctx) {
+        return abiSupported() || ("armeabi-v7a".equals(primaryAbi()) && hasHomeScreen(ctx));
     }
 
     static String primaryAbi() {
@@ -826,7 +847,14 @@ final class Linux {
         env.put("TMPDIR", ctx.getCacheDir().getAbsolutePath());
         env.put("LINUX_PROOT", nd + "/libproot.so");
         env.put("PROOT_LOADER", nd + "/libloader.so");
-        env.put("PROOT_LOADER_32", nd + "/libloader32.so");
+        if ("armeabi-v7a".equals(primaryAbi())) {
+            // On the A13 a 32-bit guest reads nanoseconds as the top half of
+            // seconds via the host vDSO. PRoot -k drops that mapping. Keep
+            // the real release so no newer kernel features are advertised.
+            env.put("LINUX_KERNEL", android.system.Os.uname().release);
+        } else {
+            env.put("PROOT_LOADER_32", nd + "/libloader32.so");
+        }
         File ext = ctx.getExternalFilesDir(null);
         if (ext != null) env.put("LINUX_STORAGE", ext.getAbsolutePath());
         // The user-visible half. Only handed over when it is actually usable:
@@ -853,6 +881,7 @@ final class Linux {
         // value would be indistinguishable from "the user ticked nothing".
         // That is what NO_APPS is for.
         env.put("LINUX_APPS", apps(ctx));
+        env.put("LINUX_DISTRO", LinuxDistro.selected(ctx).id);
         return env;
     }
 

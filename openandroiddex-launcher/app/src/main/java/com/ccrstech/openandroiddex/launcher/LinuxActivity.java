@@ -3,9 +3,11 @@ package com.ccrstech.openandroiddex.launcher;
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.BroadcastReceiver;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.ServiceConnection;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -16,6 +18,7 @@ import android.graphics.drawable.RippleDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.IBinder;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.util.TypedValue;
@@ -193,6 +196,7 @@ public class LinuxActivity extends Activity {
     private boolean chooserForced;
     /** The ticks, held across polls so a rebuild cannot lose them. */
     private java.util.LinkedHashSet<String> appPicks;
+    private LinuxDistro pickedDistro;
 
     /** When phase=none was first seen; 0 while it is anything else. */
     private long noneSince;
@@ -238,6 +242,7 @@ public class LinuxActivity extends Activity {
     /** The viewer URL without its ctx parameter — see {@link #vncUrl}. */
     private String vncBase;
     private int loadTries;
+    private int rendererLosses;
     /**
      * When the noVNC page was first seen reporting itself disconnected, 0
      * while it is not. Time rather than a count of polls, so that the faster
@@ -848,6 +853,7 @@ public class LinuxActivity extends Activity {
      * reach: stop what is there and let the poll boot a new one.
      */
     private void restartSession() {
+        rendererLosses = 0;
         connectFailed = false;
         // The stop below clears rt.exit, but asynchronously — hold the
         // ended screen off until the poll actually sees it gone.
@@ -1108,9 +1114,10 @@ public class LinuxActivity extends Activity {
         if (UI_APPS.equals(uiState)) return;
         uiState = UI_APPS;
         // Seeded from what is stored, which is everything until it is not.
+        pickedDistro = LinuxDistro.selected(this);
         appPicks = new java.util.LinkedHashSet<>();
         for (String id : Linux.OPTIONAL_APPS) {
-            if (Linux.wantsApp(this, id)) appPicks.add(id);
+            if (pickedDistro.offers(id) && Linux.wantsApp(this, id)) appPicks.add(id);
         }
 
         LinearLayout column = centeredColumn();
@@ -1134,17 +1141,49 @@ public class LinuxActivity extends Activity {
         listLp.gravity = Gravity.CENTER_HORIZONTAL;
         column.addView(list, listLp);
 
-        // Linux.OPTIONAL_APPS is the order and appNameRes / appSubRes the
-        // words, here and on LinuxOnDroid's home screen alike, so a new app is
-        // one row in each table and not a second copy of this list to keep true.
-        for (String id : Linux.OPTIONAL_APPS) {
-            if (appNameRes(id) == 0) continue;
-            appOption(list, id, appNameRes(id), appSubRes(id), go);
+        if (Linux.hasHomeScreen(this) && Linux.needsAppChoice(this)) {
+            TextView choice = new TextView(this);
+            choice.setTextColor(theme.accent);
+            choice.setTextSize(16);
+            choice.setTypeface(Typeface.DEFAULT_BOLD);
+            choice.setGravity(Gravity.CENTER_VERTICAL);
+            choice.setPaddingRelative(dp(14), 0, dp(14), 0);
+            choice.setBackground(tapBackground(theme.hover, theme.divider, 12));
+            setDistroLabel(choice);
+            java.util.Map<LinuxDistro, java.util.LinkedHashSet<String>> picksByDistro =
+                    new java.util.EnumMap<>(LinuxDistro.class);
+            choice.setOnClickListener(v -> {
+                LinuxDistro[] options = LinuxDistro.options();
+                String[] labels = new String[options.length];
+                for (int i = 0; i < options.length; i++) labels[i] = options[i].label;
+                new android.app.AlertDialog.Builder(this)
+                        .setTitle(R.string.ln_distro)
+                        .setSingleChoiceItems(labels, pickedDistro.ordinal(), (dialog, index) -> {
+                            dialog.dismiss();
+                            if (pickedDistro == options[index]) return;
+                            picksByDistro.put(pickedDistro, appPicks);
+                            pickedDistro = options[index];
+                            setDistroLabel(choice);
+                            appPicks = picksByDistro.get(pickedDistro);
+                            if (appPicks == null) {
+                                appPicks = new java.util.LinkedHashSet<>();
+                                if (Linux.wantsApp(this, "git")) appPicks.add("git");
+                            }
+                            populateApps(list, go);
+                        }).show();
+            });
+            LinearLayout.LayoutParams choiceLp = new LinearLayout.LayoutParams(dp(300), dp(48));
+            choiceLp.topMargin = dp(12);
+            choiceLp.gravity = Gravity.CENTER_HORIZONTAL;
+            column.addView(choice, column.indexOfChild(list), choiceLp);
         }
-
-        go.setText(goLabel());
+        populateApps(list, go);
         go.setOnClickListener(v -> {
-            Linux.setApps(this, appPicks);
+            if (!Linux.select(this, pickedDistro, appPicks)) {
+                android.widget.Toast.makeText(this, R.string.ln_step_setup_failed,
+                        android.widget.Toast.LENGTH_LONG).show();
+                return;
+            }
             dismissChooser();
             uiState = UI_NONE;
             shownActionTitle = null;
@@ -1182,6 +1221,21 @@ public class LinuxActivity extends Activity {
     private void dismissChooser() {
         chooserForced = false;
         if (getIntent() != null) getIntent().removeExtra(EXTRA_CHOOSE_APPS);
+    }
+
+    private void setDistroLabel(TextView choice) {
+        choice.setText(pickedDistro.label + "  ▾");
+        choice.setContentDescription(s(R.string.ln_distro) + ", " + pickedDistro.label);
+    }
+
+    private void populateApps(LinearLayout list, TextView go) {
+        list.removeAllViews();
+        for (String id : Linux.OPTIONAL_APPS) {
+            if (pickedDistro.offers(id) && appNameRes(id) != 0) {
+                appOption(list, id, appNameRes(id), appSubRes(id), go);
+            }
+        }
+        go.setText(goLabel());
     }
 
     /** "Install", or the plainer truth when every box is empty. */
@@ -1362,7 +1416,11 @@ public class LinuxActivity extends Activity {
                 : getString(R.string.ln_step_skip_body, s(R.string.ln_apps_menu));
         confirmStep(getString(R.string.ln_step_skip_title, name), later,
                 s(R.string.ln_step_skip_go), () -> {
-                    LinuxService.skipStep(this, step);
+                    if (!LinuxService.skipStep(this, step)) {
+                        android.widget.Toast.makeText(this, R.string.ln_step_setup_failed,
+                                android.widget.Toast.LENGTH_LONG).show();
+                        return;
+                    }
                     if (fromError) leaveErrorForInstall();
                     markStepAction(step, getString(R.string.ln_step_skipping, name));
                 });
@@ -1473,7 +1531,7 @@ public class LinuxActivity extends Activity {
 
     /** Runtime not up yet: our card only, no WebView behind it. */
     private void enterStarting() {
-        if (webView != null) dropWebView();
+        dropWebView();
         uiState = UI_START;
         showStartCard(s(R.string.ln_stage_display));
     }
@@ -1570,12 +1628,14 @@ public class LinuxActivity extends Activity {
             return;
         }
         uiState = UI_VNC;
+        if (shownRtPid != st.rtPid) unbindDesktop();
         shownRtPid = st.rtPid;
         shownOnPhone = phone;
         loadTries = 0;
         vncConnected = false;
-        dropWebView();
+        destroyViewer();
         webView = new WebView(this);
+        bindDesktop();
         webView.setBackgroundColor(theme.windowBg());
         // WebView's own selection handles and magnifier have nothing to grab
         // over a canvas, and a long press is the guest's right-click.
@@ -1607,17 +1667,41 @@ public class LinuxActivity extends Activity {
                 + "/dex.html?password=" + st.pass + "&v=" + st.rtPid
                 + (lang != null ? "&lang=" + lang : "");
         webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+                // Android can reclaim the renderer while XFCE is starting.
+                // Discard only that WebView. The next poll attaches a fresh
+                // viewer to the existing session without closing any apps.
+                if (view != webView) return true;
+                DexLog.step("linux", "viewer renderer exited, crash=" + detail.didCrash());
+                // Keep the service binding across the renderer swap. Releasing
+                // it here lets Android reclaim the guest before the next poll.
+                destroyViewer();
+                if (destroyed) return true;
+                vncConnected = false;
+                deadSince = 0;
+                if (++rendererLosses > 3) {
+                    connectFailed = true;
+                    showError(s(R.string.ln_connect_failed), null);
+                } else {
+                    uiState = UI_START;
+                    showStartCard(s(R.string.ln_stage_display));
+                }
+                return true;
+            }
+
             /** RUNNING=1 means the session leader is alive, not that websockify
              *  is accepting yet — the first load usually races it. Keep
              *  knocking; a port that never opens is an error. */
             private void fail(WebView view) {
+                if (view != webView) return;
                 if (++loadTries > MAX_LOAD_TRIES) {
                     connectFailed = true;
                     showError(s(R.string.ln_connect_failed), null);
                     return;
                 }
                 main.postDelayed(() -> {
-                    if (!destroyed && UI_VNC.equals(uiState)) view.loadUrl(vncUrl());
+                    if (!destroyed && view == webView && UI_VNC.equals(uiState)) view.loadUrl(vncUrl());
                 }, loadTries <= FAST_LOAD_TRIES ? CONNECT_POLL_MS : 1000);
             }
 
@@ -1675,7 +1759,8 @@ public class LinuxActivity extends Activity {
      */
     private void probeVncHealth() {
         if (!UI_VNC.equals(uiState) || webView == null) return;
-        webView.evaluateJavascript(
+        WebView probed = webView;
+        probed.evaluateJavascript(
                 // Two facts in one round-trip: is noVNC actually painting (its
                 // canvas has a real framebuffer size) and what does its status
                 // line say. Returns "<0|1>|<status text>".
@@ -1695,7 +1780,7 @@ public class LinuxActivity extends Activity {
                         + "var up=(c&&c.width>0&&c.height>0)?1:0;"
                         + "return up+'|'+t;})()",
                 raw -> {
-                    if (destroyed || !UI_VNC.equals(uiState) || webView == null) return;
+                    if (destroyed || !UI_VNC.equals(uiState) || webView != probed) return;
                     if (raw == null) return;
                     // strip evaluateJavascript's surrounding quotes
                     String v = raw.length() >= 2 && raw.charAt(0) == '"'
@@ -1705,7 +1790,9 @@ public class LinuxActivity extends Activity {
                     if (painting) {
                         // The desktop is actually on screen — take the card down
                         // and keep it down for this runtime.
+                        if (!vncConnected) DexLog.step("linux", "viewer framebuffer ready");
                         vncConnected = true;
+                        rendererLosses = 0;
                         deadSince = 0;
                         loadTries = 0;
                         hideStartCard();
@@ -1738,6 +1825,43 @@ public class LinuxActivity extends Activity {
 
     /** Closing for LinuxOnDroid's home screen after the session ended (backToHome). */
     private boolean leavingForHome;
+    // Tell Android that the visible standalone window depends on :linux.
+    // On a 2 GB Redmi a foreground service alone was repeatedly reclaimed
+    // while XFCE started, taking the desktop down behind the live viewer.
+    // No AUTO_CREATE. The existing start, stop and idle rules own its lifetime.
+    private final ServiceConnection desktopConnection = new ServiceConnection() {
+        @Override public void onServiceConnected(ComponentName name, IBinder binder) {}
+        @Override public void onServiceDisconnected(ComponentName name) {}
+    };
+    private boolean windowVisible, desktopBound;
+
+    private void bindDesktop() {
+        if (windowVisible && webView != null && !desktopBound && Linux.hasHomeScreen(this)) {
+            desktopBound = bindService(new Intent(this, LinuxService.class), desktopConnection,
+                    Context.BIND_IMPORTANT);
+        }
+    }
+
+    private void unbindDesktop() {
+        if (!desktopBound) return;
+        unbindService(desktopConnection);
+        desktopBound = false;
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        windowVisible = true;
+        bindDesktop();
+    }
+
+    @Override
+    protected void onStop() {
+        windowVisible = false;
+        unbindDesktop();
+        super.onStop();
+    }
+
     /** Between onResume and onPause: this window is the one on screen. */
     private boolean resumedNow;
 
@@ -2008,6 +2132,11 @@ public class LinuxActivity extends Activity {
 
     /** The WebView holds a websocket and a decoder — never leave one behind. */
     private void dropWebView() {
+        unbindDesktop();
+        destroyViewer();
+    }
+
+    private void destroyViewer() {
         if (webView == null) return;
         root.removeView(webView);
         webView.destroy();
@@ -2086,6 +2215,10 @@ public class LinuxActivity extends Activity {
             if (res == R.string.ln_step_share && !Linux.sharedFolderOffered(ctx)) {
                 res = R.string.ln_step_desktop_icons;
             }
+            if (res == R.string.ln_step_download_ubuntu || res == R.string.ln_step_unpack_ubuntu
+                    || res == R.string.ln_step_configure) {
+                return ctx.getString(res, LinuxDistro.selected(ctx).label);
+            }
             if (res != 0) return ctx.getString(res);
         }
         return msgWords(st);
@@ -2102,6 +2235,7 @@ public class LinuxActivity extends Activity {
             case "preparing": return R.string.ln_step_preparing;
             case "resuming": return R.string.ln_step_resuming;
             case "resetting": return R.string.ln_step_resetting;
+            case "downloading-rootfs":
             case "downloading-ubuntu": return R.string.ln_step_download_ubuntu;
             case "extract-proot": return R.string.ln_step_unpack_tools;
             case "extracting":

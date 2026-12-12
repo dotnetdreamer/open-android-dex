@@ -23,7 +23,7 @@ lines() { wc -l | tr -d ' '; }
 if /system/bin/sh -n "$S"; then check "the whole script parses" ok ok; else check "the whole script parses" no ok; fi
 
 FUNCS="state ticker_stop step_begin step_end step_progress fsize apt_in fetch_tarball extract_tarball
-  drop_half_tree dpkg_dirty repair_if_dirty redo_clean drop_unwanted guest_or_note vscode_settled
+  drop_half_tree dpkg_dirty repair_install repair_if_dirty redo_clean drop_unwanted guest_or_note vscode_settled
   pkg_ok novnc_files"
 : > funcs.sh
 for f in $FUNCS; do
@@ -185,6 +185,18 @@ printf 'Package: a\nStatus: install ok installed\n' > rootfs/var/lib/dpkg/status
 repair_if_dirty
 check "repair: nothing to repair, nothing run" "$(cat dpkg.calls 2>/dev/null)" ""
 
+EXTRACTED_NOW=1
+repair_install
+check "fresh base: clean dpkg skips the apt repair" "$(cat dpkg.calls 2>/dev/null)" ""
+: > rootfs/var/lib/dpkg/updates/0001
+repair_install
+check "fresh base: interrupted optional package is repaired" "$(cat dpkg.calls)" "repair"
+rm -f dpkg.calls rootfs/var/lib/dpkg/updates/0001
+EXTRACTED_NOW=0
+repair_install
+check "retry: keep the full recovery path even with an empty journal" "$(cat dpkg.calls)" "repair"
+rm -f dpkg.calls
+
 # -- Restart's clean-up, and what an unwanted app left -----------------------
 mkdir -p rootfs/var/cache/apt/archives/partial rootfs/opt/.vscode-new
 : > tmp/vscode.tar.gz; : > tmp/vscode.tar.gz.url; : > tmp/vscode.tar.gz.size; : > .vscode-attempts
@@ -237,6 +249,20 @@ rm -f tmp/intellij.tar.gz
 # Only a path after a space is the guest's: this directory's own path has a
 # /tmp/ in it too (/data/local/tmp/...), which must stay as it is.
 G=$ROOT/guest; mkdir -p "$G/opt" "$G/tmp"
+# extract_tarball runs under the guest's GNU tar. Android 11/12 toybox
+# lacks --strip-components, so emulate that one option on the test fixture.
+if ! tar --help 2>&1 | grep -q strip-components; then
+  mkdir -p "$G/bin"
+  cat > "$G/bin/tar" <<'EOF'
+#!/system/bin/sh
+[ "$5" = "--strip-components=1" ] || exec /system/bin/tar "$@"
+[ "$1" = -xzf ] && [ "$3" = -C ] || exit 1
+/system/bin/tar -xzf "$2" -C "$4" || exit 1
+mv "$4"/VSCode-linux-arm64/* "$4/" && rmdir "$4"/VSCode-linux-arm64
+EOF
+  chmod +x "$G/bin/tar"
+  export PATH="$G/bin:$PATH"
+fi
 run_guest() { /system/bin/sh -c "$(printf '%s' "$1" | sed "s# /opt/# $G/opt/#g; s# /tmp/# $G/tmp/#g")"; }
 mkdir -p mk/VSCode-linux-arm64/bin
 echo new > mk/VSCode-linux-arm64/bin/code; chmod 755 mk/VSCode-linux-arm64/bin/code
@@ -316,11 +342,18 @@ cd "$T" || exit 1
   echo 'sleep 300'
 } > t2.sh
 check "the re-exec block is in the script" "$(grep -c LINUX_SETUP_SETSID t2.sh)" 3
+case "$(getprop ro.product.cpu.abi)" in
+  armeabi-v7a) LINUX_KERNEL=$(uname -r); export LINUX_KERNEL ;;
+esac
 /system/bin/sh t2.sh & bg=$!
 sleep 1
 me=$(cat t2.pid 2>/dev/null)
-check "setsid execs in place: the pid the app waits on is the script's" "$me" "$bg"
-check "...and leads its own process group" "$(ps -o PGID= -p "$me" 2>/dev/null | tr -d ' ')" "$me"
+if [ -n "$LINUX_KERNEL" ] && [ "$bg" != "$me" ]; then
+  check "setsid -w waits on its session leader" "$(ps -o PPID= -p "$me" | tr -d '[:space:]')" "$bg"
+else
+  check "setsid execs in place: the pid the app waits on is the script's" "$me" "$bg"
+fi
+check "...and leads its own process group" "$(ps -o PGID= -p "$me" 2>/dev/null | tr -d '[:space:]')" "$me"
 before=$(ps -A -o PGID=,PID= | while read g p; do [ "$g" = "$me" ] && echo "$p"; done | lines)
 check "the group holds the script and what it started" "$([ "$before" -ge 3 ] && echo yes || echo "no ($before)")" yes
 /system/bin/kill -9 -"$me"

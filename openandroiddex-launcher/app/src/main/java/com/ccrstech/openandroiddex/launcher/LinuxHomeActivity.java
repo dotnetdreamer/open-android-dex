@@ -199,6 +199,7 @@ public class LinuxHomeActivity extends Activity {
     private static final class Snapshot {
         int state;
         Linux.Status st;
+        LinuxDistro distro;
         boolean installed;
         boolean uninstalled;
         boolean removing;
@@ -347,6 +348,7 @@ public class LinuxHomeActivity extends Activity {
 
     private Snapshot read() {
         Snapshot s = new Snapshot();
+        s.distro = LinuxDistro.selected(this);
         s.st = Linux.readStatus(this);
         s.installed = Linux.isInstalled(this);
         s.uninstalled = Linux.isUninstalled(this);
@@ -388,7 +390,7 @@ public class LinuxHomeActivity extends Activity {
     }
 
     private int stateOf(Snapshot s, boolean needsChoice) {
-        if (!Linux.abiSupported()) return S_UNSUPPORTED;
+        if (!Linux.abiSupported(this)) return S_UNSUPPORTED;
         // Asked for, and not done until the service says so by clearing the
         // marker: an install in flight has to be stopped first, and the wipe
         // waits its turn behind whatever else the service is doing.
@@ -765,7 +767,7 @@ public class LinuxHomeActivity extends Activity {
         heroContent.setPadding(pad, pad, pad, dp(wide ? 30 : 22));
 
         terminal = new LinuxHomeViews.Terminal(this);
-        terminal.setTitle("ubuntu@android: ~");
+        terminal.setTitle((s.state == S_NEW ? "linux" : s.distro.id) + "@android: ~");
 
         LinearLayout words = new LinearLayout(this);
         words.setOrientation(LinearLayout.VERTICAL);
@@ -939,7 +941,7 @@ public class LinuxHomeActivity extends Activity {
             case S_READY:
                 if (s.ended == ENDED_KILLED) return ChildProcessLimit.explain(this, false);
                 if (s.ended == ENDED_FAILED) return getString(R.string.ln_session_failed_sub);
-                return getString(R.string.hm_ready_sub);
+                return getString(R.string.hm_ready_sub, s.distro.label);
             case S_RUNNING: return getString(R.string.hm_running_sub);
             case S_REMOVING:
                 // "Your shared folder stays" only where there is one to stay
@@ -995,7 +997,7 @@ public class LinuxHomeActivity extends Activity {
 
     private String footerWords(Snapshot s) {
         StringBuilder sb = new StringBuilder();
-        if (s.state != S_UNSUPPORTED) sb.append("Ubuntu 24.04 LTS");
+        if (s.state != S_UNSUPPORTED) sb.append(s.state == S_NEW ? "XFCE" : s.distro.label);
         long used = storageBytes;
         if (s.installed && used > 0) {
             if (sb.length() > 0) sb.append("  ·  ");
@@ -1021,19 +1023,19 @@ public class LinuxHomeActivity extends Activity {
         switch (s.state) {
             case S_NEW:
                 // apt's own question, and the button under it is the answer.
-                out.add(line(LinuxHomeViews.Terminal.CMD, "apt install xfce4"));
+                out.add(line(LinuxHomeViews.Terminal.CMD, s.distro.command));
                 out.add(line(LinuxHomeViews.Terminal.OUT, getString(R.string.hm_term_need)));
                 out.add(line(LinuxHomeViews.Terminal.OUT, getString(R.string.hm_term_continue)));
                 break;
             case S_INSTALLING:
-                out.add(line(LinuxHomeViews.Terminal.CMD, "apt install xfce4"));
+                out.add(line(LinuxHomeViews.Terminal.CMD, s.distro.command));
                 out.add(moving(LinuxHomeViews.Terminal.OUT, installLine(s.st)));
                 // Built to fill the line at whatever size the type is (cellsAfter).
                 out.add(new LinuxHomeViews.Terminal.Line(LinuxHomeViews.Terminal.OUT,
                         aptProgress(s.st.pct), LinuxHomeViews.Terminal.FIT_FILLS));
                 break;
             case S_FAILED:
-                out.add(line(LinuxHomeViews.Terminal.CMD, "apt install xfce4"));
+                out.add(line(LinuxHomeViews.Terminal.CMD, s.distro.command));
                 out.add(line(LinuxHomeViews.Terminal.ERR,
                         "E: " + LinuxActivity.msgText(this, s.st)));
                 out.add(line(LinuxHomeViews.Terminal.CMD, ""));
@@ -1240,7 +1242,7 @@ public class LinuxHomeActivity extends Activity {
     private void addInside(Snapshot s) {
         header(getString(R.string.hm_inside_title));
         LinuxHomeViews.Flow flow = new LinuxHomeViews.Flow(this, dp(8), dp(8));
-        flow.addView(chip("Ubuntu 24.04"));
+        flow.addView(chip(s.distro.label));
         flow.addView(chip("XFCE"));
         for (String id : s.apps) {
             int res = LinuxActivity.appNameRes(id);
@@ -1427,10 +1429,11 @@ public class LinuxHomeActivity extends Activity {
     private void showAppPicker() {
         if (isFinishing() || (picker != null && picker.isShowing())) return;
         picks.clear();
+        LinuxDistro distro = LinuxDistro.selected(this);
         final java.util.Set<String> before = new java.util.LinkedHashSet<>();
         final java.util.Set<String> inGuest = new java.util.HashSet<>();
         for (String id : Linux.OPTIONAL_APPS) {
-            if (LinuxActivity.appNameRes(id) == 0) continue;
+            if (!distro.offers(id) || LinuxActivity.appNameRes(id) == 0) continue;
             if (Linux.wantsApp(this, id)) before.add(id);
             if (Linux.hasApp(this, id)) inGuest.add(id);
         }
@@ -1463,7 +1466,11 @@ public class LinuxHomeActivity extends Activity {
             d.dismiss();
             if (now.equals(before)) return; // nothing changed, nothing to do
             DexLog.step("linux", "home: apps chosen " + now);
-            Linux.setApps(this, now);
+            if (!Linux.setApps(this, now)) {
+                android.widget.Toast.makeText(this, R.string.ln_step_setup_failed,
+                        android.widget.Toast.LENGTH_LONG).show();
+                return;
+            }
             busyAt = SystemClock.uptimeMillis();
             LinuxService.provision(this);
             pollNow();
@@ -1478,7 +1485,7 @@ public class LinuxHomeActivity extends Activity {
         list.setOrientation(LinearLayout.VERTICAL);
         list.setPaddingRelative(dp(12), dp(6), dp(12), dp(6));
         for (String id : Linux.OPTIONAL_APPS) {
-            if (LinuxActivity.appNameRes(id) == 0) continue;
+            if (!distro.offers(id) || LinuxActivity.appNameRes(id) == 0) continue;
             list.addView(appRow(id, inGuest.contains(id), () -> pickerChanged(go, before)));
         }
         scroll.addView(list);

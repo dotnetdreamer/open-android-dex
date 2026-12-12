@@ -102,7 +102,7 @@ external monitor needs compatible video output and an adapter. On the phone's
 screen, apps may open fullscreen if Android does not support freeform windows.
 Open Android DeX's custom title bars require the PC app and Android 14 or newer.
 
-For **Ubuntu alone**, install `LinuxOnDroid-v<version>.apk` instead. See
+For **Linux on the phone alone**, install `LinuxOnDroid-v<version>.apk` instead. See
 [the Linux section below](#ubuntu-a-whole-linux-computer-running-on-your-phone)
 for details.
 
@@ -368,12 +368,23 @@ How it works: [doc/linux-windows.md](doc/linux-windows.md).
 
 **You can also get just the Linux part on its own.** On the
 [releases page](https://github.com/dotnetdreamer/open-android-dex/releases/latest)
-there is a separate download called **LinuxOnDroid**. It is about 1 MB, you
-install it on the phone by itself, and that is all you need. No computer, no
-cable, no desktop app. Tap the icon and its home screen shows what Linux is
-doing: press **Install Linux** the first time, and **Start Linux** after that.
-The same screen opens remote access and the shared folder, and adds apps to
-Ubuntu later. Keep about 3 GB free for it.
+there is a separate download called **LinuxOnDroid**. Install it on the phone,
+tap **Install Linux**, then tap the distribution name above the app list.
+Choose **Ubuntu 24.04 LTS** (the default), **Debian 13**, **Debian 12**,
+**Alpine Linux 3.23** or **Void Linux**. Each runs XFCE. The optional apps
+depend on the distribution and processor. Keep about 3 GB free, with more
+space for large apps. Tap **Start Linux** after installation.
+
+LinuxOnDroid keeps one distribution at a time. **Add apps** keeps your files.
+**Reinstall Linux** deletes the guest and rebuilds the same distribution.
+To switch, first copy your files out of Linux. Then choose **⋮ → Uninstall
+Linux**, confirm removal and use **Install Linux** to pick another distribution.
+Uninstalling deletes the guest, including your home directory. Files you
+copied into the Android shared folder stay there.
+
+The standalone app also supports 32-bit ARM Android. The optional graphics
+acceleration and the remote access helper still need 64-bit binaries.
+The desktop launcher continues to use its own Ubuntu installation.
 
 <img src="doc/img/phone-linux.png" alt="Ubuntu running on the phone on its own, with the control strip along the top" width="300">
 
@@ -649,7 +660,7 @@ screen already in front of you, for nothing.
 | Linux — Fedora, openSUSE | `..._linux_x86_64.rpm` |
 | Any other Linux | `..._linux_amd64.AppImage` |
 | **Android — standalone launcher** (phone screen, compatible monitor or Samsung DeX) | `OpenAndroidDeX-Launcher-v<version>.apk` |
-| **Just Ubuntu, phone only** | `LinuxOnDroid-v<version>.apk` |
+| **LinuxOnDroid, phone only** | `LinuxOnDroid-v<version>.apk` |
 
 ---
 
@@ -733,15 +744,15 @@ for Wi-Fi connections, and Accessibility, which is only used for full screen
 </details>
 
 <details>
-<summary><b>Can I use the Ubuntu part without a computer?</b></summary>
+<summary><b>Can I run Linux without a computer?</b></summary>
 
 Yes. That is what the separate **LinuxOnDroid** download on the
 [releases page](https://github.com/dotnetdreamer/open-android-dex/releases/latest)
-is for. About 1 MB, installed on the phone. Tap the icon, then **Start Linux**,
-and Ubuntu fills the screen. No cable and no desktop app.
+is for. Tap **Install Linux** to choose a distribution. Once it is ready,
+**Start Linux** opens your desktop on the phone.
 
-If you install both, they keep their own separate copies of Ubuntu, because
-Android does not let one app read another's files. That means two downloads.
+If you install both apps, each keeps its own Linux files in private storage.
+That means two downloads.
 </details>
 
 <details>

@@ -118,7 +118,7 @@ if (process.env.SKIP_LAUNCHER_APK === '1') {
   // oadx-run and oadx-apps-menu, which hand the desktop's app launches to it:
   // apps in an Android process of their own (doc/linux-apps-process.md).
   mkdirSync(join(assetsLinux, 'guest'), { recursive: true })
-  const scripts = ['linux-setup.sh', 'linux-rt.sh', 'linux-ssh.sh', 'linux-win.sh', 'linux-app.sh',
+  const scripts = ['linux-setup.sh', 'linux-alpine.sh', 'linux-void.sh', 'linux-rt.sh', 'linux-ssh.sh', 'linux-win.sh', 'linux-app.sh',
     'guest/oadx-run', 'guest/oadx-apps-menu', 'guest/oadx-apps-dbus.conf']
   for (const name of scripts) {
     const src = join(linuxDir, name)

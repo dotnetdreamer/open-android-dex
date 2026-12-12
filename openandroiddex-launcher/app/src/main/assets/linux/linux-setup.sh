@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# linux-setup.sh — provision Ubuntu 24.04 under proot at /data/local/tmp/linux.
+# linux-setup.sh — provision a Linux desktop under proot at /data/local/tmp/linux.
 # The PC pushes the tarball pair matching this device's ABI (arm64 phones,
 # x86_64 emulators) under the arch-neutral names extracted below.
 #
@@ -48,8 +48,20 @@ ROOT=${LINUX_ROOT:-/data/local/tmp/linux}
 if [ -z "$LINUX_SETUP_SETSID" ] && [ -x /system/bin/setsid ]; then
   LINUX_SETUP_SETSID=1
   export LINUX_SETUP_SETSID
+  # Some Android 11 builds put the child in its own process group.
+  # setsid then forks. Keep the Java Process alive until the real child exits.
+  if [ -n "$LINUX_KERNEL" ]; then
+    exec /system/bin/setsid -w /system/bin/sh "$0" "$@"
+  fi
   exec /system/bin/setsid /system/bin/sh "$0" "$@"
 fi
+
+DISTRO=${LINUX_DISTRO:-ubuntu}
+case "$DISTRO" in
+  ubuntu|bookworm|trixie) APT=1 ;;
+  alpine|void) APT=0 ;;
+  *) exit 1 ;;
+esac
 
 VER=$1
 [ -n "$VER" ] || VER=1
@@ -179,6 +191,17 @@ dpkg_dirty() {
   [ -n "$(ls -A rootfs/var/lib/dpkg/updates 2>/dev/null)" ] && return 0
   grep -qE '^Status: [a-z]+ [a-z]+ (half-installed|unpacked|half-configured|triggers-awaited|triggers-pending)$' \
     rootfs/var/lib/dpkg/status 2>/dev/null
+}
+
+# Only a freshly unpacked, verified base can skip the two full apt repair
+# passes. Retry, Add apps and upgrades keep the original recovery path.
+# Recheck the journal before SSH in case an optional package failed.
+repair_install() {
+  if [ "$EXTRACTED_NOW" = 1 ] && [ -s rootfs/var/lib/dpkg/status ] &&
+      [ -d rootfs/var/lib/dpkg/updates ] && ! dpkg_dirty; then
+    return 0
+  fi
+  repair_dpkg
 }
 
 repair_if_dirty() {
@@ -627,7 +650,7 @@ PROOT=${LINUX_PROOT:-$ROOT/proot/root/bin/proot}
 export PROOT_LOADER=${PROOT_LOADER:-$ROOT/proot/root/libexec/proot/loader}
 export PROOT_LOADER_32=${PROOT_LOADER_32:-$ROOT/proot/root/libexec/proot/loader32}
 export PROOT_TMP_DIR=$ROOT/tmp
-run_guest() { "$PROOT" -0 --link2symlink --kill-on-exit -r "$ROOT/rootfs" -b /dev -b /proc -b /sys -b "$ROOT/tmp:/tmp" -b "$ROOT/shm:/dev/shm" -w /root /usr/bin/env -i HOME=/root TERM=xterm-256color DEBIAN_FRONTEND=noninteractive PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /bin/sh -c "$1"; }
+run_guest() { "$PROOT" ${LINUX_KERNEL:+-k "$LINUX_KERNEL"} -0 --link2symlink --kill-on-exit -r "$ROOT/rootfs" -b /dev -b /proc -b /sys -b "$ROOT/tmp:/tmp" -b "$ROOT/shm:/dev/shm" -w /root /usr/bin/env -i HOME=/root TERM=xterm-256color DEBIAN_FRONTEND=noninteractive PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /bin/sh -c "$1"; }
 
 # proot's syscall-interception mode is NOT one-size-fits-all, and picking wrong
 # is silent-then-fatal:
@@ -643,7 +666,7 @@ run_guest() { "$PROOT" -0 --link2symlink --kill-on-exit -r "$ROOT/rootfs" -b /de
 pick_seccomp() {
   [ -x "$ROOT/rootfs/usr/bin/true" ] || return 0   # nothing to probe yet
   unset PROOT_NO_SECCOMP
-  if "$PROOT" -0 -r "$ROOT/rootfs" -b /dev -b /proc -b /sys /usr/bin/true 2>/dev/null; then
+  if "$PROOT" ${LINUX_KERNEL:+-k "$LINUX_KERNEL"} -0 -r "$ROOT/rootfs" -b /dev -b /proc -b /sys /usr/bin/true 2>/dev/null; then
     : > "$ROOT/noseccomp"           # empty file = seccomp is fine
   else
     export PROOT_NO_SECCOMP=1
@@ -677,12 +700,22 @@ fi
 # payload version bump, which wipes the stamps) must never leave half-written
 # files under a fresh base — a version bump IS a container reset.
 extract_rootfs() {
+  if [ "$DISTRO" = void ]; then
+    [ -s linux-rootfs.tar ] || return 1
+  else
+    [ -s linux-rootfs.tar.gz ] || return 1
+  fi
   rm -rf rootfs
   mkdir -p rootfs || return 1
   # rc is unreliable (toybox tar exits 0 despite link errors), so we judge
   # success by a sentinel file existing afterwards, not by $?.
-  /system/bin/tar -xzf linux-rootfs.tar.gz -C rootfs 2>"$ROOT/tar.err"
-  [ -x rootfs/bin/bash ] || [ -e rootfs/bin/sh ] || return 1
+  if [ "$DISTRO" = void ]; then
+    /system/bin/tar -xf linux-rootfs.tar -C rootfs 2>"$ROOT/tar.err"
+    rm -f linux-rootfs.tar
+  else
+    /system/bin/tar -xzf linux-rootfs.tar.gz -C rootfs 2>"$ROOT/tar.err"
+  fi
+  [ -x rootfs/bin/bash ] || [ -e rootfs/bin/sh ] || [ -x rootfs/bin/busybox ] || return 1
   # tar: can't link 'usr/bin/perl5.38.2' -> 'usr/bin/perl': Permission denied
   q=\'
   while IFS= read -r line; do
@@ -701,34 +734,44 @@ extract_rootfs() {
   rm -f "$ROOT/tar.err"
 }
 
+EXTRACTED_NOW=0
 if [ ! -f .stamp-rootfs ]; then
   state extracting 15 extract-rootfs
   extract_rootfs || fail extract-rootfs
+  EXTRACTED_NOW=1
   touch .stamp-rootfs
 fi
 
 # ── phase: configure the guest ────────────────────────────────────────────
 # Plain file writes into the extracted tree — no proot needed yet.
 configure_guest() {
-  mkdir -p rootfs/etc/apt/sources.list.d rootfs/etc/apt/apt.conf.d || return 1
-  # arm64 lives on ports.ubuntu.com, x86_64 (the emulator) on
-  # archive.ubuntu.com; the base image ships without the updates/security
-  # pockets, so the file is overwritten, not appended.
-  case "$(uname -m)" in
-    x86_64) MIRROR=http://archive.ubuntu.com/ubuntu ;;
-    *)      MIRROR=http://ports.ubuntu.com/ubuntu-ports ;;
-  esac
-  cat > rootfs/etc/apt/sources.list.d/ubuntu.sources <<EOF || return 1
+  # resolv.conf may be a dangling systemd-resolved symlink — rm first.
+  rm -f rootfs/etc/resolv.conf || return 1
+  printf 'nameserver 8.8.8.8\nnameserver 1.1.1.1\n' > rootfs/etc/resolv.conf || return 1
+  printf '127.0.0.1 localhost\n::1 localhost ip6-localhost ip6-loopback\n' > rootfs/etc/hosts || return 1
+  if [ "$DISTRO" = alpine ] && [ ! -e rootfs/usr/bin/true ]; then
+    ln -sf ../../bin/busybox rootfs/usr/bin/true || return 1
+  fi
+  [ "$APT" = 1 ] || return 0
+  # Debian's official slim images already include their release, updates
+  # and security sources. Do not mix the Ubuntu archive into them.
+  if [ "$DISTRO" = ubuntu ]; then
+    mkdir -p rootfs/etc/apt/sources.list.d rootfs/etc/apt/apt.conf.d || return 1
+    # arm64 lives on ports.ubuntu.com, x86_64 (the emulator) on
+    # archive.ubuntu.com; the base image ships without the updates/security
+    # pockets, so the file is overwritten, not appended.
+    case "$(uname -m)" in
+      x86_64) MIRROR=http://archive.ubuntu.com/ubuntu ;;
+      *)      MIRROR=http://ports.ubuntu.com/ubuntu-ports ;;
+    esac
+    cat > rootfs/etc/apt/sources.list.d/ubuntu.sources <<EOF || return 1
 Types: deb
 URIs: $MIRROR
 Suites: noble noble-updates noble-security
 Components: main restricted universe multiverse
 Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
 EOF
-  # resolv.conf may be a dangling systemd-resolved symlink — rm first.
-  rm -f rootfs/etc/resolv.conf || return 1
-  printf 'nameserver 8.8.8.8\nnameserver 1.1.1.1\n' > rootfs/etc/resolv.conf || return 1
-  printf '127.0.0.1 localhost\n::1 localhost ip6-localhost ip6-loopback\n' > rootfs/etc/hosts || return 1
+  fi
   cat > rootfs/etc/apt/apt.conf.d/99dex <<'EOF' || return 1
 APT::Sandbox::User "root";
 Acquire::Retries "3";
@@ -758,15 +801,20 @@ fi
 # into apt's cache by every update after. Outside the stamp, so a guest built
 # before this gets it too: apt deletes the files it stops fetching at its next
 # update, and nothing else changes.
-grep -q '^Acquire::Languages' rootfs/etc/apt/apt.conf.d/99dex 2>/dev/null \
+[ "$APT" = 0 ] || grep -q '^Acquire::Languages' rootfs/etc/apt/apt.conf.d/99dex 2>/dev/null \
   || echo 'Acquire::Languages "none";' >> rootfs/etc/apt/apt.conf.d/99dex
 
 # Decide proot's seccomp mode now that a guest binary exists — every run_guest
 # below (and linux-rt.sh) depends on it.
 pick_seccomp
 
+case "$DISTRO" in
+  alpine) . "$ROOT/linux-alpine.sh" && setup_alpine || fail installing-desktop ;;
+  void) . "$ROOT/linux-void.sh" && setup_void || fail installing-desktop ;;
+esac
+
 # ── phase: apt-get update ─────────────────────────────────────────────────
-if [ ! -f .stamp-apt-update ]; then
+if [ "$APT" = 1 ] && [ ! -f .stamp-apt-update ]; then
   state apt-update 32 apt-update
   run_guest "apt-get update" || fail apt-update
   touch .stamp-apt-update
@@ -782,7 +830,7 @@ fi
 # apt_msg — this phase runs for many minutes and naming the package it is on is
 # the difference between "installing desktop" for ten minutes and something a
 # person can watch.
-if [ ! -f .stamp-desktop ]; then
+if [ "$APT" = 1 ] && [ ! -f .stamp-desktop ]; then
   redo_clean desktop
   # Restart can be had here, Skip never: this step IS the desktop. Its ticker
   # stays its own (the bar is the rootfs growing), with STEP beside it.
@@ -815,7 +863,7 @@ if [ ! -f .stamp-desktop ]; then
   # interruption lands in, and it must be able to pick itself up. See
   # repair_dpkg — `dpkg --configure -a` alone, which is all this used to do,
   # cannot.
-  repair_dpkg
+  repair_install
   # The theme packages ride the SAME line as xfce4 so a fresh install is themed
   # in one pass rather than pulling a second apt round after the desktop is
   # already on disk. setup_theme installs them again for a guest that predates
@@ -872,7 +920,9 @@ if [ ! -f .stamp-desktop ]; then
     'path-exclude=/usr/share/icons/Humanity/*' 'path-exclude=/usr/share/icons/Humanity-Dark/*' \
     'path-exclude=/usr/share/icons/LoginIcons/*' 'path-exclude=/usr/share/icons/ubuntu-mono-dark/*' \
     'path-exclude=/usr/share/icons/ubuntu-mono-light/*' > rootfs/etc/dpkg/dpkg.cfg.d/oadx-icons
-  run_guest "apt-get install -y --no-install-recommends xfce4 xfce4-terminal dbus-x11 x11-xserver-utils xfonts-base tigervnc-standalone-server tigervnc-tools sudo ca-certificates librsvg2-common arc-theme adwaita-icon-theme gtk-update-icon-cache fonts-cantarell python3" \
+  EXTRA=
+  [ "$DISTRO" = ubuntu ] || EXTRA="python3-setuptools"
+  run_guest "apt-get install -y --no-install-recommends $EXTRA xfce4 xfce4-terminal dbus-x11 x11-xserver-utils xfonts-base tigervnc-standalone-server tigervnc-tools sudo ca-certificates librsvg2-common arc-theme adwaita-icon-theme gtk-update-icon-cache fonts-cantarell python3" \
     || { apt_note installing-desktop; fail installing-desktop; }
   novnc_files || { note "novnc: could not fetch and place noVNC and websockify"; fail installing-desktop; }
   step_end
@@ -882,7 +932,7 @@ fi
 # NOVNC_SYNC bump reaches a guest that already has one. Never fatal here — a
 # refresh that fails keeps the files that were there, and the next pass tries
 # again.
-if [ -f .stamp-desktop ]; then
+if [ "$APT" = 1 ] && [ -f .stamp-desktop ]; then
   novnc_files || note "novnc: refresh failed - keeping what is there"
 fi
 
@@ -919,6 +969,18 @@ fi
 # guest with Firefox in it is a working guest. Firefox failing is a real
 # failure.
 install_browsers() {
+  if [ "$DISTRO" != ubuntu ]; then
+    for _browser in firefox chromium; do
+      wants "$_browser" || continue
+      [ -x "rootfs/usr/bin/$_browser" ] && continue
+      _pkg=$_browser
+      [ "$_browser" = firefox ] && _pkg=firefox-esr
+      step_begin "$_browser" 95 "preparing:$_browser"
+      run_guest "$(apt_in "$_pkg")" || return 1
+      step_end
+    done
+    return 0
+  fi
   redo_clean firefox
   redo_clean chromium
   # The step on screen, and the one Skip drops: the browser still to come.
@@ -987,11 +1049,6 @@ EOF
     fi
   fi
 
-  # Point the installed menu entries at the wrappers. /usr/local/bin comes
-  # first on PATH, but a .desktop file names its binary by ABSOLUTE path, so
-  # PATH order alone would never reach them.
-  run_guest 'for d in /usr/share/applications/firefox*.desktop; do [ -f "$d" ] && sed -i -E "s#^(Exec=)[^ ]*firefox#\1/usr/local/bin/dex-firefox#" "$d"; done; for d in /usr/share/applications/chromium*.desktop; do [ -f "$d" ] && sed -i -E "s#^(Exec=)[^ ]*chromium#\1/usr/local/bin/dex-chromium#" "$d"; done; true' || true
-
   return 0
 }
 
@@ -1047,6 +1104,11 @@ GPU=--disable-gpu
 [ "$MESA_LOADER_DRIVER_OVERRIDE" = zink ] && GPU=
 exec /usr/bin/chromium --no-sandbox --disable-dev-shm-usage $GPU --password-store=basic "$@"
 EOF
+  # Point the installed menu entries at the wrappers. /usr/local/bin comes
+  # first on PATH, but a .desktop file names its binary by ABSOLUTE path, so
+  # PATH order alone would never reach them.
+  run_guest 'for d in /usr/share/applications/firefox*.desktop; do [ -f "$d" ] && sed -i -E "s#^(Exec=)[^ ]*firefox(-esr)?#\1/usr/local/bin/dex-firefox#" "$d"; done; for d in /usr/share/applications/chromium*.desktop; do [ -f "$d" ] && sed -i -E "s#^(Exec=)[^ ]*chromium(-browser)?#\1/usr/local/bin/dex-chromium#" "$d"; done; true' || true
+
   chmod 755 rootfs/usr/local/bin/dex-firefox rootfs/usr/local/bin/dex-chromium || return 1
 }
 
@@ -1131,6 +1193,7 @@ EOF
     > rootfs/root/.config/xfce4/helpers.rc || return 1
 
   # Belt for everything that does not ask exo: x-www-browser and $BROWSER.
+  [ "$APT" = 1 ] || return 0
   run_guest "update-alternatives --install /usr/bin/x-www-browser x-www-browser /usr/local/bin/$DEFAULT_BROWSER 200; update-alternatives --install /usr/bin/gnome-www-browser gnome-www-browser /usr/local/bin/$DEFAULT_BROWSER 200; true" || true
   return 0
 }
@@ -1363,15 +1426,17 @@ EOF
 # tree an old-style extract left (drop_half_tree) — ahead of drop_unwanted,
 # which deletes the tarball that tells one — and whatever an app that is no
 # longer wanted left behind.
-repair_if_dirty
-drop_half_tree vscode vscode.tar.gz
-drop_half_tree intellij intellij.tar.gz
-drop_unwanted
+if [ "$APT" = 1 ]; then
+  repair_if_dirty
+  drop_half_tree vscode vscode.tar.gz
+  drop_half_tree intellij intellij.tar.gz
+  drop_unwanted
+fi
 
 # Before the browsers on purpose: git is one small package and the browsers are
 # the slowest phase in the script. An editor that can open a repository should
 # not be waiting on a 400 MB download to get there.
-if wants git; then
+if [ "$APT" = 1 ] && wants git; then
   redo_clean git
   step_begin git 92 preparing:git
   setup_git || note "git: phase failed, continuing"
@@ -1380,7 +1445,7 @@ fi
 
 # Ahead of the browsers for the same reason git is: one small download that
 # should not queue behind two big ones.
-if wants nodejs; then
+if [ "$APT" = 1 ] && wants nodejs; then
   redo_clean nodejs
   step_begin nodejs 92 preparing:nodejs
   setup_node || note "nodejs: phase failed, continuing"
@@ -1410,7 +1475,7 @@ setup_gimp() {
   return 0
 }
 
-if wants gimp; then
+if [ "$APT" = 1 ] && wants gimp; then
   redo_clean gimp
   step_begin gimp 93 preparing:gimp
   setup_gimp || note "gimp: phase failed, continuing"
@@ -1452,6 +1517,7 @@ fi
 # exist. The guard costs two stats once the packages are in.
 setup_audio() {
   if [ ! -x rootfs/usr/bin/pulseaudio ] || [ ! -x rootfs/usr/bin/pavucontrol ]; then
+    [ "$APT" = 1 ] || return 1
     # pavucontrol is not padding: it is what the panel volume plugin runs for
     # "Audio mixer", and it is the only per-application volume control in the
     # guest. pulseaudio-utils is pactl, which is the only way to ask this setup
@@ -1618,7 +1684,7 @@ setup_ssh() {
     # An install cut short leaves dpkg mid-transaction, and every apt-get
     # after it refuses until that is finished — the same repair the desktop
     # phase runs, and a no-op when there is nothing to finish.
-    repair_dpkg
+    repair_install
     # The package lists are whatever the guest was built with, and on a guest
     # built a while ago they name versions the mirror has since replaced: an
     # install off them fails on 404s. Not fatal, like every update here — a
@@ -1645,8 +1711,10 @@ setup_ssh() {
   return 0
 }
 
-state installing-desktop 93 ssh
-setup_ssh || note "ssh: phase failed, continuing"
+if [ "$APT" = 1 ]; then
+  state installing-desktop 93 ssh
+  setup_ssh || note "ssh: phase failed, continuing"
+fi
 
 # Guarded on the selection AND the binaries, not on a stamp: the chooser can
 # come back with a browser ticked that the stamped pass was never asked for,
@@ -1659,7 +1727,7 @@ browsers_pending() {
 }
 
 BROWSERS_RAN=
-if browsers_pending; then
+if [ "$APT" = 1 ] && browsers_pending; then
   # A failure leaves STEP naming the browser it was on, for the error screen.
   install_browsers || fail install-browsers
   step_end
@@ -1672,7 +1740,7 @@ browser_wrappers || fail configure-browsers
 # Re-tuned whenever an install pass just ran, not only on the first pass: the
 # tuning is per-browser (Firefox's AutoConfig only lands when Firefox exists)
 # and the default-browser pick depends on what is installed NOW.
-if [ ! -f .stamp-browser-tune ] || [ -n "$BROWSERS_RAN" ]; then
+if [ ! -f .stamp-browser-tune ] || [ -n "$BROWSERS_RAN" ] || [ "$APT" = 0 ]; then
   state installing-desktop 96 configure-browsers
   tune_browsers || fail configure-browsers
   touch .stamp-browser-tune
@@ -1774,7 +1842,7 @@ EOF
   # Installed from HERE and not only from the desktop apt line, because that
   # phase is stamped: no guest that already exists would ever get it there.
   # Guarded on the loader file so a settled guest costs no network round trip.
-  if ! ls rootfs/usr/lib/*/gdk-pixbuf-2.0/*/loaders/libpixbufloader-svg.so        >/dev/null 2>&1; then
+  if [ "$APT" = 1 ] && ! ls rootfs/usr/lib/*/gdk-pixbuf-2.0/*/loaders/libpixbufloader-svg.so        >/dev/null 2>&1; then
     guest_or_note "share-icons"       "apt-get install -y --no-install-recommends librsvg2-common" || true
   fi
   if [ "${LINUX_SHARED_OFFERED:-1}" = 0 ]; then
@@ -1863,7 +1931,7 @@ setup_dock() {
   # without ElementTree, so the edit would have failed silently (measured).
   # Asked of dpkg's status file first: python3 is in every guest by now, and an
   # apt-get with nothing to do still loads the package cache through proot.
-  pkg_ok python3 || run_guest "apt-get install -y --no-install-recommends python3" || true
+  [ "$APT" = 0 ] || pkg_ok python3 || run_guest "apt-get install -y --no-install-recommends python3" || true
   [ -x rootfs/usr/bin/python3 ] || return 0
 
   cat > rootfs/usr/local/share/openandroiddex/dock.py <<'PYEOF'
@@ -2505,9 +2573,9 @@ setup_theme() {
   # the only other thing that installs it and it returns early, before doing
   # so, on a guest whose chooser asked for no apps at all. Such a guest is
   # `ready` with no python3 and would never get the theme.py pass below.
-  if [ ! -d rootfs/usr/share/themes/Arc-Dark ] \
+  if [ "$APT" = 1 ] && { [ ! -d rootfs/usr/share/themes/Arc-Dark ] \
      || [ ! -f rootfs/usr/share/fonts/opentype/cantarell/Cantarell-Regular.otf ] \
-     || [ ! -x rootfs/usr/bin/python3 ]; then
+     || [ ! -x rootfs/usr/bin/python3 ]; }; then
     guest_or_note "theme-pkgs" "apt-get install -y --no-install-recommends \
       arc-theme adwaita-icon-theme gtk-update-icon-cache fonts-cantarell \
       librsvg2-common python3" || true
@@ -2913,6 +2981,12 @@ PYEOF
 
 state installing-desktop 99 theme
 setup_theme || true
+
+# apk and XBPS have no APT post-install hook. Refresh an already-running
+# desktop's menu after Add apps so new entries also use the apps process.
+if [ "$APT" = 0 ] && [ -x rootfs/usr/local/bin/oadx-apps-menu ]; then
+  run_guest '/usr/local/bin/oadx-apps-menu --menu-only' || note "menu: refresh on next launch"
+fi
 
 # The selection this guest was built from, echoed back VERBATIM:
 # Linux.needsProvision compares it byte-for-byte against the stored tick list,

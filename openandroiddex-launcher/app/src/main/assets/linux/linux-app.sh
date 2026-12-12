@@ -80,7 +80,7 @@ fi
 # seconds, and the rename is the one step both can try, so a proot that comes
 # up late either wins it or finds it gone and starts nothing -- the app never
 # starts twice.
-exec "$PROOT" -0 --link2symlink -r "$ROOT/rootfs" \
+exec "$PROOT" ${LINUX_KERNEL:+-k "$LINUX_KERNEL"} -0 --link2symlink -r "$ROOT/rootfs" \
   -b /dev -b /proc -b /sys -b "$ROOT/tmp:/tmp" -b "$ROOT/shm:/dev/shm" \
   $STORAGE_BIND $SHARED_BIND \
   -w /root /usr/bin/env -i HOME=/root \
