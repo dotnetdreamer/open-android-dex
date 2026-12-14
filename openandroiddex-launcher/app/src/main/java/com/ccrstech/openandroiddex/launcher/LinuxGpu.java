@@ -291,9 +291,10 @@ final class LinuxGpu {
      * one for apps in windows of their own share it). One process for every
      * client ({@code --no-fork --multi-clients}): a process per GL app would
      * count against Android's limit on an app's child processes, which closes
-     * Linux when it is reached (ChildProcessLimit). Its GL context exists only
-     * while a guest app is connected. A child of this process, so a
-     * force-stop takes it too. io thread.
+     * Linux when it is reached (ChildProcessLimit). Debian 12 is the one guest
+     * whose Mesa is too old for that ({@link #virglServerCommand}). Its GL
+     * context exists only while a guest app is connected. A child of this
+     * process, so a force-stop takes it too. io thread.
      */
     static synchronized boolean startVirgl(Context ctx) {
         if (virglProcess != null && virglProcess.isAlive()) return true;
@@ -304,8 +305,8 @@ final class LinuxGpu {
         //noinspection ResultOfMethodCallIgnored
         socket.delete();
         try {
-            ProcessBuilder pb = new ProcessBuilder(virglServer(ctx).getPath(), "--no-fork", "--multi-clients",
-                    "--use-egl-surfaceless", "--use-gles", "--socket-path", socket.getPath());
+            ProcessBuilder pb = new ProcessBuilder(virglServerCommand(virglServer(ctx).getPath(),
+                    LinuxDistro.selected(ctx), socket.getPath()));
             pb.redirectErrorStream(true);
             pb.redirectOutput(new File(Linux.root(ctx), "virgl.log"));
             virglProcess = pb.start();
@@ -323,6 +324,27 @@ final class LinuxGpu {
         boolean up = socket.exists() && virglProcess.isAlive();
         DexLog.step("linux", up ? "gpu: VirGL server listening for the guest" : "gpu: VirGL server not listening");
         return up;
+    }
+
+    /**
+     * The server's command line for a guest. One process serves every GL app
+     * only if the guest's Mesa speaks vtest protocol 3 or newer, where the
+     * server numbers the GL resources. Debian 12's Mesa 22.3 speaks 2: each
+     * app numbers its own, two apps in one process would use the same numbers,
+     * and the server refuses it ("protocol version too low"; in the guest,
+     * "lost connection to rendering server", and the desktop stays on the
+     * CPU). For that guest the server starts a process per GL app, its
+     * default: one more process for each GL app while it runs.
+     */
+    static java.util.List<String> virglServerCommand(String server, LinuxDistro distro, String socket) {
+        java.util.List<String> cmd = new java.util.ArrayList<>();
+        cmd.add(server);
+        if (distro != LinuxDistro.BOOKWORM) {
+            cmd.add("--no-fork");
+            cmd.add("--multi-clients");
+        }
+        java.util.Collections.addAll(cmd, "--use-egl-surfaceless", "--use-gles", "--socket-path", socket);
+        return cmd;
     }
 
     /** No Linux session left to use it: the server goes, and its socket with it. Any thread. */

@@ -81,6 +81,38 @@ async function verify() {
   assert.match(out, /git version /);
   assert.match(out, /^(\d+) 2 600 5\n\1 2 600 5\n\1 1 600 5$/m);
   console.log(out);
+  console.log("dock launchers with apps:", await dock());
+}
+
+// xfce4-panel saves a launcher with no items when it cannot find the item's
+// app, so a running panel can still show a dock of blank buttons. It copies
+// every app it finds into the launcher's own folder, so wait for that copy.
+// The guest commands above run from adb, outside the app's seccomp filter, so
+// they cannot see what the desktop itself saw.
+async function dock() {
+  const conf = "files/linux/rootfs/root/.config/xfce4";
+  const end = Date.now() + 45000;
+  for (;;) {
+    const xml = sh("run-as " + pkg + " cat " + conf
+      + "/xfconf/xfce-perchannel-xml/xfce4-panel.xml 2>/dev/null || true");
+    const files = new Set(sh("run-as " + pkg + " sh -c 'cd " + conf
+      + "/panel && ls -d launcher-*/*.desktop' 2>/dev/null || true").split("\n"));
+    const launchers = xml.split('<property name="plugin-').slice(1)
+      .filter(part => /^\d+" type="string" value="launcher"/.test(part))
+      .map(part => ({
+        id: part.match(/^\d+/)[0],
+        // xfconfd writes `"/>`, but dock.py and dockfit.py rewrite the file
+        // with Python's ElementTree, which writes `" />` (A13, 2026-12-13).
+        items: [...part.matchAll(/<value type="string" value="([^"]+)"\s*\/>/g)].map(m => m[1]),
+      }));
+    const empty = launchers.filter(launcher => !launcher.items.length
+      || !launcher.items.every(item => files.has("launcher-" + launcher.id + "/" + item)));
+    if (launchers.length && !empty.length) return launchers.length;
+    if (Date.now() >= end) {
+      throw Error("Dock launchers without apps: " + JSON.stringify(launchers.length ? empty : xml));
+    }
+    await sleep(3000);
+  }
 }
 
 await verify();

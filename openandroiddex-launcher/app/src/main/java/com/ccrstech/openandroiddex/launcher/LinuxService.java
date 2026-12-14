@@ -19,8 +19,9 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.security.MessageDigest;
 import java.util.Map;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -108,10 +109,18 @@ public class LinuxService extends Service {
      * provision() goes straight into the next run instead of finishing.
      */
     private static final AtomicBoolean rerun = new AtomicBoolean(false);
+    /** Runs that ended killed, with no verdict, and what follows them. io only. */
+    private static final SetupEnd setupEnd = new SetupEnd();
     /** linux-setup.sh while it runs, for {@link #stopSetup}. One per process, like provisioning. */
     private static volatile Process setupProc;
 
-    private final ExecutorService io = Executors.newSingleThreadExecutor();
+    /**
+     * One thread, as Executors.newSingleThreadExecutor() gives, but with its
+     * queue in reach: idleStop must not stop the service while a start's work
+     * still waits here (see {@link #workQueued}).
+     */
+    private final ThreadPoolExecutor io = new ThreadPoolExecutor(
+            1, 1, 0L, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>());
     private final android.os.Handler mainHandler = new android.os.Handler(android.os.Looper.getMainLooper());
     /**
      * ":linuxapps", where the apps a session starts run (LinuxAppsService):
@@ -171,6 +180,15 @@ public class LinuxService extends Service {
             new java.util.concurrent.atomic.AtomicInteger();
     /** Newest start we have seen, so idleStop cannot cancel a start in flight. */
     private volatile int lastStartId;
+    /**
+     * onStartCommand calls running on the main thread. One is counted from
+     * before it moves lastStartId until the work it sends to io is queued, so
+     * idleStop can tell a start whose work has not run yet; see idleStop.
+     */
+    private final java.util.concurrent.atomic.AtomicInteger startsInProgress =
+            new java.util.concurrent.atomic.AtomicInteger();
+    /** idleStop as queued on io, told apart from the work it waits for. */
+    private final Runnable idleStopTask = this::idleStop;
 
     /**
      * Provision if — and only if — there is anything to provision.
@@ -617,6 +635,15 @@ public class LinuxService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        startsInProgress.incrementAndGet();
+        try {
+            return handleStart(intent, flags, startId);
+        } finally {
+            startsInProgress.decrementAndGet();
+        }
+    }
+
+    private int handleStart(Intent intent, int flags, int startId) {
         // Repeated on every start: the deadline is armed per startForegroundService
         // call, and a start that arrives after an idleStop dropped us out of the
         // foreground has its own five seconds to satisfy.
@@ -1346,7 +1373,29 @@ public class LinuxService extends Service {
                 writeState("extracting", 15, "extract-rootfs");
                 if (!unpackXz(dir)) return;
             }
-            runSetup(); // blocks here until the script exits
+            int rc = runSetup(); // blocks here until the script exits
+            // Ended on its own, neither stopped for Skip or Restart (rerun goes
+            // up before that kill) nor for a wipe: had it a verdict? SetupEnd.
+            if (wipesQueued.get() == 0 && !rerun.get()) {
+                Linux.Status after = Linux.readStatus(this);
+                switch (setupEnd.after(Linux.isInstallPhase(after.phase))) {
+                    case AGAIN:
+                        DexLog.step("linux", "setup ended (" + rc + ") at " + after.phase + " "
+                                + after.pct + "% with no verdict: killed from outside; picking it back up");
+                        stopLeftovers(dir);
+                        rerun.set(true);
+                        break;
+                    case FAILED:
+                        DexLog.step("linux", "setup ended (" + rc + ") at " + after.phase + " "
+                                + after.pct + "% with no verdict, " + (SetupEnd.AGAIN_MAX + 1)
+                                + " runs in a row; showing Retry");
+                        stopLeftovers(dir);
+                        writeError("provision-failed");
+                        break;
+                    default:
+                        break;
+                }
+            }
         } catch (Exception e) {
             DexLog.step("linux", "provision error: " + e);
             if (wipesQueued.get() == 0) writeError("provision-failed");
@@ -1791,8 +1840,12 @@ public class LinuxService extends Service {
         }
     }
 
-    /** Run linux-setup.sh to completion, its output tee'd to setup.log. */
-    private void runSetup() throws Exception {
+    /**
+     * Run linux-setup.sh to completion, its output tee'd to setup.log.
+     *
+     * @return the script's exit status
+     */
+    private int runSetup() throws Exception {
         File dir = Linux.root(this);
         // A pid left behind by a run that died with its process names nothing
         // any more, and stopSetup must never group-kill whatever has that
@@ -1832,6 +1885,7 @@ public class LinuxService extends Service {
             if (wake != null && wake.isHeld()) wake.release();
         }
         DexLog.step("linux", "setup exited " + rc + " — " + Linux.installedApps(this));
+        return rc;
     }
 
     /**
@@ -1881,6 +1935,25 @@ public class LinuxService extends Service {
         } catch (Throwable ignored) {
         }
         DexLog.step("linux", "setup run stopped");
+    }
+
+    /**
+     * What a setup script killed from outside left running: proot and the
+     * guest's commands under it carry on as orphans in the script's process
+     * group, and an apt still at work would hold dpkg's lock against the run
+     * that takes over. stopSetup's group kill, for a script that is gone
+     * already: called the moment it exited, while the members still alive
+     * keep the group's id from naming anything else.
+     */
+    private static void stopLeftovers(File dir) {
+        String script = "P=$(cat " + q(dir) + "/setup.pid 2>/dev/null); "
+                + "if [ -n \"$P\" ]; then /system/bin/kill -9 -\"$P\" 2>/dev/null; fi; true";
+        try {
+            new ProcessBuilder("/system/bin/sh", "-c", script)
+                    .redirectErrorStream(true).start().waitFor();
+        } catch (Exception e) {
+            DexLog.step("linux", "setup leftovers stop error: " + e);
+        }
     }
 
     // ── runtime ──
@@ -2687,6 +2760,9 @@ public class LinuxService extends Service {
      * exact contract breach that kills the process.
      */
     private void idleStop() {
+        // Read before every check below. A start that arrives after this read
+        // makes the id old, and stopSelfResult refuses an old id.
+        final int startId = lastStartId;
         if (provisioning.get()) return;
         // A wipe still queued behind whatever called this: stopping now would
         // take it with the service (onDestroy shuts io down), and an uninstall
@@ -2718,10 +2794,31 @@ public class LinuxService extends Service {
         // "Open in a browser" is on: listening is the reason to be up, as with
         // remote access. The marker, for the same reason as remote access's.
         if (browser(this).isOn() && !Linux.isRemoving(this)) return;
-        if (stopSelfResult(lastStartId)) {
+        // A start that startId already counts may not have done its work yet:
+        // it is still in onStartCommand, or its work waits on io behind this.
+        // Its id is the newest, so stopSelfResult would say yes, and the work
+        // would then run in a service that is going away. Seen when the first
+        // desktop's START came while an install was finishing: the service
+        // stopped, the desktop started anyway, and with nothing in the
+        // foreground Android froze the process and the desktop with it. So ask
+        // again once that work is through: main runs this after the start in
+        // progress, and io queues it behind the work.
+        if (startsInProgress.get() > 0 || workQueued()) {
+            mainHandler.post(this::idleStopQueued);
+            return;
+        }
+        if (stopSelfResult(startId)) {
             stopForeground(STOP_FOREGROUND_REMOVE);
             appsProcess.release();
         }
+    }
+
+    /** Work waiting on io behind the current task, other than idleStop itself. */
+    private boolean workQueued() {
+        for (Runnable queued : io.getQueue()) {
+            if (queued != idleStopTask) return true;
+        }
+        return false;
     }
 
     /**
@@ -2733,7 +2830,7 @@ public class LinuxService extends Service {
      */
     private void idleStopQueued() {
         try {
-            io.execute(this::idleStop);
+            io.execute(idleStopTask);
         } catch (java.util.concurrent.RejectedExecutionException destroyed) {
             // onDestroy has run; there is nothing left to stop.
         }

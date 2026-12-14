@@ -468,7 +468,7 @@
     <string name="ln_apps_node_sub">بيئة تشغيل JavaScript مع npm.</string>
     <string name="ln_apps_gimp">GIMP</string>
     <string name="ln_apps_gimp_sub">محرر صور للصور والرسوميات. تنزيل كبير.</string>
-    <string name="ln_apps_intellij">IntelliJ IDEA Community</string>
+    <string name="ln_apps_intellij">IntelliJ IDEA</string>
     <string name="ln_apps_intellij_sub">بيئة تطوير Java من JetBrains. أكبر تنزيل هنا.</string>
     <string name="ln_apps_go">تثبيت</string>
     <string name="ln_apps_go_none">تثبيت Linux فقط</string>
@@ -772,10 +772,10 @@
     <string name="hm_pill_running">قيد التشغيل</string>
     <string name="hm_pill_unsupported">غير مدعوم</string>
     <string name="hm_new_title">لينكس في جيبك</string>
-    <string name="hm_new_sub">سطح مكتب Linux كامل على هاتفك، مع تطبيقات مثل Firefox وVS Code. دون روت ودون حاسوب.</string>
+    <string name="hm_new_sub">اختر توزيعة لينكس وشغّل سطح مكتبها على هاتفك. دون روت ودون حاسوب.</string>
     <string name="hm_new_go">تثبيت لينكس</string>
-    <string name="hm_new_space">يحتاج إلى نحو 3 غيغابايت من المساحة الفارغة. لديك %1$s.</string>
-    <string name="hm_new_space_low">يحتاج إلى نحو 3 غيغابايت من المساحة الفارغة، وفي هذا الهاتف %1$s فقط. حرّر بعض المساحة أولاً.</string>
+    <string name="hm_new_space">يحتاج إلى نحو %1$s من المساحة الفارغة. لديك %2$s.</string>
+    <string name="hm_new_space_low">يحتاج إلى نحو %1$s من المساحة الفارغة، وفي هذا الهاتف %2$s فقط. حرّر بعض المساحة أولاً.</string>
     <string name="hm_installing_title">جارٍ إعداد لينكس</string>
     <string name="hm_installing_sub">يستغرق هذا بعض الوقت. يمكنك مغادرة هذه الشاشة، فالإعداد يستمر في الخلفية.</string>
     <string name="hm_installing_go">عرض التقدّم</string>
@@ -818,7 +818,7 @@
     <string name="hm_set_graphics">الرسومات لتطبيقات لينكس</string>
     <string name="hm_set_gpu_none">ترسم تطبيقات لينكس بالمعالج، لأن شريحة الرسومات في هذا الهاتف لا تعمل مع لينكس</string>
     <string name="hm_gpu_sub_virgl">رسومات أسرع في تطبيقات لينكس، عبر برنامج تشغيل الرسومات الخاص بـ Android</string>
-    <string name="hm_set_gpu_32bit">يحتاج لينكس إلى هاتف 64 بت. يستخدم سطح المكتب البعيد شريحة الرسومات في هذا الهاتف بدون هذا المفتاح</string>
+    <string name="hm_set_gpu_32bit">تحتاج الرسومات الأسرع في لينكس إلى هاتف 64 بت. يستخدم سطح المكتب البعيد شريحة الرسومات في هذا الهاتف بدون هذا المفتاح</string>
     <string name="bw_set_header">لينكس على جهاز كمبيوتر</string>
     <string name="bw_set_title">الفتح في متصفح</string>
     <string name="bw_set_sub">استخدم شاشة الكمبيوتر ولوحة مفاتيحه وفأرته للعمل على لينكس. وصّل الجهازين بشبكة Wi-Fi نفسها.</string>
@@ -871,6 +871,8 @@
     <string name="hm_term_removing">جارٍ حذف كل ما بداخل لينكس…</string>
     <string name="hm_term_needs_64">المعالج غير مدعوم</string>
     <string name="hm_apps_installed">مثبّت</string>
+    <string name="hm_apps_failed">لم يُثبَّت. اختر تثبيت للمحاولة مرة أخرى.</string>
+    <string name="hm_inside_failed">لم يُثبَّت %1$s</string>
     <string name="hm_apps_save">حفظ</string>
     <string name="ln_uninstall_started">جارٍ إزالة لينكس. قد يستغرق ذلك دقيقة.</string>
     <string name="ln_step_preparing">جارٍ التحضير</string>

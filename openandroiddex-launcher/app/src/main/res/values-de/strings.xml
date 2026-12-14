@@ -468,7 +468,7 @@
     <string name="ln_apps_node_sub">JavaScript-Laufzeit mit npm.</string>
     <string name="ln_apps_gimp">GIMP</string>
     <string name="ln_apps_gimp_sub">Bildbearbeitung für Fotos und Grafiken. Ein großer Download.</string>
-    <string name="ln_apps_intellij">IntelliJ IDEA Community</string>
+    <string name="ln_apps_intellij">IntelliJ IDEA</string>
     <string name="ln_apps_intellij_sub">Java-IDE von JetBrains. Der größte Download hier.</string>
     <string name="ln_apps_go">Installieren</string>
     <string name="ln_apps_go_none">Nur Linux installieren</string>
@@ -765,10 +765,10 @@ Wenn du sie später wieder abschaltest, erzwingt Android das Beenden von Linux u
     <string name="hm_pill_running">Läuft</string>
     <string name="hm_pill_unsupported">Nicht unterstützt</string>
     <string name="hm_new_title">Linux für die Hosentasche</string>
-    <string name="hm_new_sub">Ein vollständiger Linux-Desktop auf deinem Handy, mit Apps wie Firefox und VS Code. Ohne Root und ohne Computer.</string>
+    <string name="hm_new_sub">Wähle eine Linux-Distribution und starte ihren Desktop auf deinem Handy. Ohne Root und ohne Computer.</string>
     <string name="hm_new_go">Linux installieren</string>
-    <string name="hm_new_space">Benötigt etwa 3 GB freien Speicher. Du hast %1$s frei.</string>
-    <string name="hm_new_space_low">Benötigt etwa 3 GB freien Speicher, auf diesem Handy sind nur %1$s frei. Gib zuerst etwas Speicher frei.</string>
+    <string name="hm_new_space">Benötigt etwa %1$s freien Speicher. Du hast %2$s frei.</string>
+    <string name="hm_new_space_low">Benötigt etwa %1$s freien Speicher, auf diesem Handy sind nur %2$s frei. Gib zuerst etwas Speicher frei.</string>
     <string name="hm_installing_title">Linux wird eingerichtet</string>
     <string name="hm_installing_sub">Das dauert eine Weile. Du kannst diesen Bildschirm verlassen, die Einrichtung läuft im Hintergrund weiter.</string>
     <string name="hm_installing_go">Fortschritt anzeigen</string>
@@ -811,7 +811,7 @@ Wenn du sie später wieder abschaltest, erzwingt Android das Beenden von Linux u
     <string name="hm_set_graphics">Grafik für Linux-Apps</string>
     <string name="hm_set_gpu_none">Linux-Apps zeichnen auf dem Prozessor, weil der Grafikchip dieses Handys nicht mit Linux funktioniert</string>
     <string name="hm_gpu_sub_virgl">Schnellere Grafik in Linux-Apps, über den eigenen Grafiktreiber von Android</string>
-    <string name="hm_set_gpu_32bit">Linux braucht ein 64-Bit-Handy. Remote-Desktop nutzt den Grafikchip dieses Handys auch ohne diesen Schalter</string>
+    <string name="hm_set_gpu_32bit">Schnellere Grafik in Linux braucht ein 64-Bit-Handy. Remote-Desktop nutzt den Grafikchip dieses Handys auch ohne diesen Schalter</string>
     <string name="bw_set_header">Linux am Computer</string>
     <string name="bw_set_title">Im Browser öffnen</string>
     <string name="bw_set_sub">Nutze den Bildschirm, die Tastatur und die Maus deines Computers für Linux. Verbinde beide Geräte mit demselben WLAN.</string>
@@ -864,6 +864,8 @@ Wenn du sie später wieder abschaltest, erzwingt Android das Beenden von Linux u
     <string name="hm_term_removing">Alles in Linux wird entfernt…</string>
     <string name="hm_term_needs_64">Prozessor nicht unterstützt</string>
     <string name="hm_apps_installed">Installiert</string>
+    <string name="hm_apps_failed">Nicht installiert. Wähle Installieren für einen neuen Versuch.</string>
+    <string name="hm_inside_failed">%1$s wurde nicht installiert</string>
     <string name="hm_apps_save">Speichern</string>
     <string name="ln_uninstall_started">Linux wird entfernt. Das kann einen Moment dauern.</string>
     <string name="ln_step_preparing">Vorbereitung</string>

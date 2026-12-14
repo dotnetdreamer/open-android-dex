@@ -82,6 +82,17 @@ case " $args " in
   *"/root/storage"*) bad "storage bind" "bound a path that is not there: $args" ;;
   *) ok "proot: no storage bind for a storage path that is not there (proot would fail on it)" ;;
 esac
+# The empty PCI bus (linux-rt.sh): libpci, finding no bus it can read, calls
+# exit(1) inside Chromium's GPU process (S25, 2026-12-14).
+case " $args " in
+  *" -b $R/pci:/sys/bus/pci "*) ok "proot: an empty PCI bus over /sys/bus/pci" ;;
+  *) bad "empty PCI bus bind" "$args" ;;
+esac
+if [ -d "$R/pci/devices" ] && [ -z "$(ls -A "$R/pci/devices")" ]; then
+  ok "the PCI bus folder is there, with nothing on it"
+else
+  bad "empty PCI bus folder" "$(ls -la "$R/pci" 2>&1)"
+fi
 case " $args " in
   *" /usr/bin/env -i HOME=/root PATH="*) ok "proot: the app starts from a bare environment" ;;
   *) bad "bare environment" "$args" ;;

@@ -93,6 +93,12 @@ if [ -n "$SHARED" ] && [ -w "$SHARED" ]; then
   mkdir -p "$ROOT/rootfs/root/Desktop/LinuxOnDeX" 2>/dev/null
   SHARED_BIND="-b $SHARED:/root/Desktop/LinuxOnDeX"
 fi
+# The desktop's empty PCI bus, for the reason it has one: see linux-rt.sh.
+# A program started over ssh that reads the PCI bus (Chromium's GPU process,
+# lspci) would otherwise be ended by libpci, wherever the guest has it.
+PCI_BIND=
+mkdir -p "$ROOT/pci/devices" 2>/dev/null
+[ -d "$ROOT/pci/devices" ] && PCI_BIND="-b $ROOT/pci:/sys/bus/pci"
 
 echo "linux-ssh: sshd on 127.0.0.1:$PORT"
 
@@ -107,7 +113,7 @@ echo "linux-ssh: sshd on 127.0.0.1:$PORT"
 "$PROOT" -0 --link2symlink --kill-on-exit -r "$ROOT/rootfs" \
   -b /dev -b /proc -b /sys -b "$ROOT/tmp:/tmp" -b "$ROOT/shm:/dev/shm" \
   -b "$REMOTE:/etc/oadx-ssh" \
-  $STORAGE_BIND $SHARED_BIND \
+  $STORAGE_BIND $SHARED_BIND $PCI_BIND \
   -w /root /usr/bin/env -i HOME=/root LANG=C.UTF-8 TERM=xterm-256color \
   PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
   XDG_CONFIG_DIRS=/usr/local/etc/xdg:/etc/xdg \

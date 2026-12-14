@@ -1,6 +1,10 @@
 # Sourced by linux-setup.sh after extracting the official Void glibc image.
 # XBPS uses its own architecture and signed repository from that image.
 
+void_has() { # package
+  run_guest "test \"\$(xbps-query -p state $1 2>/dev/null)\" = installed"
+}
+
 void_install() { # step percent xbps-install arguments...
   _void_step=$1
   step_begin "$1" "$2" "installing:$1"
@@ -58,6 +62,23 @@ XBPS
   # A separate download cache lets Retry reuse a partial transaction and
   # lets a successful install reclaim its space without touching user files.
   _void_sync='xbps-install -c /tmp/.oadx-xbps-cache -Syu xbps'
+  # A run that Android killed while XBPS configured packages leaves them
+  # unpacked and not configured. When ca-certificates is one of them, its
+  # store is left half rebuilt with no hashed links, and every download after
+  # that fails its certificate check, Retry after Retry (Redmi 9A, low
+  # memory, 2026-12-13). Finish them before anything is downloaded. A guest
+  # with nothing left unconfigured has nothing to do here.
+  run_guest 'xbps-reconfigure -a' || return 1
+  # Void gives root dash, a shell with no line editing, history or Tab
+  # completion, and the desktop's terminal and Remote access both start
+  # root's shell (N55 and Redmi 9A, 2026-12-13). The image has bash.
+  # Only the image's own /bin/sh is replaced, never a shell someone chose.
+  # sed -i leaves the new file readable by its owner alone (N55), so the
+  # usual mode is set back.
+  run_guest 'test -x /bin/bash || exit 0
+    grep -q "^root:[^:]*:0:0:[^:]*:[^:]*:/bin/sh\$" /etc/passwd || exit 0
+    sed -i "s#^\(root:[^:]*:0:0:[^:]*:[^:]*\):/bin/sh\$#\1:/bin/bash#" /etc/passwd &&
+    chmod 644 /etc/passwd' || return 1
   if [ ! -f .stamp-desktop ]; then
     # A rolling release. The image's XBPS must update itself separately
     # before it accepts the transaction to bring the base system current.
@@ -66,11 +87,14 @@ XBPS
     void_install desktop 35 -u || return 1
     # xfce4's meta-package also brings in a seat manager, screensaver and
     # hardware services. Only the X11 session components run under proot.
+    # mesa-dri is named because nothing here depends on it: without it Void
+    # has only libglvnd, so no app can make a GL context and the session's
+    # GPU probe reports "no GLX visual". Debian and Ubuntu get it with xfce4.
     void_install desktop 45 xfce4-appfinder xfce4-panel xfce4-session xfce4-settings \
       xfdesktop xfwm4 xfce4-terminal Thunar mousepad dbus dbus-x11 xset xsetroot \
       xrandr xrdb xkbcomp xkeyboard-config font-misc-misc tigervnc arc-theme \
       adwaita-icon-theme cantarell-fonts dejavu-fonts-ttf python3 pulseaudio \
-      pulseaudio-utils pavucontrol xfce4-pulseaudio-plugin curl || return 1
+      pulseaudio-utils pavucontrol xfce4-pulseaudio-plugin curl mesa-dri || return 1
     step_begin desktop 85 installing:noVNC
     void_viewer || return 1
     # All three images include OpenSSH, with sftp-server in libexec.
@@ -83,14 +107,30 @@ XBPS
       test -x /usr/bin/startxfce4' || return 1
     touch .stamp-ssh .stamp-desktop || return 1
     step_end
-  elif [ "$(cat apps.done 2>/dev/null)" != "$APPS_SEL" ]; then
+  elif [ "$(cat apps.done 2>/dev/null)" != "$APPS_SEL" ] || ! void_has mesa-dri; then
     # Add apps may run months after the original install.
-    run_guest "$_void_sync" || return 1
+    run_guest "$_void_sync" || note "Void: the package lists could not be refreshed - carrying on with the ones here"
+  fi
+  # The desktop is built from here on, and works. A failed run shuts it until
+  # one succeeds, so neither the sync above nor mesa-dri below may fail one:
+  # an update with no network failed in both, and a desktop that had worked
+  # would not open again until the phone was back online (audit, 2026-12-14).
+  # Each is noted, and the next setup pass asks again. A ticked app below
+  # still ends the run when it fails, with its step named for the error
+  # screen's Skip, as a browser does on Ubuntu and Debian.
+  #
+  # mesa-dri joined the list above after the first Void guests were built, and
+  # that list runs once: .stamp-desktop keeps it shut from then on, so a guest
+  # built before had no GL however many passes ran (audit, 2026-12-13). Asked
+  # on every pass instead, after a sync, since Void is a rolling release.
+  if ! void_has mesa-dri; then
+    void_install desktop 88 mesa-dri || note "Void: mesa-dri not installed this time - the next setup pass asks again"
+    step_end
   fi
 
   for _void_app in git nodejs gimp firefox chromium; do
     wants "$_void_app" || continue
-    run_guest "test \"\$(xbps-query -p state $_void_app 2>/dev/null)\" = installed" && continue
+    void_has "$_void_app" && continue
     void_install "$_void_app" 89 "$_void_app" || return 1
   done
   # XBPS ships absolute links for Firefox, npm and GIMP. Keep the same

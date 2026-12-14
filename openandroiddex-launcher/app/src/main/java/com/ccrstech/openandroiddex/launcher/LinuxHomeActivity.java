@@ -6,7 +6,6 @@ import android.animation.PropertyValuesHolder;
 import android.animation.StateListAnimator;
 import android.animation.ValueAnimator;
 import android.app.Activity;
-import android.app.ActivityManager;
 import android.app.ActivityOptions;
 import android.app.Dialog;
 import android.app.usage.StorageStats;
@@ -90,8 +89,6 @@ public class LinuxHomeActivity extends Activity {
     private static final long POLL_MS = 1000;
     /** Storage use is a call into installd; it needs no second-by-second freshness. */
     private static final long STORAGE_MS = 30_000;
-    /** What the README tells people to keep free for Linux. */
-    private static final long SPACE_NEEDED = 3_000_000_000L;
     /**
      * How long Try again keeps the failed screen away while the run it started
      * has yet to write a phase of its own: state.env says "error" until it
@@ -187,6 +184,8 @@ public class LinuxHomeActivity extends Activity {
     private volatile long busyAt;
     private long noneSince;
     private boolean noneKicked;
+    /** An install on its way with no {@code :linux} left to do it (InstallWatch). */
+    private final InstallWatch installWatch = new InstallWatch();
     private long removeKickAt;
     /** Try again on a removal that stopped: Removing until that run has begun. */
     private volatile long removeAgainAt;
@@ -194,6 +193,8 @@ public class LinuxHomeActivity extends Activity {
     /** The Add apps sheet while it is open, and the ticks in it. */
     private Dialog picker;
     private final java.util.LinkedHashSet<String> picks = new java.util.LinkedHashSet<>();
+    /** The sheet's line on the room its ticks need, under the list. */
+    private TextView pickerSpace;
 
     /** Everything the screen shows, read off disk in one go. */
     private static final class Snapshot {
@@ -216,12 +217,20 @@ public class LinuxHomeActivity extends Activity {
         /** One of the ENDED_ values. */
         int ended;
         final List<String> apps = new ArrayList<>();
+        /** Ticked apps the last setup run finished without (Linux.appFailed). */
+        final List<String> failed = new ArrayList<>();
         boolean remoteAvailable;
         boolean remoteOn;
         boolean allFiles;
         /** Wall clock the running desktop started at; 0 when not known. */
         long runningSince;
         long freeBytes;
+        /**
+         * What an install of the distribution and apps ticked now needs
+         * (Linux.spaceNeeded): before the first install the chooser has yet to
+         * be shown, and these are what it opens with.
+         */
+        long spaceNeeded;
     }
 
     @Override
@@ -377,12 +386,18 @@ public class LinuxHomeActivity extends Activity {
         }
         for (String id : Linux.OPTIONAL_APPS) {
             if (Linux.hasApp(this, id)) s.apps.add(id);
+            else if (Linux.appFailed(this, id)) s.failed.add(id);
         }
         s.remoteAvailable = LinuxRemote.available(this);
         s.remoteOn = s.remoteAvailable && LinuxRemote.isEnabled(this);
         s.allFiles = Linux.hasAllFiles();
         if (s.st.running) s.runningSince = new File(Linux.root(this), "rt.pid").lastModified();
         s.freeBytes = getFilesDir().getUsableSpace();
+        List<String> ticked = new ArrayList<>();
+        for (String id : Linux.OPTIONAL_APPS) {
+            if (s.distro.offers(id) && Linux.wantsApp(this, id)) ticked.add(id);
+        }
+        s.spaceNeeded = Linux.spaceNeeded(s.distro, ticked, true);
         s.limit = ChildProcessLimit.state(this);
         s.limitHidden = homePrefs().getBoolean(PREF_LIMIT_HIDDEN, false);
         s.state = stateOf(s, Linux.needsAppChoice(this));
@@ -421,19 +436,7 @@ public class LinuxHomeActivity extends Activity {
      * listed to it, which is all this needs.
      */
     private int linuxProcessPid() {
-        try {
-            ActivityManager am = getSystemService(ActivityManager.class);
-            List<ActivityManager.RunningAppProcessInfo> procs =
-                    am == null ? null : am.getRunningAppProcesses();
-            if (procs == null) return 0;
-            String want = getPackageName() + ":linux";
-            for (ActivityManager.RunningAppProcessInfo p : procs) {
-                if (want.equals(p.processName)) return p.pid;
-            }
-        } catch (Exception ignored) {
-            // unknown reads as not running, which is the cautious answer
-        }
-        return 0;
+        return Linux.linuxProcessPid(this);
     }
 
     /**
@@ -472,19 +475,20 @@ public class LinuxHomeActivity extends Activity {
         if (!"ready".equals(s.st.phase)) busyAt = 0;
         if (!s.st.running) stopAt = 0;
         trackNone(s);
+        trackInstall(s);
         trackRemoval(s);
 
         boolean stateChanged = shown != null && shown.state != s.state;
         boolean motion = !still && !quiet;
         String hs = s.state + "|" + wide + "|"
-                + (s.state == S_NEW && s.freeBytes < SPACE_NEEDED) + "|"
+                + (s.state == S_NEW && s.freeBytes < s.spaceNeeded) + "|"
                 + (s.state == S_READY ? s.ended : ENDED_NO) + "|"
                 + (s.state == S_REMOVING && s.removeFailed != null);
         if (!hs.equals(heroShape)) {
             heroShape = hs;
             fillHero(s, motion && (entering || stateChanged), motion && stateChanged);
         }
-        String ss = s.state + "|" + wide + "|" + s.apps + "|" + s.remoteAvailable + s.remoteOn
+        String ss = s.state + "|" + wide + "|" + s.apps + "|" + s.failed + "|" + s.remoteAvailable + s.remoteOn
                 + "|" + s.allFiles;
         if (!ss.equals(sectionShape)) {
             sectionShape = ss;
@@ -506,6 +510,20 @@ public class LinuxHomeActivity extends Activity {
         shown = s;
         live(s);
         if (entering && !still) enter();
+    }
+
+    /**
+     * An install on its way and no {@code :linux} process to do it: Android
+     * took that process for memory. Asked again while this screen shows it
+     * (InstallWatch); this screen polls only while it is in front.
+     */
+    private void trackInstall(Snapshot s) {
+        boolean installing = s.state == S_INSTALLING && Linux.isInstallPhase(s.st.phase);
+        if (installWatch.shouldAsk(installing, s.linuxAlive, SystemClock.uptimeMillis())) {
+            DexLog.step("linux", "home: install at " + s.st.phase + " " + s.st.pct
+                    + "% with no Linux process; asking again");
+            LinuxService.provision(this);
+        }
     }
 
     /**
@@ -848,7 +866,7 @@ public class LinuxHomeActivity extends Activity {
                 cta = primary(getString(R.string.hm_new_go), R.drawable.hm_ic_download,
                         () -> openLinux(null, true));
                 spaceNote = text(spaceWords(s), 12.5f,
-                        s.freeBytes < SPACE_NEEDED ? AMBER : theme.textFaint, 400);
+                        s.freeBytes < s.spaceNeeded ? AMBER : theme.textFaint, 400);
                 spaceNote.setGravity(Gravity.CENTER_HORIZONTAL);
                 second = spaceNote;
                 break;
@@ -990,9 +1008,7 @@ public class LinuxHomeActivity extends Activity {
     }
 
     private String spaceWords(Snapshot s) {
-        String free = Formatter.formatShortFileSize(this, Math.max(0, s.freeBytes));
-        return getString(s.freeBytes < SPACE_NEEDED ? R.string.hm_new_space_low
-                : R.string.hm_new_space, free);
+        return Linux.spaceWords(this, s.spaceNeeded, s.freeBytes);
     }
 
     private String footerWords(Snapshot s) {
@@ -1248,6 +1264,10 @@ public class LinuxHomeActivity extends Activity {
             int res = LinuxActivity.appNameRes(id);
             if (res != 0) flow.addView(chip(getString(res)));
         }
+        for (String id : s.failed) {
+            int res = LinuxActivity.appNameRes(id);
+            if (res != 0) flow.addView(failedChip(getString(res)));
+        }
         flow.addView(addAppsChip());
         sections.addView(flow, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -1259,6 +1279,24 @@ public class LinuxHomeActivity extends Activity {
         c.setMinHeight(dp(36));
         c.setPadding(dp(14), dp(7), dp(14), dp(7));
         c.setBackground(fill(0x0FFFFFFF, dp(999), 0x14FFFFFF));
+        return c;
+    }
+
+    /**
+     * A ticked app the last setup run finished without: the chip says so, in
+     * the accent, and opens Add apps, where Install asks for it again. Setup
+     * tries again by itself at the next launches too (Linux.APP_TRIES), but a
+     * ready desktop is otherwise the only sign of an install that failed.
+     */
+    private TextView failedChip(String name) {
+        String words = getString(R.string.hm_inside_failed, name);
+        TextView c = text(words, 13.5f, AMBER, 500);
+        c.setGravity(Gravity.CENTER);
+        c.setMinHeight(dp(36));
+        c.setPadding(dp(14), dp(7), dp(14), dp(7));
+        c.setBackground(fill(0x14FFB547, dp(999), 0x66FFB547));
+        asButton(c, words);
+        c.setOnClickListener(v -> showAppPicker());
         return c;
     }
 
@@ -1429,13 +1467,18 @@ public class LinuxHomeActivity extends Activity {
     private void showAppPicker() {
         if (isFinishing() || (picker != null && picker.isShowing())) return;
         picks.clear();
+        // An app taken out in the Linux terminal shows unticked, and stays
+        // out unless it is ticked again here.
+        Linux.forgetRemovedApps(this);
         LinuxDistro distro = LinuxDistro.selected(this);
         final java.util.Set<String> before = new java.util.LinkedHashSet<>();
         final java.util.Set<String> inGuest = new java.util.HashSet<>();
+        final java.util.Set<String> failed = new java.util.HashSet<>();
         for (String id : Linux.OPTIONAL_APPS) {
             if (!distro.offers(id) || LinuxActivity.appNameRes(id) == 0) continue;
             if (Linux.wantsApp(this, id)) before.add(id);
             if (Linux.hasApp(this, id)) inGuest.add(id);
+            else if (Linux.appFailed(this, id)) failed.add(id);
         }
         picks.addAll(before);
 
@@ -1464,13 +1507,21 @@ public class LinuxHomeActivity extends Activity {
         final TextView go = smallButton(getString(R.string.ln_apps_go), AMBER, INK_ON_AMBER, () -> {
             java.util.Set<String> now = new java.util.LinkedHashSet<>(picks);
             d.dismiss();
-            if (now.equals(before)) return; // nothing changed, nothing to do
+            // A tick for an app that is not in Linux is something to fetch,
+            // new or not: one that failed is still ticked, and asking for it
+            // again is what Install is for.
+            boolean fetch = false;
+            for (String id : now) {
+                if (!inGuest.contains(id)) fetch = true;
+            }
+            if (now.equals(before) && !fetch) return; // nothing to do
             DexLog.step("linux", "home: apps chosen " + now);
             if (!Linux.setApps(this, now)) {
                 android.widget.Toast.makeText(this, R.string.ln_step_setup_failed,
                         android.widget.Toast.LENGTH_LONG).show();
                 return;
             }
+            if (fetch) Linux.retryMissingApps(this);
             busyAt = SystemClock.uptimeMillis();
             LinuxService.provision(this);
             pollNow();
@@ -1486,11 +1537,19 @@ public class LinuxHomeActivity extends Activity {
         list.setPaddingRelative(dp(12), dp(6), dp(12), dp(6));
         for (String id : Linux.OPTIONAL_APPS) {
             if (!distro.offers(id) || LinuxActivity.appNameRes(id) == 0) continue;
-            list.addView(appRow(id, inGuest.contains(id), () -> pickerChanged(go, before)));
+            list.addView(appRow(id, inGuest.contains(id), failed.contains(id),
+                    () -> pickerChanged(go, before, inGuest)));
         }
         scroll.addView(list);
         panel.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        // The room the ticks still to fetch need, against what the phone has:
+        // set by pickerChanged, and away while there is nothing to fetch.
+        pickerSpace = text("", 12.5f, theme.textFaint, 400);
+        pickerSpace.setLineSpacing(0, 1.12f);
+        pickerSpace.setPaddingRelative(dp(24), dp(6), dp(24), 0);
+        panel.addView(pickerSpace, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         LinearLayout buttons = new LinearLayout(this);
         buttons.setOrientation(LinearLayout.HORIZONTAL);
@@ -1503,7 +1562,7 @@ public class LinuxHomeActivity extends Activity {
         goLp.setMarginStart(dp(8));
         buttons.addView(go, goLp);
         panel.addView(buttons);
-        pickerChanged(go, before);
+        pickerChanged(go, before, inGuest);
 
         DexFonts.applyTo(this, panel);
         DexCursors.decorate(panel);
@@ -1521,7 +1580,7 @@ public class LinuxHomeActivity extends Activity {
      * the target, as in the window's chooser, and it reads as a checkbox. An
      * app already in the guest has no tick to clear, and says it is installed.
      */
-    private View appRow(String id, boolean installed, Runnable changed) {
+    private View appRow(String id, boolean installed, boolean failed, Runnable changed) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -1544,10 +1603,14 @@ public class LinuxHomeActivity extends Activity {
         LinearLayout texts = new LinearLayout(this);
         texts.setOrientation(LinearLayout.VERTICAL);
         String name = getString(LinuxActivity.appNameRes(id));
+        // A ticked app the last run finished without says so: still ticked,
+        // and Install asks for it again (pickerChanged).
         String sub = installed ? getString(R.string.hm_apps_installed)
+                : failed ? getString(R.string.hm_apps_failed)
                 : getString(LinuxActivity.appSubRes(id));
         texts.addView(text(name, 15.5f, installed ? theme.textDim : theme.text, 600));
-        TextView line = text(sub, 12.5f, installed ? GREEN : theme.textFaint, installed ? 500 : 400);
+        TextView line = text(sub, 12.5f, installed ? GREEN : failed ? AMBER : theme.textFaint,
+                installed || failed ? 500 : 400);
         line.setLineSpacing(0, 1.12f);
         LinearLayout.LayoutParams lineLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1584,22 +1647,38 @@ public class LinuxHomeActivity extends Activity {
     /**
      * The sheet's main button for the ticks as they stand: Install when it has
      * something to fetch, Save when the change only drops an app that was
-     * never fetched, and nothing to press while nothing has changed.
+     * never fetched, and nothing to press while there is nothing to do.
+     *
+     * Something to fetch is any tick for an app not in Linux, not only a new
+     * tick. Measured against the stored ticks alone, an app whose install
+     * failed was ticked already, so the sheet had nothing to press for it and
+     * no way to try again short of unticking, saving and ticking it anew
+     * (audit, 2026-12-13).
      */
-    private void pickerChanged(TextView go, java.util.Set<String> before) {
+    private void pickerChanged(TextView go, java.util.Set<String> before,
+                               java.util.Set<String> inGuest) {
         boolean changed = !picks.equals(before);
-        boolean fetches = false;
+        java.util.List<String> toFetch = new java.util.ArrayList<>();
         for (String id : picks) {
-            if (!before.contains(id)) fetches = true;
+            if (!inGuest.contains(id)) toFetch.add(id);
+        }
+        boolean fetches = !toFetch.isEmpty();
+        boolean act = changed || fetches;
+        if (pickerSpace != null) {
+            long need = Linux.spaceNeeded(LinuxDistro.selected(this), toFetch, false);
+            long free = getFilesDir().getUsableSpace();
+            pickerSpace.setText(Linux.spaceWords(this, need, free));
+            pickerSpace.setTextColor(free < need ? AMBER : theme.textFaint);
+            pickerSpace.setVisibility(fetches ? View.VISIBLE : View.GONE);
         }
         String label = getString(fetches || !changed ? R.string.ln_apps_go : R.string.hm_apps_save);
         go.setText(label);
         go.setContentDescription(label);
-        go.setEnabled(changed);
+        go.setEnabled(act);
         // Off is a quiet grey, not the accent faded: amber at half strength
         // over this panel reads as a brown button that might still do something.
-        go.setTextColor(changed ? INK_ON_AMBER : theme.textFaint);
-        go.setBackground(pressable(changed ? AMBER : 0x14FFFFFF, dp(14), 0));
+        go.setTextColor(act ? INK_ON_AMBER : theme.textFaint);
+        go.setBackground(pressable(act ? AMBER : 0x14FFFFFF, dp(14), 0));
     }
 
     /**

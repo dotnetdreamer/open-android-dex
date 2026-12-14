@@ -468,7 +468,7 @@
     <string name="ln_apps_node_sub">npm સાથે JavaScript રનટાઇમ.</string>
     <string name="ln_apps_gimp">GIMP</string>
     <string name="ln_apps_gimp_sub">ફોટા અને ગ્રાફિક્સ માટે ઇમેજ એડિટર. એક મોટું ડાઉનલોડ.</string>
-    <string name="ln_apps_intellij">IntelliJ IDEA Community</string>
+    <string name="ln_apps_intellij">IntelliJ IDEA</string>
     <string name="ln_apps_intellij_sub">JetBrains નું Java IDE. અહીંનું સૌથી મોટું ડાઉનલોડ.</string>
     <string name="ln_apps_go">ઇન્સ્ટોલ કરો</string>
     <string name="ln_apps_go_none">ફક્ત Linux ઇન્સ્ટોલ કરો</string>
@@ -760,10 +760,10 @@
     <string name="hm_pill_running">ચાલી રહ્યું છે</string>
     <string name="hm_pill_unsupported">સપોર્ટેડ નથી</string>
     <string name="hm_new_title">તમારા ખિસ્સામાં લિનક્સ</string>
-    <string name="hm_new_sub">તમારા ફોન પર સંપૂર્ણ Linux ડેસ્કટોપ, Firefox અને VS Code જેવી એપ સાથે. રૂટ કે કમ્પ્યુટરની જરૂર નથી.</string>
+    <string name="hm_new_sub">Linux વિતરણ પસંદ કરો અને તેનું ડેસ્કટોપ તમારા ફોન પર ચલાવો. રૂટ કે કમ્પ્યુટરની જરૂર નથી.</string>
     <string name="hm_new_go">લિનક્સ ઇન્સ્ટોલ કરો</string>
-    <string name="hm_new_space">લગભગ 3 GB ખાલી જગ્યા જોઈએ. તમારી પાસે %1$s છે.</string>
-    <string name="hm_new_space_low">લગભગ 3 GB ખાલી જગ્યા જોઈએ, અને આ ફોનમાં %1$s છે. પહેલાં થોડી જગ્યા ખાલી કરો.</string>
+    <string name="hm_new_space">લગભગ %1$s ખાલી જગ્યા જોઈએ. તમારી પાસે %2$s છે.</string>
+    <string name="hm_new_space_low">લગભગ %1$s ખાલી જગ્યા જોઈએ, અને આ ફોનમાં %2$s છે. પહેલાં થોડી જગ્યા ખાલી કરો.</string>
     <string name="hm_installing_title">લિનક્સ સેટ થઈ રહ્યું છે</string>
     <string name="hm_installing_sub">આમાં થોડો સમય લાગે છે. તમે આ સ્ક્રીન છોડી શકો છો, સેટઅપ બેકગ્રાઉન્ડમાં ચાલુ રહેશે.</string>
     <string name="hm_installing_go">પ્રગતિ જુઓ</string>
@@ -806,7 +806,7 @@
     <string name="hm_set_graphics">લિનક્સ એપ માટે ગ્રાફિક્સ</string>
     <string name="hm_set_gpu_none">લિનક્સ એપ પ્રોસેસર વડે દોરે છે, કારણ કે આ ફોનની ગ્રાફિક્સ ચિપ લિનક્સ સાથે કામ કરતી નથી</string>
     <string name="hm_gpu_sub_virgl">લિનક્સ એપમાં ઝડપી ગ્રાફિક્સ, Android ના પોતાના ગ્રાફિક્સ ડ્રાઇવર વડે</string>
-    <string name="hm_set_gpu_32bit">લિનક્સ માટે 64-બિટ ફોન જોઈએ. રિમોટ ડેસ્કટોપ આ સ્વિચ વગર પણ આ ફોનની ગ્રાફિક્સ ચિપ વાપરે છે</string>
+    <string name="hm_set_gpu_32bit">લિનક્સમાં ઝડપી ગ્રાફિક્સ માટે 64-બિટ ફોન જોઈએ. રિમોટ ડેસ્કટોપ આ સ્વિચ વગર પણ આ ફોનની ગ્રાફિક્સ ચિપ વાપરે છે</string>
     <string name="bw_set_header">કમ્પ્યુટર પર લિનક્સ</string>
     <string name="bw_set_title">બ્રાઉઝરમાં ખોલો</string>
     <string name="bw_set_sub">Linux માટે તમારા કમ્પ્યુટરની સ્ક્રીન, કીબોર્ડ અને માઉસનો ઉપયોગ કરો. બંને ઉપકરણોને એક જ Wi-Fi સાથે જોડો.</string>
@@ -859,6 +859,8 @@
     <string name="hm_term_removing">લિનક્સની અંદરનું બધું દૂર થઈ રહ્યું છે…</string>
     <string name="hm_term_needs_64">આ પ્રોસેસર માટે સપોર્ટ નથી</string>
     <string name="hm_apps_installed">ઇન્સ્ટોલ છે</string>
+    <string name="hm_apps_failed">ઇન્સ્ટોલ ન થયું. ફરી પ્રયાસ કરવા ઇન્સ્ટોલ કરો પસંદ કરો.</string>
+    <string name="hm_inside_failed">%1$s ઇન્સ્ટોલ ન થયું</string>
     <string name="hm_apps_save">સાચવો</string>
     <string name="ln_uninstall_started">લિનક્સ દૂર થઈ રહ્યું છે. આમાં એક મિનિટ લાગી શકે છે.</string>
     <string name="ln_step_preparing">તૈયારી થઈ રહી છે</string>

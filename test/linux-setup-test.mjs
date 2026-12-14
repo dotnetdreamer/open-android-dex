@@ -13,6 +13,8 @@
 // About fifteen seconds, most of it the ticker's five.
 //
 // Uses the app's own adb (resources/bin) when there is one; ADB=… overrides it.
+// LINUX_SETUP=… checks another copy of the script (an older one, to see a
+// check fail) instead of openandroiddex-linux/linux-setup.sh.
 
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -43,7 +45,7 @@ console.log(`phone: ${model}, ${(adb("shell", "echo $KSH_VERSION").stdout || "")
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oadx-setup-"));
 process.on("exit", () => fs.rmSync(tmp, { recursive: true, force: true }));
 for (const [from, name] of [
-  [path.join(here, "..", "openandroiddex-linux", "linux-setup.sh"), "linux-setup.sh"],
+  [process.env.LINUX_SETUP || path.join(here, "..", "openandroiddex-linux", "linux-setup.sh"), "linux-setup.sh"],
   [path.join(here, "linux-setup", "checks.sh"), "checks.sh"],
 ]) {
   fs.writeFileSync(path.join(tmp, name), fs.readFileSync(from, "utf8").replace(/\r\n/g, "\n"));

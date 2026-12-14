@@ -139,6 +139,25 @@ a 64-bit Linux, the X event's layout too. It also checks
 apostrophe inside that single-quoted string, which a lone one would end early
 without a word from `sh -n`.
 
+The dock and the desktop icons keeping up with the apps that are in
+(`openandroiddex-linux/README.md`, "The dock sits on the LEFT") need Python 3
+too:
+
+```sh
+node test/linux-dock-test.mjs [linux-setup.sh]
+```
+
+It cuts `dock.py` out of `linux-setup.sh`'s own heredoc and runs it against a
+guest's files laid out in a scratch directory, every guest path moved under
+it: an app taken out inside Linux losing its template, its desktop icon and
+its place on the dock, with every other launcher and the top bar left alone; a
+second run changing nothing; the app ticked again getting its launcher back;
+every app gone, the dock then not moved; a guest that never had one of ours
+left untouched; and a fresh guest still getting its launchers and its dock
+placed. Name an older copy of the script to see the checks fail on it. When
+setup runs `dock.py` at all is checked on a phone, by
+`test/linux-setup-test.mjs`.
+
 The Linux setup script's helpers (`openandroiddex-linux/README.md`, "Skip,
 Restart and a line that moves") are checked on a phone, under its own
 `/system/bin/sh` — mksh, the shell the app runs the script with, whose
@@ -160,8 +179,30 @@ begins with is not that one), Restart's clean-up, what an app no longer
 wanted leaves behind, a half-extracted VS Code or IntelliJ never taken for an
 install, an extract that lands whole or leaves the old tree, a download kept
 through a timeout and started over only for curl 33 or HTTP 416, and the setsid
-re-exec keeping the pid while one group kill takes the whole run. It removes
-what it pushed. What needs a guest is listed as unverified in the design record.
+re-exec keeping the pid while one group kill takes the whole run, and the
+desktop's Web Browser button opening Chromium, else Firefox, else a window
+that says no browser is installed and to tap Add apps. It removes what it
+pushed. What needs a guest is listed as unverified in the design record.
+
+The Linux window's viewer page (`doc/linux-viewer.md`, "Every pointer action is
+a synthetic DOM event") on every noVNC a guest can bring, 1.3.0, 1.6.0 and
+1.7.0, needs Node 22 or later, tar and Chrome or Edge:
+
+```sh
+node test/linux-viewer-novnc-test.mjs [--browser <exe>] [--headless]
+```
+
+It fetches each noVNC release from GitHub once (SHA-256 pinned, kept in the
+system's temp folder), serves it with the page and a stand-in VNC server of its
+own, and opens the page in a phone-sized browser window with touch: the page
+reaching the desktop while the browser's H.264 test decode never finishes, as
+an S25's WebView did during a call, and each gesture of the mouse mode reaching
+the server as a real mouse's buttons: a tap presses and lets go of the left
+button, a long press the right button, a long press and a drag hold the left
+button while the pointer moves, and two fingers moving together turn the
+wheel. Each version runs with the browser's own
+decoder too. `OADX_PAGE_DIR` names an older copy of the page, to see the checks
+fail on it.
 
 The phone apps' windows (`doc/apps-on-pc.md`) keep their app when their
 connection goes — the cable pulled with Wi‑Fi still there — and the phone's

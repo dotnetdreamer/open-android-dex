@@ -468,7 +468,7 @@
     <string name="ln_apps_node_sub">Ambiente de execução JavaScript com npm.</string>
     <string name="ln_apps_gimp">GIMP</string>
     <string name="ln_apps_gimp_sub">Editor de imagens para fotos e gráficos. Uma transferência grande.</string>
-    <string name="ln_apps_intellij">IntelliJ IDEA Community</string>
+    <string name="ln_apps_intellij">IntelliJ IDEA</string>
     <string name="ln_apps_intellij_sub">IDE de Java da JetBrains. A maior transferência aqui.</string>
     <string name="ln_apps_go">Instalar</string>
     <string name="ln_apps_go_none">Instalar apenas o Linux</string>
@@ -765,10 +765,10 @@ Se desativar isto mais tarde, o Android força o encerramento do Linux e o ambie
     <string name="hm_pill_running">Em execução</string>
     <string name="hm_pill_unsupported">Não suportado</string>
     <string name="hm_new_title">Linux no seu bolso</string>
-    <string name="hm_new_sub">Um desktop Linux completo no seu telemóvel, com aplicações como o Firefox e o VS Code. Sem root e sem computador.</string>
+    <string name="hm_new_sub">Escolha uma distribuição Linux e execute o desktop dela no seu telemóvel. Sem root e sem computador.</string>
     <string name="hm_new_go">Instalar o Linux</string>
-    <string name="hm_new_space">Precisa de cerca de 3 GB livres. Tem %1$s.</string>
-    <string name="hm_new_space_low">Precisa de cerca de 3 GB livres e este telemóvel tem %1$s. Liberte algum espaço primeiro.</string>
+    <string name="hm_new_space">Precisa de cerca de %1$s livres. Tem %2$s.</string>
+    <string name="hm_new_space_low">Precisa de cerca de %1$s livres e este telemóvel tem %2$s. Liberte algum espaço primeiro.</string>
     <string name="hm_installing_title">A preparar o Linux</string>
     <string name="hm_installing_sub">Isto demora um pouco. Pode sair deste ecrã, a instalação continua em segundo plano.</string>
     <string name="hm_installing_go">Ver o progresso</string>
@@ -811,7 +811,7 @@ Se desativar isto mais tarde, o Android força o encerramento do Linux e o ambie
     <string name="hm_set_graphics">Gráficos para as aplicações Linux</string>
     <string name="hm_set_gpu_none">As aplicações Linux desenham com o processador, porque o chip gráfico deste telemóvel não funciona com o Linux</string>
     <string name="hm_gpu_sub_virgl">Gráficos mais rápidos nas aplicações Linux, através do controlador gráfico do próprio Android</string>
-    <string name="hm_set_gpu_32bit">O Linux precisa de um telemóvel de 64 bits. O Ambiente de trabalho remoto usa o chip gráfico deste telemóvel sem este interruptor</string>
+    <string name="hm_set_gpu_32bit">Os gráficos mais rápidos no Linux precisam de um telemóvel de 64 bits. O Ambiente de trabalho remoto usa o chip gráfico deste telemóvel sem este interruptor</string>
     <string name="bw_set_header">Linux num computador</string>
     <string name="bw_set_title">Abrir num navegador</string>
     <string name="bw_set_sub">Use o ecrã, o teclado e o rato do computador para trabalhar no Linux. Ligue os dois dispositivos à mesma rede Wi-Fi.</string>
@@ -864,6 +864,8 @@ Se desativar isto mais tarde, o Android força o encerramento do Linux e o ambie
     <string name="hm_term_removing">A remover tudo o que há no Linux…</string>
     <string name="hm_term_needs_64">Processador incompatível</string>
     <string name="hm_apps_installed">Instalado</string>
+    <string name="hm_apps_failed">Não foi instalado. Escolha Instalar para tentar de novo.</string>
+    <string name="hm_inside_failed">%1$s não foi instalado</string>
     <string name="hm_apps_save">Guardar</string>
     <string name="ln_uninstall_started">A remover o Linux. Pode demorar um minuto.</string>
     <string name="ln_step_preparing">A preparar</string>

@@ -288,12 +288,17 @@ On a desktop fitted to the MacBook's Retina screen (3024x1824 at 320 dpi, from
 (`Gdk/WindowScalingFactor`), Thunar in proportion beside the Android windows,
 and its title bar 80 px — at 40 it had left One UI's caption showing below.
 
-Found on the phone, and not this feature's: **Firefox 158's tabs crash under
-proot** — "IPDL protocol error: Shared memory PlatformHandle is not safe to
-map", then signal 11, for every content process — on the XFCE desktop exactly
-as in a window of its own (checked on both displays). Firefox's own window
-works; the pages do not load. It needs a fix in the guest. Chromium, from the
-same guest, loads pages normally.
+Found on the phone, and not this feature's: **Firefox's tabs crashed under
+proot.** Every tab process stopped with "IPDL protocol error: Shared memory
+PlatformHandle is not safe to map", then signal 11, on the XFCE desktop exactly
+as in a window of its own (Firefox 158 on the S25, both displays). Firefox's
+own window opened, but no page loaded. Under proot the main process cannot
+seal the shared memory it hands to its tabs, and each tab refuses memory
+without the seal. `MOZ_SHM_NO_SEALS=1` turns the seals off. It is set for the
+whole session in `linux-rt.sh` and `linux-win.sh`, and again in the
+`dex-firefox` wrapper. With it, Firefox 162 on the N55 loaded a page and ran
+its script with no crash. Without it, the same page crashed 14 times in 40 s
+(2026-12-13). Chromium, from the same guest, always loaded pages normally.
 
 Not yet:
 

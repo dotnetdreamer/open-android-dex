@@ -352,7 +352,7 @@ Before it starts downloading it asks what you want in it: Firefox, Chromium,
 VS Code, git, Node.js, GIMP and IntelliJ IDEA. The first four are ticked, so
 you can just press Install and get the lot — untick the ones you will not use
 and save the download, or tick the extras: Node.js (the current LTS, npm
-included), GIMP, or IntelliJ IDEA Community. There is a shared folder so files
+included), GIMP, or IntelliJ IDEA. There is a shared folder so files
 move between Android and Linux without any fuss. No root, and no long setup
 guide to follow.
 
@@ -372,8 +372,10 @@ there is a separate download called **LinuxOnDroid**. Install it on the phone,
 tap **Install Linux**, then tap the distribution name above the app list.
 Choose **Ubuntu 24.04 LTS** (the default), **Debian 13**, **Debian 12**,
 **Alpine Linux 3.23** or **Void Linux**. Each runs XFCE. The optional apps
-depend on the distribution and processor. Keep about 3 GB free, with more
-space for large apps. Tap **Start Linux** after installation.
+depend on the distribution and processor. Below the app list LinuxOnDroid
+says how much free space the ticked apps need: about 3.7 GB with Ubuntu and
+the four apps ticked at first, and about 7.2 GB more for IntelliJ IDEA. Tap
+**Start Linux** after installation.
 
 LinuxOnDroid keeps one distribution at a time. **Add apps** keeps your files.
 **Reinstall Linux** deletes the guest and rebuilds the same distribution.

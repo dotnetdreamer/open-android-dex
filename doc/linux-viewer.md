@@ -59,6 +59,21 @@ deliberately **no automatic fallback to them** when `dex.html` fails: two viewer
 contracts against one health probe is a worse failure mode than one error screen
 with a Retry on it.
 
+**No H.264 question.** From 1.6 on, noVNC asks as its modules load whether the
+browser can decode H.264 through WebCodecs: `core/util/browser.js` runs a test
+decode in a top-level `await`, so no module that imports it runs until the
+answer comes, `dex.js` included. Android's WebView can leave that test open for
+good. On the S25 (Android 17), during a WhatsApp call,
+`VideoDecoder.isConfigSupported` said yes at once and the decoder's `flush()`
+never settled: the status stayed `Loading`, no canvas came, and the window sat
+on "Starting Linux desktop" over a desktop that was up (Alpine with noVNC 1.6.0,
+2026-12-14). Debian 13's 1.6.0 and Void's 1.7.0 ask the same; 1.3 to 1.5 do
+not. The desktop never sends H.264 (TigerVNC's server has no H.264 encoder), so
+`dex.html` deletes `window.VideoDecoder` in a plain script ahead of every module,
+and noVNC answers no at once. `test/linux-viewer-novnc-test.mjs` starts the page
+on all three versions with a decoder whose test never finishes. A page stuck on
+`Loading` for any other reason still gets no timeout from the health probe.
+
 ## The contract with the health probe
 
 `LinuxActivity.probeVncHealth()` runs with every status poll for the life of
@@ -112,13 +127,27 @@ budget invisibly, and put two sockets on one Xvnc.
 
 ## Every pointer action is a synthetic DOM event
 
-**noVNC has no public method for sending a pointer event — in this version or
-any other.** `_sendMouse` is private, and `RFB.messages.pointerEvent` needs the
-private socket and the private display. What it does have is a handler bound to
-its own canvas which reads exactly `type`, `clientX`, `clientY` and `button`,
-and never inspects `isTrusted` or `buttons`. So a `MouseEvent` we construct and
+**noVNC has no public method for sending a pointer event, in any version.**
+`_sendMouse` is private, and `RFB.messages.pointerEvent` needs the private
+socket and the private display. What it does have is a handler bound to its own
+canvas, which never inspects `isTrusted`. So a `MouseEvent` we construct and
 dispatch at that canvas is indistinguishable from a real one by the time it
 reaches the wire, and that is how every gesture below leaves the page.
+
+**Which field carries the button depends on the version, so every event sets
+both.** noVNC 1.3 to 1.5 read `button`, the one button the event is about. From
+1.6 on they read `buttons`, the mask of every button held down, in
+`_handleMouse` and `_handleWheel` both (`RFB._convertButtonMask(ev.buttons)`).
+Ubuntu 24.04 and Debian 12 bring 1.3, Alpine 3.23 and Debian 13 bring 1.6, and
+Void's is 1.7. Our events used to carry `buttons: 0`, so on 1.6 and 1.7 every
+tap pressed no button at all and nothing on those desktops could be clicked
+(Alpine on the S25, 2026-12-14). A long press opened no right-click menu and a
+long press and a drag selected nothing, for the same reason. `dex-input.js` now
+builds `buttons` from the buttons it holds down: a press carries its own button
+and a release no longer does, as a real mouse's events do. Scrolling worked
+throughout: `_handleWheel` adds its own wheel bit to the mask, so `buttons`
+matters there only while a button is held. `test/linux-viewer-novnc-test.mjs`
+taps, long-presses, drags and scrolls on the page on all three versions.
 
 Two details of that path are load-bearing:
 

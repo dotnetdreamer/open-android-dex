@@ -4,10 +4,16 @@
  * noVNC has no public method for sending a pointer event — `_sendMouse` is
  * private and `RFB.messages.pointerEvent` needs the private socket and the
  * private display. What it does have is a handler on its own canvas that reads
- * exactly `type`, `clientX`, `clientY` and `button`, and never looks at
- * `isTrusted` or `buttons`. So a synthetic MouseEvent dispatched at that canvas
- * is indistinguishable from a real one by the time it reaches the wire, and
- * that is how every gesture below leaves the page.
+ * `type`, `clientX`, `clientY` and the buttons, and never looks at
+ * `isTrusted`. Which buttons field it reads depends on the version: noVNC 1.3
+ * to 1.5 read `button`, the one that changed; 1.6 and later read `buttons`,
+ * all that are down, the wheel included. Ubuntu and Debian 12 bring 1.3,
+ * Alpine and Debian 13 1.6, Void 1.7. So every event here carries both, set
+ * as a real mouse sets them. With `buttons` left at 0, a tap on noVNC 1.6 was
+ * a press of no button at all, and nothing on the desktop could be clicked
+ * (Alpine, S25, 2026-12-14). A synthetic MouseEvent dispatched at that canvas
+ * is then indistinguishable from a real one by the time it reaches the wire,
+ * and that is how every gesture below leaves the page.
  *
  * The gestures themselves are ours. noVNC ships a GestureHandler with a fixed
  * vocabulary — one-finger drag is a left-drag, two fingers is scroll, and
@@ -71,6 +77,18 @@ export function initInput(api) {
   let lastFx = 0, lastFy = 0;
   let pending = null, flushReq = 0;
 
+  /* MouseEvent.buttons for what `held` holds: one bit per button down, by
+     DOM button number (0 left, 1 middle, 2 right, 3 back, 4 forward). A down
+     is added to `held` before its event and an up taken out before its event,
+     so a press carries its own button and a release no longer does, as with
+     a real mouse. */
+  const BUTTON_BIT = [1, 4, 2, 8, 16];
+  function heldButtons() {
+    let bits = 0;
+    for (const b of held) bits |= BUTTON_BIT[b] || 0;
+    return bits;
+  }
+
   function raw(type, fx, fy, button) {
     const c = api.canvas;
     if (!c) return;
@@ -88,7 +106,7 @@ export function initInput(api) {
      * genuine mouse events on the DeX display.
      */
     c.dispatchEvent(new MouseEvent(type, {
-      clientX: p.x, clientY: p.y, button, buttons: 0,
+      clientX: p.x, clientY: p.y, button, buttons: heldButtons(),
       bubbles: false, cancelable: true,
     }));
   }
@@ -133,7 +151,7 @@ export function initInput(api) {
     if (!c) return;
     const p = api.toClient(fx, fy);
     c.dispatchEvent(new WheelEvent('wheel', {
-      clientX: p.x, clientY: p.y,
+      clientX: p.x, clientY: p.y, buttons: heldButtons(),
       deltaX: dx, deltaY: dy, deltaMode: 0,
       bubbles: false, cancelable: true,
     }));

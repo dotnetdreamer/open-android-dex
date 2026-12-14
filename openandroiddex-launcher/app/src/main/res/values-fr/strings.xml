@@ -468,7 +468,7 @@
     <string name="ln_apps_node_sub">Environnement d’exécution JavaScript avec npm.</string>
     <string name="ln_apps_gimp">GIMP</string>
     <string name="ln_apps_gimp_sub">Éditeur d\'images pour photos et graphismes. Un gros téléchargement.</string>
-    <string name="ln_apps_intellij">IntelliJ IDEA Community</string>
+    <string name="ln_apps_intellij">IntelliJ IDEA</string>
     <string name="ln_apps_intellij_sub">IDE Java de JetBrains. Le plus gros téléchargement ici.</string>
     <string name="ln_apps_go">Installer</string>
     <string name="ln_apps_go_none">Installer Linux seul</string>
@@ -760,10 +760,10 @@ Si vous la désactivez plus tard, Android forcera la fermeture de Linux et le bu
     <string name="hm_pill_running">En cours</string>
     <string name="hm_pill_unsupported">Non pris en charge</string>
     <string name="hm_new_title">Linux dans votre poche</string>
-    <string name="hm_new_sub">Un vrai bureau Linux sur votre téléphone, avec des applis comme Firefox et VS Code. Sans root et sans ordinateur.</string>
+    <string name="hm_new_sub">Choisissez une distribution Linux et lancez son bureau sur votre téléphone. Sans root et sans ordinateur.</string>
     <string name="hm_new_go">Installer Linux</string>
-    <string name="hm_new_space">Il faut environ 3 Go d\'espace libre. Vous avez %1$s.</string>
-    <string name="hm_new_space_low">Il faut environ 3 Go d\'espace libre, et ce téléphone n\'a que %1$s. Libérez d\'abord de l\'espace.</string>
+    <string name="hm_new_space">Il faut environ %1$s d\'espace libre. Vous avez %2$s.</string>
+    <string name="hm_new_space_low">Il faut environ %1$s d\'espace libre, et ce téléphone n\'a que %2$s. Libérez d\'abord de l\'espace.</string>
     <string name="hm_installing_title">Préparation de Linux</string>
     <string name="hm_installing_sub">Cela prend un moment. Vous pouvez quitter cet écran, l\'installation continue en arrière-plan.</string>
     <string name="hm_installing_go">Voir la progression</string>
@@ -806,7 +806,7 @@ Si vous la désactivez plus tard, Android forcera la fermeture de Linux et le bu
     <string name="hm_set_graphics">Graphismes des applis Linux</string>
     <string name="hm_set_gpu_none">Les applis Linux dessinent avec le processeur, car la puce graphique de ce téléphone ne fonctionne pas avec Linux</string>
     <string name="hm_gpu_sub_virgl">Graphismes plus rapides dans les applis Linux, grâce au pilote graphique d’Android</string>
-    <string name="hm_set_gpu_32bit">Linux a besoin d’un téléphone 64 bits. Bureau à distance utilise la puce graphique de ce téléphone sans cet interrupteur</string>
+    <string name="hm_set_gpu_32bit">Les graphismes plus rapides dans Linux ont besoin d’un téléphone 64 bits. Bureau à distance utilise la puce graphique de ce téléphone sans cet interrupteur</string>
     <string name="bw_set_header">Linux sur un ordinateur</string>
     <string name="bw_set_title">Ouvrir dans un navigateur</string>
     <string name="bw_set_sub">Utilisez l’écran, le clavier et la souris de votre ordinateur pour Linux. Connectez les deux appareils au même réseau Wi-Fi.</string>
@@ -859,6 +859,8 @@ Si vous la désactivez plus tard, Android forcera la fermeture de Linux et le bu
     <string name="hm_term_removing">Suppression du contenu de Linux…</string>
     <string name="hm_term_needs_64">Processeur non pris en charge</string>
     <string name="hm_apps_installed">Installé</string>
+    <string name="hm_apps_failed">Pas installé. Choisissez Installer pour réessayer.</string>
+    <string name="hm_inside_failed">%1$s ne s\'est pas installé</string>
     <string name="hm_apps_save">Enregistrer</string>
     <string name="ln_uninstall_started">Suppression de Linux. Cela peut prendre une minute.</string>
     <string name="ln_step_preparing">Préparation</string>

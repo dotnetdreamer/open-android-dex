@@ -597,7 +597,7 @@
     <string name="ln_apps_node_sub">JavaScript runtime with npm.</string>
     <string name="ln_apps_gimp">GIMP</string>
     <string name="ln_apps_gimp_sub">Image editor for photos and graphics. A large download.</string>
-    <string name="ln_apps_intellij">IntelliJ IDEA Community</string>
+    <string name="ln_apps_intellij">IntelliJ IDEA</string>
     <string name="ln_apps_intellij_sub">Java IDE from JetBrains. The biggest download here.</string>
     <string name="ln_apps_go">Install</string>
     <string name="ln_apps_go_none">Install Linux only</string>
@@ -1133,12 +1133,12 @@ If you switch this off again later, Android force-closes Linux and the desktop r
     <string name="hm_pill_ready">Ready</string>
     <string name="hm_pill_running">Running</string>
     <string name="hm_pill_unsupported">Not supported</string>
-    <!-- Not installed yet. hm_new_space: %1$s is the free space on the phone, e.g. "45 GB". -->
+    <!-- Not installed yet. hm_new_space and hm_new_space_low: %1$s is the space the install needs for the apps ticked, %2$s the free space on the phone, both as Android writes a size, e.g. "6.9 GB" and "45 GB". The chooser and Add apps say the same. -->
     <string name="hm_new_title">Linux in your pocket</string>
     <string name="hm_new_sub">Choose a Linux distribution and run its desktop on your phone. No root or computer needed.</string>
     <string name="hm_new_go">Install Linux</string>
-    <string name="hm_new_space">Needs about 3 GB of free space. You have %1$s.</string>
-    <string name="hm_new_space_low">Needs about 3 GB of free space, and this phone has %1$s. Free up some space first.</string>
+    <string name="hm_new_space">Needs about %1$s of free space. You have %2$s.</string>
+    <string name="hm_new_space_low">Needs about %1$s of free space, and this phone has %2$s. Free up some space first.</string>
     <!-- Installing. -->
     <string name="hm_installing_title">Setting up Linux</string>
     <string name="hm_installing_sub">This takes a while. You can leave this screen, and setup carries on in the background.</string>
@@ -1245,8 +1245,10 @@ If you switch this off again later, Android force-closes Linux and the desktop r
     <string name="hm_term_exit">exit status %1$d</string>
     <string name="hm_term_removing">Removing everything inside Linux…</string>
     <string name="hm_term_needs_64">Unsupported processor</string>
-    <!-- The Add apps sheet on the home screen. An app already in Linux cannot be unticked (nothing there uninstalls), so it says Installed instead of its line. hm_apps_save: the button when the only change is dropping an app that was never fetched. -->
+    <!-- The Add apps sheet on the home screen. An app already in Linux cannot be unticked (nothing there uninstalls), so it says Installed instead of its line. hm_apps_save: the button when the only change is dropping an app that was never fetched. hm_apps_failed: the line of a ticked app the last setup run finished without, in Add apps and the chooser; Install asks for the app again. hm_inside_failed: the same app on the home screen, %1$s its name, e.g. "IntelliJ IDEA did not install"; it opens Add apps. -->
     <string name="hm_apps_installed">Installed</string>
+    <string name="hm_apps_failed">Did not install. Choose Install to try again.</string>
+    <string name="hm_inside_failed">%1$s did not install</string>
     <string name="hm_apps_save">Save</string>
     <!-- The desktop tile's Uninstall, as it starts: the wipe waits for an install in flight to stop. -->
     <string name="ln_uninstall_started">Removing Linux. This can take a minute.</string>

@@ -221,6 +221,15 @@ come from real .deb sources:
 Chromium is deliberately **non-fatal**: it comes from a third-party PPA, and a
 guest with Firefox in it is a working guest.
 
+**"The web browser" is `dex-browser`**: what the dock's Web Browser button, a
+link opened from another app and `x-www-browser` run. It picks when it is
+asked: Chromium when it is in, Firefox when only that is, and with neither a
+small window that says no browser is installed yet and to tap Add apps on the
+screen Linux was started from. It used to be Firefox's wrapper whatever was
+in, so with no app ticked the button opened nothing and said nothing (Alpine on
+the S25, 2026-12-14). XFCE offers Firefox and Chromium by name, in its Default
+Applications, only while each one is in.
+
 **Android has no `/dev/shm`** (measured: `ls /dev/shm` → no such file), and we
 bind Android's `/dev` in, which shadows the rootfs's own empty one — so POSIX
 shared memory did not exist in the guest at all. Chromium papers over that with
@@ -228,6 +237,19 @@ shared memory did not exist in the guest at all. Chromium papers over that with
 to `shm_open` once `memfd_create` is unavailable under proot, and there was
 nothing to fall back to. `linux-rt.sh` now binds `$ROOT/shm` over `/dev/shm`;
 proot resolves the longer bind first, so it wins over `-b /dev`.
+
+**Android lets an app read no PCI bus**: `/sys/bus/pci` and
+`/proc/bus/pci/devices` both answer "permission denied". libpci, finding no bus
+it can read, prints `pcilib: Cannot open /proc/bus/pci/devices` and calls
+`exit(1)` inside the program that asked. In Chromium the program is the GPU
+process, at its start, so on Void (which has libpci) every GPU process died,
+and with ANGLE on Vulkan Chromium quit the moment its window opened ("GPU
+process isn't usable. Goodbye.", Galaxy S25, 2026-12-14). Every proot of ours
+(`linux-rt.sh`, `linux-win.sh`, `linux-app.sh`, `linux-ssh.sh`) now binds an
+empty folder, `$ROOT/pci`, over `/sys/bus/pci`. libpci tries sysfs first and
+finds a bus with nothing on it, which is all an app could see of the phone's
+PCI anyway. On a phone with no `/sys/bus/pci`, proot makes the path up, the
+same way as `/dev/shm`.
 
 ## Finding the apps
 
@@ -267,6 +289,18 @@ the menu should show.
 
 The dock phase is deliberately **unstamped**, because the app it would have
 added may only have installed on this pass; everything it does is idempotent.
+
+An app can also go again, taken out inside Linux with apt or unticked and
+removed. `dock.py` then takes off what `dock.py` made for that app and nothing
+else: the template, the desktop icon, and the place on the dock (the plugin
+entry, the number in the panel's `plugin-ids`, and the `launcher-N` folder the
+panel keeps its own copy in). A launcher holding more than one item was made or
+changed by the user, and stays. Until 2026-12-14 all of these stayed behind: on
+the S25, after GIMP was removed, the dock and the desktop went on showing a GIMP
+icon that started nothing. With no app of ours left at all, `setup_dock` still
+runs `dock.py` while a `dex-*` file is left in any of the three places, and a
+dock with nothing of ours on it is not moved. `test/linux-dock-test.mjs` checks
+`dock.py`; `test/linux-setup-test.mjs` checks when `setup_dock` runs it.
 
 ### The dock sits on the LEFT
 

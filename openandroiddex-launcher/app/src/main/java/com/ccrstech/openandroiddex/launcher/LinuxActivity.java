@@ -197,6 +197,8 @@ public class LinuxActivity extends Activity {
     /** The ticks, held across polls so a rebuild cannot lose them. */
     private java.util.LinkedHashSet<String> appPicks;
     private LinuxDistro pickedDistro;
+    /** The chooser's line on the room its ticks need, under the list. */
+    private TextView chooserSpace;
 
     /** When phase=none was first seen; 0 while it is anything else. */
     private long noneSince;
@@ -423,7 +425,11 @@ public class LinuxActivity extends Activity {
             // Read the runtime log here (off-main) so the connecting screen can
             // name the real startup stage.
             final String rtLog = st.running ? Linux.rtLog(LinuxActivity.this) : "";
+            // Off-main too: a binder call. Only an install needs it (trackInstall).
+            final boolean linuxAlive = !Linux.isInstallPhase(st.phase)
+                    || Linux.linuxProcessPid(LinuxActivity.this) > 0;
             main.post(() -> {
+                linuxAliveNow = linuxAlive;
                 apply(st, rtLog);
                 setConnecting(startCard != null);
             });
@@ -577,7 +583,29 @@ public class LinuxActivity extends Activity {
             return;
         }
         trackNone(st);
+        trackInstall(st);
         showInstalling(st);
+    }
+
+    /** What the last poll found: a {@code :linux} process alive, or no install to need one. */
+    private boolean linuxAliveNow = true;
+    /** An install on its way with no {@code :linux} left to do it (InstallWatch). */
+    private final InstallWatch installWatch = new InstallWatch();
+
+    /**
+     * An install phase and no {@code :linux} process: Android took it for
+     * memory with this window up, and the bar would stand at its last step
+     * until the window was opened again. Asked again only while the window is
+     * visible: this poll runs behind other windows too, and a foreground
+     * service started from there can be refused.
+     */
+    private void trackInstall(Linux.Status st) {
+        boolean installing = windowVisible && Linux.isInstallPhase(st.phase);
+        if (installWatch.shouldAsk(installing, linuxAliveNow, SystemClock.uptimeMillis())) {
+            DexLog.step("linux", "install at " + st.phase + " " + st.pct
+                    + "% with no Linux process; asking again");
+            LinuxService.provision(this);
+        }
     }
 
     private void trackNone(Linux.Status st) {
@@ -1113,6 +1141,9 @@ public class LinuxActivity extends Activity {
     private void showAppChooser() {
         if (UI_APPS.equals(uiState)) return;
         uiState = UI_APPS;
+        // An app taken out in the Linux terminal shows unticked, and stays
+        // out unless it is ticked again here.
+        Linux.forgetRemovedApps(this);
         // Seeded from what is stored, which is everything until it is not.
         pickedDistro = LinuxDistro.selected(this);
         appPicks = new java.util.LinkedHashSet<>();
@@ -1140,6 +1171,10 @@ public class LinuxActivity extends Activity {
         listLp.topMargin = dp(16);
         listLp.gravity = Gravity.CENTER_HORIZONTAL;
         column.addView(list, listLp);
+        // The room the ticks need, against what the phone has, kept up with
+        // every tick and every change of distribution (updateChooserSpace).
+        chooserSpace = subtext(column, "");
+        chooserSpace.getLayoutParams().width = dp(300);
 
         if (Linux.hasHomeScreen(this) && Linux.needsAppChoice(this)) {
             TextView choice = new TextView(this);
@@ -1184,6 +1219,10 @@ public class LinuxActivity extends Activity {
                         android.widget.Toast.LENGTH_LONG).show();
                 return;
             }
+            // Install is also how an app that did not install is asked for
+            // again: it is still ticked, so the selection alone has not
+            // changed, and only this puts it back in front of setup.
+            Linux.retryMissingApps(this);
             dismissChooser();
             uiState = UI_NONE;
             shownActionTitle = null;
@@ -1232,10 +1271,36 @@ public class LinuxActivity extends Activity {
         list.removeAllViews();
         for (String id : Linux.OPTIONAL_APPS) {
             if (pickedDistro.offers(id) && appNameRes(id) != 0) {
-                appOption(list, id, appNameRes(id), appSubRes(id), go);
+                // The guest's own app that the last setup run finished
+                // without says so, as Add apps does on the home screen.
+                boolean failed = pickedDistro == LinuxDistro.selected(this)
+                        && Linux.appFailed(this, id);
+                appOption(list, id, appNameRes(id),
+                        failed ? R.string.hm_apps_failed : appSubRes(id), go);
             }
         }
         go.setText(goLabel());
+        updateChooserSpace();
+    }
+
+    /**
+     * The chooser's space line: Linux and every app ticked for an install
+     * from nothing; for a guest that is there, only the ticked apps it does
+     * not have yet. In the warning colour when the phone has less.
+     */
+    private void updateChooserSpace() {
+        if (chooserSpace == null || appPicks == null || pickedDistro == null) return;
+        boolean built = Linux.isInstalled(this) && pickedDistro == LinuxDistro.selected(this);
+        java.util.List<String> toFetch = new java.util.ArrayList<>();
+        for (String id : appPicks) {
+            if (!built || !Linux.hasApp(this, id)) toFetch.add(id);
+        }
+        long need = Linux.spaceNeeded(pickedDistro, toFetch, !built);
+        long free = getFilesDir().getUsableSpace();
+        chooserSpace.setText(Linux.spaceWords(this, need, free));
+        chooserSpace.setTextColor(free < need ? theme.danger : theme.textFaint);
+        chooserSpace.setVisibility(!built || !toFetch.isEmpty()
+                ? android.view.View.VISIBLE : android.view.View.GONE);
     }
 
     /** "Install", or the plainer truth when every box is empty. */
@@ -1298,6 +1363,7 @@ public class LinuxActivity extends Activity {
             if (!appPicks.remove(id)) appPicks.add(id);
             box.setChecked(appPicks.contains(id));
             go.setText(goLabel());
+            updateChooserSpace();
         });
         list.addView(row, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -1327,7 +1393,7 @@ public class LinuxActivity extends Activity {
 
         installMsg = subtext(column, stepActionPending(st) ? actedText : installText(st));
         // Stacked on the phone, side by side on the desktop, as in the close
-        // question: "Skip IntelliJ IDEA Community" beside "Restart this step"
+        // question: "Skip IntelliJ IDEA" beside "Restart this step"
         // is wider than a phone held upright.
         stepRow = new LinearLayout(this);
         stepRow.setOrientation(onPhone() ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);

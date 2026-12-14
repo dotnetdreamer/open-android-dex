@@ -1,0 +1,45 @@
+--- a/src/tracee/tracee.c
++++ b/src/tracee/tracee.c
+@@ -35,6 +35,7 @@
+ 
+ #include "tracee/tracee.h"
+ #include "tracee/reg.h"
++#include "tracee/mem.h"
+ #include "path/binding.h"
+ #include "syscall/sysnum.h"
+ #include "tracee/event.h"
+@@ -374,6 +375,10 @@
+ 	}
+ }
+ 
++/* clone3(2)'s number: the same on arm64, arm, x86_64 and i386, and in
++ * none of the syscall tables here.  */
++#define CLONE3_SYSNUM 435
++
+ /**
+  * Make new @parent's child inherit from it.  Depending on
+  * @clone_flags, some information are copied or shared.  This function
+@@ -399,6 +404,23 @@
+ 	status = fetch_regs(parent);
+ 	if (status >= 0 && get_sysnum(parent, CURRENT) == PR_clone)
+ 		clone_flags = peek_reg(parent, CURRENT, SYSARG_1);
++	else if (status >= 0 && peek_reg(parent, CURRENT, SYSARG_NUM) == CLONE3_SYSNUM) {
++		/* clone3(2), which glibc 2.34 and later use for every new
++		 * thread, takes its flags in a struct: the flags are its
++		 * first 64-bit field and the exit signal its fifth.  Left
++		 * at 0, every thread got a copy of the heap and of the
++		 * current directory below, not a share: once one thread
++		 * moved the program break, the others still saw the old
++		 * one, and glibc's malloc aborted with "double free or
++		 * corruption".  */
++		word_t args = peek_reg(parent, CURRENT, SYSARG_1);
++		uint64_t flags = peek_uint64(parent, args);
++		if (errno == 0) {
++			uint64_t exit_signal = peek_uint64(parent, args + 4 * sizeof(uint64_t));
++			if (errno == 0)
++				clone_flags = (word_t) (flags | (exit_signal & 0xFF));
++		}
++	}
+ 
+ 	/* Get the pid of the parent's new child.  */
+ 	status = ptrace(PTRACE_GETEVENTMSG, parent->pid, NULL, &pid);

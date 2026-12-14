@@ -1,0 +1,48 @@
+--- a/src/syscall/exit.c
++++ b/src/syscall/exit.c
+@@ -462,6 +462,7 @@
+ 		goto end;
+ 	
+ 	case PR_utime:
++	case PR_faccessat2:
+ 		if ((int) syscall_result == -ENOSYS)
+ 		{
+ 			fix_and_restart_enosys_syscall(tracee);
+--- a/src/syscall/seccomp.c
++++ b/src/syscall/seccomp.c
+@@ -344,7 +344,9 @@
+ 	{ PR_creat,		0 },
+ 	{ PR_execve,		FILTER_SYSEXIT },
+ 	{ PR_faccessat,		0 },
+-	{ PR_faccessat2,	0 },
++	/* Its exit as well: a kernel without faccessat2 answers ENOSYS there,
++	 * and exit.c turns that into faccessat (see tracee/seccomp.c).  */
++	{ PR_faccessat2,	FILTER_SYSEXIT },
+ 	{ PR_fchdir,		FILTER_SYSEXIT },
+ 	{ PR_fchmodat,		0 },
+ 	{ PR_fchownat,		0 },
+--- a/src/tracee/seccomp.c
++++ b/src/tracee/seccomp.c
+@@ -386,6 +386,22 @@
+ 	}
+ #endif
+ 
++	case PR_faccessat2:
++		/* faccessat2 came with Linux 5.8, and Android's app policy may
++		 * refuse it even on a kernel that has it. glibc falls back to
++		 * fstatat by itself on ENOSYS, but musl (Alpine) answers EINVAL
++		 * for AT_SYMLINK_NOFOLLOW, and GLib 2.86's g_file_query_exists()
++		 * asks with exactly that flag: every file "did not exist", which
++		 * emptied garcon's menu and the panel's launchers. So it becomes
++		 * the old faccessat, which has no flags: AT_EACCESS changes
++		 * nothing here (no set-id programs under proot), and only a
++		 * dangling symlink checked with AT_SYMLINK_NOFOLLOW now reads as
++		 * missing.  */
++		set_sysnum(tracee, PR_faccessat);
++		poke_reg(tracee, SYSARG_4, 0);
++		restart_syscall_after_seccomp(tracee);
++		break;
++
+ 	case PR_set_robust_list:
+ 	default:
+ 		/* Set errno to -ENOSYS */
