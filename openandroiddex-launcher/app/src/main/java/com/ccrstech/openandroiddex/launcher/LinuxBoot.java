@@ -138,7 +138,7 @@ final class LinuxBoot {
 
     /** Why there is nothing to start now, or null when there is a Linux to start. */
     static String whyNot(Context ctx) {
-        if (!Linux.abiSupported()) return "this phone cannot run it";
+        if (!Linux.abiSupported(ctx)) return "this phone cannot run it";
         if (Linux.isRemoving(ctx)) return "it is being uninstalled";
         if (!Linux.isInstalled(ctx) || Linux.needsAppChoice(ctx)) return "it is not installed";
         if (!"ready".equals(Linux.readStatus(ctx).phase)) return "it is not installed yet";

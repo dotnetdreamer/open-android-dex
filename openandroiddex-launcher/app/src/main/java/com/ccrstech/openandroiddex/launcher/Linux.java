@@ -118,6 +118,16 @@ final class Linux {
      * are now written on every setup pass rather than by the stamped browser
      * tune, whose touch-stamp had kept the first ones on every guest that
      * tuned once — so this bump is what brings the new one to those guests.
+     * 20 = the repairs only a setup pass makes, for guests built before them:
+     * IntelliJ's menu entry named and classed from the build's own
+     * product-info.json and drawn with its PNG (the old one named Community
+     * Edition and a window class no build since 2025.3 has, so its windows
+     * had no icon on the PC); Void's mesa-dri, now asked on every pass rather
+     * than inside the desktop's run-once list; Void's root shell; the browser
+     * wrappers as rewritten on every pass; and the count of runs a ticked app
+     * has been missing for, which {@link #needsProvision} retries on. Without
+     * the bump an ordinary update carried none of these to a guest already at
+     * 19 (audit, 2026-12-13).
      *
      * The app CHOOSER (see {@link #apps}) is deliberately NOT a feature level.
      * A feature bump exists to carry something new INTO guests that are
@@ -128,7 +138,7 @@ final class Linux {
      * brings the script back when a selection CHANGES is {@code apps.done} —
      * see {@link #needsProvision}.
      */
-    static final int FEATURE_LEVEL = 19;
+    static final int FEATURE_LEVEL = 20;
 
     /**
      * Guest binaries whose presence the setup log reports, as
@@ -194,6 +204,340 @@ final class Linux {
             if (app[0].equals(id)) return new File(root(ctx), "rootfs/" + app[1]).exists();
         }
         return false;
+    }
+
+    // ── how much room an install needs ──
+
+    /**
+     * MB (10^6 bytes, the unit Android writes sizes in) that Linux and its
+     * XFCE desktop take with no app ticked, the download it is unpacked from
+     * and the packages apt keeps included. Measured 2026-12-13 by running
+     * linux-setup.sh on x86_64 and taking the size of the whole files/linux
+     * tree once it said ready: Ubuntu 1140, Debian 13 842, Debian 12 777,
+     * Alpine 892, Void 1245, each rounded up below. Arm phones' packages are
+     * about the same size: Void on the 32-bit Redmi 9A took 1242 with Git.
+     */
+    static long baseMb(LinuxDistro distro) {
+        switch (distro) {
+            case TRIXIE: return BASE_TRIXIE_MB;
+            case BOOKWORM: return BASE_BOOKWORM_MB;
+            case ALPINE: return BASE_ALPINE_MB;
+            case VOID: return BASE_VOID_MB;
+            default: return BASE_UBUNTU_MB;
+        }
+    }
+
+    static final long BASE_UBUNTU_MB = 1150;
+    static final long BASE_TRIXIE_MB = 850;
+    static final long BASE_BOOKWORM_MB = 800;
+    static final long BASE_ALPINE_MB = 900;
+    static final long BASE_VOID_MB = 1250;
+
+    /**
+     * MB one app adds at its peak, measured the same way, one app at a time
+     * (Ubuntu's numbers, the largest: its browsers come from their makers'
+     * own repositories).
+     *
+     * VS Code and IntelliJ come as archives, which stand beside the trees
+     * they unpack to until the extract ends: 337 + 922 MB, and 1758 + 5122 MB
+     * for IntelliJ 2026.3.1 (arm64). They are counted the way linux-setup.sh's
+     * room_for_tarball counts them before it lets the download start, the
+     * archive and three times the archive, so this is never less than what
+     * the script asks for. The archive plus its measured tree came to 7.08 GB
+     * for IntelliJ while the script wanted 7.23 GB, and a phone with room
+     * between the two was told nothing and then refused (audit, 2026-12-14).
+     */
+    static long appMb(String id) {
+        switch (id) {
+            case "firefox": return 440;
+            case "chromium": return 520;
+            case "code":
+            case "intellij": return 4 * archiveMb(id);
+            case "git": return 30;
+            case "nodejs": return 250;
+            case "gimp": return 250;
+            default: return 0;
+        }
+    }
+
+    /**
+     * The archive VS Code or IntelliJ is fetched as, in MB: the arm64 builds
+     * of 2026-12, 337 and 1758 MB, rounded up to leave the next few releases
+     * some room.
+     */
+    static long archiveMb(String id) {
+        switch (id) {
+            case "code": return 340;
+            case "intellij": return 1800;
+            default: return 0;
+        }
+    }
+
+    /** Room left over for Android itself, on top of the install's own. */
+    static final long HEADROOM_MB = 200;
+
+    /**
+     * About how much free space an install needs, in bytes: the apps given,
+     * plus Linux itself when {@code withBase} (an install from nothing; Add
+     * apps needs only its apps). What the home screen, the chooser and Add
+     * apps say before anything is fetched. The home screen used to say
+     * "about 3 GB" whatever was ticked, when IntelliJ alone needs over
+     * 7 GB while it installs (audit, 2026-12-13).
+     */
+    static long spaceNeeded(LinuxDistro distro, java.util.Collection<String> apps, boolean withBase) {
+        long mb = HEADROOM_MB + (withBase ? baseMb(distro) : 0);
+        for (String id : apps) mb += appMb(id);
+        return mb * 1_000_000L;
+    }
+
+    /**
+     * "Needs about 3.7 GB of free space. You have 45 GB.", or the warning when
+     * the phone has less: one sentence for the home screen, the chooser and
+     * Add apps, with the need worked out from what is ticked.
+     */
+    static String spaceWords(Context ctx, long need, long free) {
+        // A size and its unit stay on one line: "You have 11" above "GB."
+        // is how the Add apps sheet first broke it (Redmi 9A, 2026-12-13).
+        String needText = android.text.format.Formatter.formatShortFileSize(ctx, Math.max(0, need))
+                .replace(' ', ' ');
+        String freeText = android.text.format.Formatter.formatShortFileSize(ctx, Math.max(0, free))
+                .replace(' ', ' ');
+        return ctx.getString(free < need ? R.string.hm_new_space_low : R.string.hm_new_space,
+                needText, freeText);
+    }
+
+    /**
+     * Runs a ticked app is retried for by {@link #needsProvision} on its own.
+     * After that it waits for the user: Install in Add apps asks again
+     * ({@link #retryMissingApps}).
+     */
+    static final int APP_TRIES = 3;
+
+    /**
+     * The runs in a row that finished without this ticked app, as
+     * linux-setup.sh counts them in {@code .missing-<id>} at the end of every
+     * run it finishes. 0 when the app is there or not ticked, and when no run
+     * has finished since it was ticked or asked for again. A run that died
+     * part way counts nothing: it never got to the end.
+     */
+    static int missingRuns(Context ctx, String id) {
+        String n = readText(new File(root(ctx), ".missing-" + id)).trim();
+        try {
+            return n.isEmpty() ? 0 : Integer.parseInt(n);
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    /**
+     * Is there a record of this app not going in: a count of runs that
+     * finished without it, or 0 from Install in Add apps asking for it again
+     * ({@link #retryMissingApps})? Every run that finishes deletes the record
+     * of each ticked app it ends WITH, so a missing app with no record was in
+     * the guest when the last run ended and has gone since: taken out inside
+     * Linux ({@link #forgetRemovedApps}), never a failed install.
+     */
+    static boolean missingRecorded(Context ctx, String id) {
+        return new File(root(ctx), ".missing-" + id).isFile();
+    }
+
+    /**
+     * The feature level whose runs first kept {@code .missing-<id>}: a guest
+     * whose last finished run was older has no record for any app, failed
+     * or not, so nothing may be read from a record's absence there. What
+     * such a guest shows itself is read instead ({@link #onceInstalled}).
+     */
+    static final int COUNTED_SINCE = 20;
+
+    /**
+     * Which of these apps the guest shows were in it at some time. For a
+     * guest whose last finished run is older than {@link #COUNTED_SINCE}
+     * (every guest on its first update from a release before it): those
+     * runs counted nothing, so a ticked app missing there is either an
+     * install that failed then or an app taken out since, and only the
+     * guest can tell which. Read the first time an update opens, the update
+     * reinstalled a GIMP removed with apt while the release was still on
+     * the phone (audit, 2026-12-14).
+     *
+     * <ul>
+     * <li>An apt app: dpkg logs every package it finishes installing in
+     * {@code var/log/dpkg.log}, and nothing in a proot guest rotates that
+     * log (no cron, no logrotate timer). A failed install never reaches
+     * "status installed" for the app's own package.</li>
+     * <li>VS Code and IntelliJ IDEA: setup writes their menu entry only
+     * after the unpacked app checked out, and removing the folder in /opt
+     * leaves it.</li>
+     * </ul>
+     * Without either, the app counts as never in, and the update's run
+     * tries it again: right for a failed install, which the release left
+     * ticked with no way to ask again.
+     */
+    static java.util.Set<String> onceInstalled(Context ctx, java.util.Collection<String> ids) {
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        File rootfs = new File(root(ctx), "rootfs");
+        java.util.Map<String, String> wanted = new java.util.HashMap<>();
+        for (String id : ids) {
+            String entry = menuEntry(id);
+            if (entry != null) {
+                if (new File(rootfs, entry).isFile()) seen.add(id);
+            } else if (dpkgPackage(id) != null) {
+                // The colon ends the name: git is not git-man, gimp is not gimp-data.
+                wanted.put(" status installed " + dpkgPackage(id) + ":", id);
+            }
+        }
+        if (wanted.isEmpty()) return seen;
+        File log = new File(rootfs, "var/log/dpkg.log");
+        try (java.io.BufferedReader in = new java.io.BufferedReader(new java.io.FileReader(log))) {
+            String line;
+            while (!wanted.isEmpty() && (line = in.readLine()) != null) {
+                if (!line.contains(" status installed ")) continue;
+                java.util.Iterator<java.util.Map.Entry<String, String>> it = wanted.entrySet().iterator();
+                while (it.hasNext()) {
+                    java.util.Map.Entry<String, String> e = it.next();
+                    if (line.contains(e.getKey())) {
+                        seen.add(e.getValue());
+                        it.remove();
+                    }
+                }
+            }
+        } catch (java.io.IOException e) {
+            // No log (a distribution without dpkg): nothing shows the app was in.
+        }
+        return seen;
+    }
+
+    /** The dpkg package an apt-installed app goes in as; null for the others. */
+    private static String dpkgPackage(String id) {
+        switch (id) {
+            case "firefox": case "chromium": case "git": case "nodejs": case "gimp":
+                return id;
+            default:
+                return null;
+        }
+    }
+
+    /** The menu entry setup writes once a tarball app is in place; null for the others. */
+    private static String menuEntry(String id) {
+        switch (id) {
+            case "code": return "usr/local/share/applications/code.desktop";
+            case "intellij": return "usr/local/share/applications/intellij.desktop";
+            default: return null;
+        }
+    }
+
+    /**
+     * Did setup finish without this ticked app? What the home screen and Add
+     * apps call "did not install". Most app phases note their failure and
+     * carry on, so neither {@code ready} nor the echoed selection says so.
+     */
+    static boolean appFailed(Context ctx, String id) {
+        return appMissing(ctx, id) && missingRuns(ctx, id) > 0;
+    }
+
+    /**
+     * Ticked, offered here, and not in the guest. The offer test is there for
+     * a selection that was never stored: its default names apps a 32-bit
+     * phone is not offered, which no run could ever install.
+     */
+    static boolean appMissing(Context ctx, String id) {
+        return wantsApp(ctx, id) && LinuxDistro.selected(ctx).offers(id) && !hasApp(ctx, id);
+    }
+
+    /**
+     * Ask again for every ticked app that is not in the guest: what Install
+     * means for an app already ticked. Its count starts over at 0, and with
+     * VS Code its settled verdict goes too (the script's own rule for a new
+     * tick), so {@link #needsProvision} runs setup and setup tries the app
+     * again. Without this a failed app stayed ticked with nothing to press:
+     * the selection already matched what was built. True when there was one.
+     *
+     * 0, not no count at all: no count on a missing app means one taken out
+     * inside Linux, which {@link #needsProvision} must leave out.
+     */
+    static boolean retryMissingApps(Context ctx) {
+        java.util.List<String> asked = new java.util.ArrayList<>();
+        File root = root(ctx);
+        // No Linux yet: every ticked app is missing only because nothing is
+        // installed, the install about to start asks for all of them anyway,
+        // and there is no folder to keep a record in. Every first install
+        // logged "could not ask again" for each app (S25, 2026-12-14).
+        if (!root.isDirectory()) return false;
+        for (String id : OPTIONAL_APPS) {
+            if (!appMissing(ctx, id)) continue;
+            asked.add(id);
+            if (!writeText(new File(root, ".missing-" + id), "0\n")) {
+                DexLog.warn("linux", "could not ask again for " + id);
+            }
+            if ("code".equals(id)) {
+                new File(root, ".stamp-vscode").delete();
+                new File(root, ".vscode-attempts").delete();
+            }
+        }
+        // A new tick lands here too, not only one that failed: the line said
+        // "did not install" for Git ticked for the first time (Redmi 9A,
+        // 2026-12-14), which reads in a log as a failure that never happened.
+        if (!asked.isEmpty()) {
+            DexLog.step("linux", "asking for the ticked apps not in Linux yet: " + asked);
+        }
+        return !asked.isEmpty();
+    }
+
+    /**
+     * Ticked apps someone took out of the guest after a finished run left
+     * them in, in the Linux terminal (apt remove gimp, rm -rf /opt/intellij)
+     * or anyhow else: unticked, so no setup run brings one back and Add apps
+     * offers it again, unticked. The retry for a failed install read every
+     * missing ticked app as a failure, and reinstalled a GIMP removed on
+     * purpose the next time LinuxOnDroid opened (audit, 2026-12-14); any
+     * other run, an update's included, installs whatever is still ticked.
+     *
+     * Only on a settled guest ({@code ready}) whose last finished run asked
+     * for the app ({@code apps.done}) and that has no record of it not going
+     * in ({@link #missingRecorded}). A last run at {@link #COUNTED_SINCE} or
+     * later kept that record, so its absence is enough. An older one kept
+     * none, and there the guest has to show the app was in once
+     * ({@link #onceInstalled}). The guest then already is what the smaller
+     * selection asks for, so the script's echo of it is brought along too,
+     * rather than a whole setup run to write it.
+     *
+     * @return the ids unticked; empty when there were none
+     */
+    static java.util.List<String> forgetRemovedApps(Context ctx) {
+        java.util.List<String> gone = new java.util.ArrayList<>();
+        if (isUninstalled(ctx) || isRemoving(ctx) || needsAppChoice(ctx)) return gone;
+        Status st = readStatus(ctx);
+        if (!"ready".equals(st.phase)) return gone;
+        if (!new File(root(ctx), "rootfs").isDirectory()) return gone;
+        String built = appsBuilt(ctx);
+        String asked = apps(ctx);
+        java.util.List<String> unrecorded = new java.util.ArrayList<>();
+        for (String id : OPTIONAL_APPS) {
+            if (appMissing(ctx, id) && !missingRecorded(ctx, id)
+                    && (" " + built + " ").contains(" " + id + " ")) {
+                unrecorded.add(id);
+            }
+        }
+        if (unrecorded.isEmpty()) return gone;
+        java.util.Set<String> out = st.features >= COUNTED_SINCE
+                ? new java.util.HashSet<>(unrecorded) : onceInstalled(ctx, unrecorded);
+        java.util.Set<String> keep = new java.util.LinkedHashSet<>();
+        for (String id : OPTIONAL_APPS) {
+            if (!wantsApp(ctx, id)) continue;
+            if (out.contains(id)) {
+                gone.add(id);
+            } else {
+                keep.add(id);
+            }
+        }
+        if (gone.isEmpty()) return gone;
+        if (!setApps(ctx, keep)) return new java.util.ArrayList<>();
+        // In step with the guest before, so in step after: a selection that
+        // was waiting for a run still is, and that run writes its own echo.
+        if (asked.equals(built) && !writeText(new File(root(ctx), "apps.done"), apps(ctx) + "\n")) {
+            DexLog.warn("linux", "could not record the smaller selection as built");
+        }
+        DexLog.step("linux", "taken out inside Linux, now unticked: " + gone);
+        return gone;
     }
 
     // ── which optional apps the user asked for ──
@@ -268,8 +612,17 @@ final class Linux {
      * it, and it is also the honest answer for a bare-shell run of the script.
      */
     static String apps(Context ctx) {
-        String stored = readText(appsFile(ctx)).trim();
+        String stored = selection(ctx).split("\n", 2)[0];
         return stored.isEmpty() ? DEFAULT_APPS : stored;
+    }
+
+    static String selection(Context ctx) {
+        return readText(appsFile(ctx)).trim();
+    }
+
+    static boolean clearSelection(Context ctx) {
+        File file = appsFile(ctx);
+        return !file.exists() || file.delete();
     }
 
     /** Did the user tick this id? */
@@ -282,26 +635,46 @@ final class Linux {
      * string is compared against the script's echo of it — see
      * {@link #needsProvision}.
      *
-     * A write that fails is logged and otherwise survivable: {@link #apps}
-     * falls back to everything, which is the pre-chooser behaviour, and
-     * {@code state.env} appears a moment later so the question is not asked
-     * twice. Losing a preference is worth far less than refusing to install.
+     * One atomic rename publishes both decisions to the service. A one-line
+     * selection still means Ubuntu. An add-apps request cannot change distro.
      */
-    static void setApps(Context ctx, java.util.Collection<String> picked) {
+    static boolean setApps(Context ctx, java.util.Collection<String> picked) {
+        return select(ctx, LinuxDistro.selected(ctx), picked);
+    }
+
+    static boolean select(Context ctx, LinuxDistro distro, java.util.Collection<String> picked) {
+        if (distro == LinuxDistro.UNKNOWN || isRemoving(ctx) || isUninstalled(ctx)) return false;
+        if (distro != LinuxDistro.selected(ctx) && (!hasHomeScreen(ctx) || !needsAppChoice(ctx))) {
+            return false;
+        }
         StringBuilder sb = new StringBuilder();
-        for (String[] app : GUEST_APPS) {
-            if (!picked.contains(app[0])) continue;
+        for (String id : OPTIONAL_APPS) {
+            if (!picked.contains(id) || !distro.offers(id)) continue;
             if (sb.length() > 0) sb.append(' ');
-            sb.append(app[0]);
+            sb.append(id);
         }
-        String sel = sb.length() == 0 ? NO_APPS : sb.toString();
-        try (java.io.FileOutputStream out = new java.io.FileOutputStream(appsFile(ctx))) {
-            out.write(sel.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        if (sb.length() == 0) sb.append(NO_APPS);
+        if (distro != LinuxDistro.UBUNTU) sb.append('\n').append(distro.id);
+        File dest = appsFile(ctx);
+        try {
+            File tmp = File.createTempFile("linux-apps-", ".tmp", ctx.getFilesDir());
+            try {
+                try (java.io.FileOutputStream out = new java.io.FileOutputStream(tmp)) {
+                    out.write(sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    out.getFD().sync();
+                }
+                java.nio.file.Files.move(tmp.toPath(), dest.toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                        java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+            } finally {
+                tmp.delete();
+            }
         } catch (Exception e) {
-            DexLog.warn("linux", "could not store the app selection", e);
-            return;
+            DexLog.warn("linux", "could not store the install selection", e);
+            return false;
         }
-        DexLog.step("linux", "apps selected: " + sel);
+        DexLog.step("linux", "selected " + distro.id + " apps: " + apps(ctx));
+        return true;
     }
 
     /**
@@ -613,6 +986,16 @@ final class Linux {
         return uninstalledMarker(ctx).exists();
     }
 
+    /** Older standalone builds kept the app list after removing the guest. */
+    static boolean reopenStandalone(Context ctx) {
+        if (isRemoving(ctx)) return false;
+        if (!isUninstalled(ctx)) return true;
+        if (hasHomeScreen(ctx) && !new File(root(ctx), "rootfs").isDirectory()
+                && !clearSelection(ctx)) return false;
+        setUninstalled(ctx, false);
+        return !isUninstalled(ctx);
+    }
+
     static void setUninstalled(Context ctx, boolean on) {
         File f = uninstalledMarker(ctx);
         if (!on) {
@@ -765,41 +1148,23 @@ final class Linux {
         return new File(root(ctx), "linux-app.sh");
     }
 
+    /** The setup script removes all phase stamps when the payload version changes. */
+    static boolean needsExtraction(File dir) {
+        return !new File(dir, ".stamp-rootfs").exists()
+                || !Integer.toString(PAYLOAD_VERSION).equals(readText(new File(dir, ".stamp-version")).trim());
+    }
+
     static File rootfsTarball(Context ctx) {
-        return new File(root(ctx), "linux-rootfs.tar.gz");
+        return new File(root(ctx), LinuxDistro.selected(ctx) == LinuxDistro.VOID
+                ? "linux-rootfs.tar.xz" : "linux-rootfs.tar.gz");
     }
 
-    // ── the rootfs pin, per device ABI ──
-
-    /** True when this device's primary ABI has a rootfs we know how to fetch. */
     static boolean abiSupported() {
-        return rootfsUrl() != null;
+        return "arm64-v8a".equals(primaryAbi()) || "x86_64".equals(primaryAbi());
     }
 
-    /** Ubuntu 24.04 base tarball URL for this device, or null if unsupported. */
-    static String rootfsUrl() {
-        switch (primaryAbi()) {
-            case "arm64-v8a":
-                return "https://cdimage.ubuntu.com/ubuntu-base/releases/noble/release/"
-                        + "ubuntu-base-24.04.4-base-arm64.tar.gz";
-            case "x86_64":
-                return "https://cdimage.ubuntu.com/ubuntu-base/releases/noble/release/"
-                        + "ubuntu-base-24.04.4-base-amd64.tar.gz";
-            default:
-                return null;
-        }
-    }
-
-    /** SHA-256 of {@link #rootfsUrl()}; the download is rejected unless it matches. */
-    static String rootfsSha256() {
-        switch (primaryAbi()) {
-            case "arm64-v8a":
-                return "04207713ece899c3740823d33690441ad3a7f0ded1101aca744e2b0f37ac7ff2";
-            case "x86_64":
-                return "c1e67ef7b17a6300e136118bd1dc04725009cb376c1aad10abcf8cd453628d58";
-            default:
-                return null;
-        }
+    static boolean abiSupported(Context ctx) {
+        return abiSupported() || ("armeabi-v7a".equals(primaryAbi()) && hasHomeScreen(ctx));
     }
 
     static String primaryAbi() {
@@ -826,7 +1191,14 @@ final class Linux {
         env.put("TMPDIR", ctx.getCacheDir().getAbsolutePath());
         env.put("LINUX_PROOT", nd + "/libproot.so");
         env.put("PROOT_LOADER", nd + "/libloader.so");
-        env.put("PROOT_LOADER_32", nd + "/libloader32.so");
+        if ("armeabi-v7a".equals(primaryAbi())) {
+            // On the A13 a 32-bit guest reads nanoseconds as the top half of
+            // seconds via the host vDSO. PRoot -k drops that mapping. Keep
+            // the real release so no newer kernel features are advertised.
+            env.put("LINUX_KERNEL", android.system.Os.uname().release);
+        } else {
+            env.put("PROOT_LOADER_32", nd + "/libloader32.so");
+        }
         File ext = ctx.getExternalFilesDir(null);
         if (ext != null) env.put("LINUX_STORAGE", ext.getAbsolutePath());
         // The user-visible half. Only handed over when it is actually usable:
@@ -853,6 +1225,7 @@ final class Linux {
         // value would be indistinguishable from "the user ticked nothing".
         // That is what NO_APPS is for.
         env.put("LINUX_APPS", apps(ctx));
+        env.put("LINUX_DISTRO", LinuxDistro.selected(ctx).id);
         return env;
     }
 
@@ -925,6 +1298,10 @@ final class Linux {
         // been asked — and then the chooser would be choosing for a container
         // that was already being built.
         if (needsAppChoice(ctx)) return false;
+        // Ahead of every test that can start a run: an app taken out inside
+        // Linux comes off the tick list first, or the run (an update's, or
+        // the retry below) installs it again.
+        forgetRemovedApps(ctx);
         Status st = readStatus(ctx);
         if (st.version != PAYLOAD_VERSION
                 || !"ready".equals(st.phase)
@@ -950,6 +1327,18 @@ final class Linux {
         // back, not against a flag we set ourselves, so a run that died before
         // finishing is not mistaken for one that did.
         if (!apps(ctx).equals(appsBuilt(ctx))) return true;
+        // A ticked app the last runs finished without. The selection above
+        // matches, since the script echoes what was ASKED for, so without this
+        // a failed IntelliJ, GIMP or Node.js was never tried again. Up to
+        // APP_TRIES runs, then it waits for Add apps (retryMissingApps). The
+        // script does the counting, so a run that died is not a try. Only on
+        // the script's record of a failure: a missing app without one was
+        // taken out inside Linux, and one forgetRemovedApps could not untick
+        // (its write failed) is left out rather than installed again.
+        for (String id : OPTIONAL_APPS) {
+            if (appMissing(ctx, id) && missingRecorded(ctx, id)
+                    && missingRuns(ctx, id) < APP_TRIES) return true;
+        }
         // VS Code was not asked for, so its stamp says nothing about whether
         // there is work left. Without this the test below would read a missing
         // stamp as an unsettled install and provision on every single launch.
@@ -995,6 +1384,27 @@ final class Linux {
     static boolean installInterrupted(Context ctx) {
         if (isUninstalled(ctx) || needsAppChoice(ctx)) return false;
         return isInstallPhase(readStatus(ctx).phase);
+    }
+
+    /**
+     * The pid of the {@code :linux} process, which runs the container and
+     * every install, or 0 when it is not running. Any thread. Only this app's
+     * own processes are listed to it, which is all this needs.
+     */
+    static int linuxProcessPid(Context ctx) {
+        try {
+            android.app.ActivityManager am = ctx.getSystemService(android.app.ActivityManager.class);
+            java.util.List<android.app.ActivityManager.RunningAppProcessInfo> procs =
+                    am == null ? null : am.getRunningAppProcesses();
+            if (procs == null) return 0;
+            String want = ctx.getPackageName() + ":linux";
+            for (android.app.ActivityManager.RunningAppProcessInfo p : procs) {
+                if (want.equals(p.processName)) return p.pid;
+            }
+        } catch (Exception ignored) {
+            // unknown reads as not running, which is the cautious answer
+        }
+        return 0;
     }
 
     /**
@@ -1144,6 +1554,30 @@ final class Linux {
             return n <= 0 ? "" : new String(buf, 0, n, java.nio.charset.StandardCharsets.UTF_8);
         } catch (Exception e) {
             return "";
+        }
+    }
+
+    /**
+     * A small file written whole or not at all: into a temporary beside it,
+     * then renamed over it, so a reader in the other process (or the setup
+     * script) never sees half of one. False on any error.
+     */
+    private static boolean writeText(File f, String text) {
+        File tmp = null;
+        try {
+            tmp = File.createTempFile("." + f.getName() + "-", ".tmp", f.getParentFile());
+            try (java.io.FileOutputStream out = new java.io.FileOutputStream(tmp)) {
+                out.write(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                out.getFD().sync();
+            }
+            java.nio.file.Files.move(tmp.toPath(), f.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+            return true;
+        } catch (Exception e) {
+            return false;
+        } finally {
+            if (tmp != null) tmp.delete();
         }
     }
 }

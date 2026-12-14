@@ -2,7 +2,7 @@
 
 Effective 22 November 2026
 
-LinuxOnDroid puts an Ubuntu Linux desktop on your Android phone. This page explains what the app does with your data. The short version: it collects nothing about you, and everything you do in Linux stays on your phone unless you send it somewhere yourself.
+LinuxOnDroid puts a Linux desktop on your Android phone. This page explains what the app does with your data. The short version: it collects nothing about you, and everything you do in Linux stays on your phone unless you send it somewhere yourself.
 
 ## What we collect
 
@@ -17,7 +17,7 @@ We never see your files, what you type, what you install or how you use the app.
 
 ## What stays on your phone
 
-Ubuntu, the apps you add and everything you create in Linux are stored in the app's own private storage on your phone. Other apps can't read it.
+Your chosen distribution, the apps you add and everything you create in Linux are stored in the app's own private storage on your phone. Other apps can't read it.
 
 - Uninstalling LinuxOnDroid deletes all of it
 - Uninstall Linux in the app's menu deletes it too, without removing the app
@@ -26,8 +26,8 @@ Ubuntu, the apps you add and everything you create in Linux are stored in the ap
 
 LinuxOnDroid only goes online to do what you asked for. We don't add anything about you to these connections. Like any download, the servers involved see your phone's internet (IP) address, and their own privacy policies apply.
 
-- **Installing Linux.** Ubuntu comes from Canonical's servers (cdimage.ubuntu.com, ports.ubuntu.com and archive.ubuntu.com)
-- **Apps you choose to add.** Each comes from where its makers publish it: Firefox from Mozilla (packages.mozilla.org), Chromium from the xtradeb package archive on Launchpad (ppa.launchpadcontent.net, with its key from keyserver.ubuntu.com), Visual Studio Code from Microsoft (update.code.visualstudio.com), Node.js from NodeSource (deb.nodesource.com), IntelliJ IDEA from JetBrains (data.services.jetbrains.com), and GIMP and Git from Ubuntu
+- **Installing Linux.** Ubuntu comes from Canonical's servers (cdimage.ubuntu.com, ports.ubuntu.com and archive.ubuntu.com). Debian uses the official Debian container images on GitHub (raw.githubusercontent.com) and packages from deb.debian.org. Alpine uses dl-cdn.alpinelinux.org. Void uses repo-default.voidlinux.org and its package mirrors, plus the noVNC and websockify releases on codeload.github.com
+- **Apps you choose to add.** On Debian, Alpine and Void these come from the distribution’s repositories. On Ubuntu, apps come from their publishers. Firefox from Mozilla (packages.mozilla.org), Chromium from the xtradeb package archive on Launchpad (ppa.launchpadcontent.net, with its key from keyserver.ubuntu.com), Visual Studio Code from Microsoft (update.code.visualstudio.com), Node.js from NodeSource (deb.nodesource.com), IntelliJ IDEA from JetBrains (data.services.jetbrains.com), and GIMP and Git from Ubuntu
 - **Inside Linux.** Programs you run in Linux, such as a web browser or a package update, connect wherever you point them. LinuxOnDroid does not watch, log or collect that traffic
 
 ## Remote access (off unless you turn it on)

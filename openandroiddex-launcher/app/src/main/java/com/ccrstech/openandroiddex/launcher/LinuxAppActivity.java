@@ -99,7 +99,11 @@ public class LinuxAppActivity extends Activity {
         // here too or this icon would open a window that immediately closes
         // itself (LinuxActivity finishes while the marker is set, because
         // provisioning is deliberately inert there).
-        Linux.setUninstalled(from, false);
+        if (!Linux.reopenStandalone(from)) {
+            android.widget.Toast.makeText(from, R.string.ln_step_setup_failed,
+                    android.widget.Toast.LENGTH_LONG).show();
+            return false;
+        }
 
         // One window, wherever it already is. A start from this task cannot
         // reach the desktop display — it would MOVE the window's task to the

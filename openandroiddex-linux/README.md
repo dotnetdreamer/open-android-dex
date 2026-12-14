@@ -7,7 +7,7 @@ storage — no shell uid, no daemon, no PC. Display is XFCE4 through TigerVNC's
 Xvnc, rendered by noVNC in a WebView window on the desktop display, with
 Firefox and Chromium installed.
 
-This directory holds the four on-device scripts — setup, the desktop runtime,
+This directory holds the on-device scripts — setup, the desktop runtime,
 `linux-ssh.sh`, remote access's sshd (see `doc/remote-access.md`), and
 `linux-win.sh`, the second X display Linux apps open on as windows of their
 own (see `doc/linux-windows.md`) — which
@@ -21,8 +21,59 @@ sftp, WinSCP — cannot run under proot (its header says why); the two builds ar
 committed under the launcher's `assets/linux/sftp/`. The Ubuntu base rootfs is
 downloaded by the app on first run.
 
-Verified end-to-end on an x86_64 Android 16 emulator (2026-08-18): full XFCE
-desktop, terminal, input, VncAuth. Not yet re-verified on the arm64 phone.
+## Standalone LinuxOnDroid
+
+The phone-only module adds the choice of distribution on a fresh install.
+The embedded launcher keeps Ubuntu. Both share the same service, XFCE session,
+viewer, app list, restart controls and teardown. No payload or feature bump is
+needed. The launcher supplies arm64 and x86_64 PRoot. The standalone module
+also packages a native ARMv7 PRoot and loader for phones with a 32-bit OS.
+
+| Choice | Verified base image | Desktop setup |
+| --- | --- | --- |
+| Ubuntu 24.04 LTS | Canonical Ubuntu Base | apt with Noble updates and security |
+| Debian 13 / 12 | Debian slim OCI layer pinned to a debuerreotype commit per ABI | apt with the image's Debian sources |
+| Alpine Linux 3.23 | Alpine minirootfs | apk via linux-alpine.sh |
+| Void Linux | Void glibc ROOTFS | XBPS via linux-void.sh |
+
+Image locations and SHA-256 values live together in LinuxDistro.java. The
+download is verified before extraction, including on retry. Only Void uses
+XZ. Android tar reads its uncompressed stream from a temporary file.
+New scripts live here and in the committed APK assets as the standalone
+Gradle build consumes the assets directly.
+
+The first line of files/linux-apps is the canonical app list. Absence of a
+second line means Ubuntu, including older installs. A non-Ubuntu choice
+adds a second line containing its ID. Both are published in one rename.
+The guest still records only the app list in apps.done. Reset keeps the
+selection, add-apps edits only the first line and a completed uninstall in
+the standalone app removes the selection. Only a fresh install can change it.
+
+On 32-bit Android, PRoot's -k with the phone's own kernel release tells the
+guest to use system calls for time. Without it, Debian on the Galaxy A13
+reported invalid seconds and apt stalled checking repository metadata.
+On the Redmi 9A, setsid forks so setup and runtime use -w to keep the child
+attached to the foreground service for its lifetime.
+
+### Testing a phone install
+
+Use the standalone debug variant with `-PdistroTest` to get an isolated
+`.distrotest` application ID. Set `ANDROID_SERIAL` to the phone under test,
+then run `./gradlew :linuxapp:installDebug -PdistroTest` from
+`openandroiddex-launcher`. Open the test app, pick a distribution, keep
+Git selected and wait for the desktop. Run this from the repository root.
+
+```sh
+node test/linux-distro-test.mjs "$ANDROID_SERIAL" alpine --restart
+```
+
+Replace `alpine` with `ubuntu`, `bookworm`, `trixie` or `void` to match
+the selection. The test compares Android and guest clocks, checks the guest
+release, XFCE processes, viewer handshake and assets, X display, audio
+sink, Git, SSH binaries, PRoot hard links and the dpkg audit where present.
+The optional `--restart` closes the test app and repeats those checks after
+launching it again. Save any open work first. To change guests, use
+**Uninstall Linux** in the test app, then **Install Linux**.
 
 ## Flow
 
@@ -170,6 +221,15 @@ come from real .deb sources:
 Chromium is deliberately **non-fatal**: it comes from a third-party PPA, and a
 guest with Firefox in it is a working guest.
 
+**"The web browser" is `dex-browser`**: what the dock's Web Browser button, a
+link opened from another app and `x-www-browser` run. It picks when it is
+asked: Chromium when it is in, Firefox when only that is, and with neither a
+small window that says no browser is installed yet and to tap Add apps on the
+screen Linux was started from. It used to be Firefox's wrapper whatever was
+in, so with no app ticked the button opened nothing and said nothing (Alpine on
+the S25, 2026-12-14). XFCE offers Firefox and Chromium by name, in its Default
+Applications, only while each one is in.
+
 **Android has no `/dev/shm`** (measured: `ls /dev/shm` → no such file), and we
 bind Android's `/dev` in, which shadows the rootfs's own empty one — so POSIX
 shared memory did not exist in the guest at all. Chromium papers over that with
@@ -177,6 +237,19 @@ shared memory did not exist in the guest at all. Chromium papers over that with
 to `shm_open` once `memfd_create` is unavailable under proot, and there was
 nothing to fall back to. `linux-rt.sh` now binds `$ROOT/shm` over `/dev/shm`;
 proot resolves the longer bind first, so it wins over `-b /dev`.
+
+**Android lets an app read no PCI bus**: `/sys/bus/pci` and
+`/proc/bus/pci/devices` both answer "permission denied". libpci, finding no bus
+it can read, prints `pcilib: Cannot open /proc/bus/pci/devices` and calls
+`exit(1)` inside the program that asked. In Chromium the program is the GPU
+process, at its start, so on Void (which has libpci) every GPU process died,
+and with ANGLE on Vulkan Chromium quit the moment its window opened ("GPU
+process isn't usable. Goodbye.", Galaxy S25, 2026-12-14). Every proot of ours
+(`linux-rt.sh`, `linux-win.sh`, `linux-app.sh`, `linux-ssh.sh`) now binds an
+empty folder, `$ROOT/pci`, over `/sys/bus/pci`. libpci tries sysfs first and
+finds a bus with nothing on it, which is all an app could see of the phone's
+PCI anyway. On a phone with no `/sys/bus/pci`, proot makes the path up, the
+same way as `/dev/shm`.
 
 ## Finding the apps
 
@@ -216,6 +289,18 @@ the menu should show.
 
 The dock phase is deliberately **unstamped**, because the app it would have
 added may only have installed on this pass; everything it does is idempotent.
+
+An app can also go again, taken out inside Linux with apt or unticked and
+removed. `dock.py` then takes off what `dock.py` made for that app and nothing
+else: the template, the desktop icon, and the place on the dock (the plugin
+entry, the number in the panel's `plugin-ids`, and the `launcher-N` folder the
+panel keeps its own copy in). A launcher holding more than one item was made or
+changed by the user, and stays. Until 2026-12-14 all of these stayed behind: on
+the S25, after GIMP was removed, the dock and the desktop went on showing a GIMP
+icon that started nothing. With no app of ours left at all, `setup_dock` still
+runs `dock.py` while a `dex-*` file is left in any of the three places, and a
+dock with nothing of ours on it is not moved. `test/linux-dock-test.mjs` checks
+`dock.py`; `test/linux-setup-test.mjs` checks when `setup_dock` runs it.
 
 ### The dock sits on the LEFT
 

@@ -301,6 +301,7 @@ final class LinuxRemote {
                 if (removed) {
                     writePeers(ctx, list);
                     DexLog.step("remote", "removed computer " + shortId(id));
+                    dropAddedNote(ctx, list);
                 }
                 return removed;
             });
@@ -344,11 +345,25 @@ final class LinuxRemote {
         try {
             locked(ctx, () -> {
                 writePeers(ctx, new ArrayList<>());
+                dropAddedNote(ctx, new ArrayList<>());
                 return null;
             });
         } catch (Exception e) {
             DexLog.warn("remote", "could not clear the computers", e);
         }
+    }
+
+    /**
+     * The page's "is added and can now connect" note from the last pairing,
+     * once its computer has left the list. It stayed up after the computer was
+     * removed, saying it could connect under a list that no longer had it
+     * (N55, 2026-12-13). Done on the note clears it the same way.
+     */
+    private static void dropAddedNote(Context ctx, List<Peer> left) {
+        Pairing p = readPairing(ctx);
+        if (!"paired".equals(p.state)) return;
+        for (Peer peer : left) if (p.name.equals(peer.name)) return;
+        writePairing(ctx, "", "", 0, "", "");
     }
 
     // ── the guest's sshd ──
@@ -726,9 +741,15 @@ final class LinuxRemote {
             while (buf.hasRemaining()) out.write(buf);
             out.force(true);
         }
-        if (!tmp.renameTo(f)) {
+        // rename(2) on Android, as File.renameTo was. On a Windows computer
+        // running the unit tests renameTo will not replace a file, so
+        // nothing that rewrites one (removing a computer) could be tested
+        // there; this move does.
+        try {
+            java.nio.file.Files.move(tmp.toPath(), f.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+        } catch (java.io.IOException e) {
             tmp.delete();
-            throw new java.io.IOException("cannot replace " + f);
+            throw new java.io.IOException("cannot replace " + f, e);
         }
     }
 

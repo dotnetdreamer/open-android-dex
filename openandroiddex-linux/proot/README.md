@@ -6,6 +6,18 @@ The launcher ships proot and its two loaders as jniLibs:
                                                       libloader.so
                                                       libloader32.so
 
+LinuxOnDroid shares these binaries and adds a native ARMv7 build for phones
+that report only 32-bit Android ABIs, even when the CPU itself is 64-bit.
+The standalone app keeps these files in its own module so the desktop launcher
+continues to ship proot only for arm64-v8a and x86_64.
+
+    openandroiddex-launcher/linuxapp/src/main/jniLibs/armeabi-v7a/libproot.so
+                                                                  libloader.so
+
+The ARMv7 build calls the NDK's `armv7a-linux-androideabi21-clang`. Its
+`PROOT_LOADER` is already ELF32. This proot ignores `PROOT_LOADER_32`, which
+only selects a supplementary loader on a 64-bit host.
+
 They are **committed binaries**, not a build-time download. `Linux.java` points
 `LINUX_PROOT` / `PROOT_LOADER` / `PROOT_LOADER_32` at them by absolute path in
 `nativeLibraryDir` — the one directory an app targeting SDK 35 may exec from
@@ -67,6 +79,130 @@ A new proot needs no `Linux.PAYLOAD_VERSION` bump: it runs from the APK's
 native-lib folder, so installing the APK is all it takes, while a bump wipes
 every user's container.
 
+### `patches/link2symlink-statx.patch`
+
+With `--link2symlink`, proot redirects reads of a simulated hard link to its
+backing file. The kernel supplies that file's metadata. For `statx`, proot
+used to overwrite the result with a different structure, `struct stat`.
+On ARM, a mode of 0100600 then read as 33152 links. Debian's `groupadd`
+rejected its own lock file and left packages unconfigured. The patch writes
+only the 32-bit link count at the Linux `stx_nlink` offset, preserving the
+inode, mode, owner, size and timestamps returned by the kernel.
+
+To check a guest that uses `statx`, run this in its terminal. The two names
+should have the same inode, two links, mode 600 and five bytes. Removing
+one name should leave the other with one link.
+
+```sh
+f=$(mktemp) && printf hello > "$f" && ln "$f" "$f.link" &&
+  stat -Lc '%i %h %a %s' "$f" "$f.link" &&
+  rm "$f.link" && stat -Lc '%i %h %a %s' "$f" && rm "$f"
+```
+
+### `patches/link2symlink-tmpfile.patch`
+
+Alpine's `apk` writes its package database to an anonymous file when the
+filesystem supports `O_TMPFILE`. It then links the file through
+`/proc/self/fd`. The `--link2symlink` extension requires a named backing
+file, so this final step fails with EPERM even after package extraction.
+
+With that extension enabled, `open` and `openat` now return EOPNOTSUPP for
+linkable anonymous files. This lets `apk` use its own named temporary file
+and atomic rename. The patch leaves open flags and permissions intact.
+Directory opens and anonymous scratch files with `O_EXCL` still work.
+
+To reproduce, use a fresh Alpine rootfs on a filesystem that supports
+`O_TMPFILE`, such as tmpfs. With `--link2symlink`, verify the package was
+recorded as well as extracted.
+
+```sh
+apk update && apk add --no-cache git &&
+  git --version && apk info -e git && grep -x git /etc/apk/world
+```
+
+### `patches/translate-fchmodat2.patch`
+
+Void's package manager sets permissions through `fchmodat2` on newer
+kernels. Without path translation the kernel looks for an unpacked guest
+file on the Android side and returns ENOENT. Register syscall 452 on each
+supported ABI and use the existing translation for a directory descriptor,
+path and flags in argument four. Kernels without this syscall still return
+ENOSYS so the guest can fall back.
+
+### `patches/faccessat2-fallback.patch`
+
+Alpine's desktop showed four empty dock buttons on a Galaxy A13 (Android 12,
+Linux 4.19) and on an N55 (Android 16, Linux 5.15). GLib 2.86 checks whether
+a file exists with `faccessat2` and the `AT_SYMLINK_NOFOLLOW` flag. Kernels
+older than 5.8 do not have that system call, and the app sandbox's seccomp
+filter refuses it even on a newer kernel: on the N55 it answered ENOSYS inside
+the desktop the app started, but worked from `adb shell run-as`, which runs
+without that filter. glibc then checks the file another way. musl, Alpine's
+C library, answers EINVAL instead, so every file looked missing: the XFCE
+menu came up empty and the panel dropped all its launchers.
+
+The patch turns a refused or missing `faccessat2` into the older `faccessat`,
+which has no flags argument. A refusal arrives as SIGSYS from the sandbox,
+and a missing call as ENOSYS when the system call returns, so proot's own
+seccomp filter now also stops at `faccessat2`'s return, as it already did for
+`utime`. `AT_EACCESS` makes no difference under proot, where nothing runs
+set-user-ID. With `AT_SYMLINK_NOFOLLOW`, only a symlink whose target is
+missing now reads as missing.
+
+To reproduce, run this in an Alpine guest that the app started. A check from
+`adb shell` runs outside the app sandbox, so on a 5.8 or newer kernel it
+passes even without the patch.
+
+```sh
+python3 -c 'import ctypes; l = ctypes.CDLL(None, use_errno=True)
+print(l.faccessat(-100, b"/usr/share/applications", 0, 0x300), ctypes.get_errno())'
+```
+
+Without the patch it prints `-1 22`, and with it `0 0`.
+
+### `patches/clone3-thread-flags.patch`
+
+Node.js on Void aborted at random on an N55 (Android 16, Linux 5.15) with
+"double free or corruption (out)": `npm --version` failed 6 times in 10, and
+even `node -p process.versions` failed 3 times in 20. glibc 2.34 and later
+start every thread with `clone3`, which passes its flags in a struct instead
+of a register. proot read the flags only for the old `clone` call, so for a
+`clone3` thread it saw none, and gave the thread its own copy of the emulated
+heap and of the current directory instead of sharing them. When the main
+thread moved the program break, the other threads still saw the old one, and
+the next time one of them grew or trimmed the heap, glibc's view of its own
+heap no longer matched memory.
+
+The patch reads `clone3`'s flags and exit signal from its struct, so a thread
+shares the heap and the directory the way `clone` threads always did. On the
+same N55 and guest, `npm --version` then failed 0 times in 10 and `node -p` 0
+times in 70, and `npm install` worked (2026-12-13).
+
+Only kernels with `clone3` (Linux 5.3 and later) are affected. A Galaxy A13
+(Android 12) and a Redmi 9A (Android 11) run Linux 4.19: there `clone3`
+answers ENOSYS, glibc falls back to `clone`, and the unpatched proot already
+printed `SAME` in the check below. The N55's 5.15 answers EINVAL to the same
+empty call, which means the call exists.
+
+To reproduce, run this in a guest the app started. It moves the program break
+in the main thread after a second thread exists, then reads it in both:
+
+```sh
+python3 -c '
+import ctypes, threading, platform
+nr = {"aarch64": 214, "x86_64": 12, "armv7l": 45, "armv8l": 45}[platform.machine()]
+l = ctypes.CDLL(None); l.syscall.restype = ctypes.c_long
+brk = lambda a: l.syscall(ctypes.c_long(nr), ctypes.c_ulong(a))
+go, done, seen = threading.Event(), threading.Event(), {}
+def worker(): go.wait(); seen["thread"] = brk(0); done.set()
+threading.Thread(target=worker).start()
+b0 = brk(0); brk(b0 + (1 << 20)); seen["main"] = brk(0); go.set(); done.wait(); brk(b0)
+print("SAME" if seen["main"] == seen["thread"] else "DIFFERENT")'
+```
+
+Without the patch it prints `DIFFERENT` where the sandbox allows `clone3`, and
+with it `SAME`.
+
 ## Notes
 
 - **`libloader32.so` under `arm64-v8a/` is an ELF32 on purpose.** proot needs a
@@ -78,7 +214,5 @@ every user's container.
 - **proot itself is page-size agnostic** — it reads `sysconf(_SC_PAGE_SIZE)`
   rather than assuming 4096 (`src/execve/enter.c`, `src/tracee/mem.c`), so the
   alignment was the only blocker on the proot side.
-- Only `arm64-v8a` (phones) and `x86_64` (the emulator) are built; those are the
-  two ABIs the launcher stages.
 
 [1]: https://github.com/green-green-avk/build-proot-android

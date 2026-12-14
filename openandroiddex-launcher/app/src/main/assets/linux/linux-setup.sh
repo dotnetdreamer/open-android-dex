@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# linux-setup.sh — provision Ubuntu 24.04 under proot at /data/local/tmp/linux.
+# linux-setup.sh — provision a Linux desktop under proot at /data/local/tmp/linux.
 # The PC pushes the tarball pair matching this device's ABI (arm64 phones,
 # x86_64 emulators) under the arch-neutral names extracted below.
 #
@@ -48,8 +48,20 @@ ROOT=${LINUX_ROOT:-/data/local/tmp/linux}
 if [ -z "$LINUX_SETUP_SETSID" ] && [ -x /system/bin/setsid ]; then
   LINUX_SETUP_SETSID=1
   export LINUX_SETUP_SETSID
+  # Some Android 11 builds put the child in its own process group.
+  # setsid then forks. Keep the Java Process alive until the real child exits.
+  if [ -n "$LINUX_KERNEL" ]; then
+    exec /system/bin/setsid -w /system/bin/sh "$0" "$@"
+  fi
   exec /system/bin/setsid /system/bin/sh "$0" "$@"
 fi
+
+DISTRO=${LINUX_DISTRO:-ubuntu}
+case "$DISTRO" in
+  ubuntu|bookworm|trixie) APT=1 ;;
+  alpine|void) APT=0 ;;
+  *) exit 1 ;;
+esac
 
 VER=$1
 [ -n "$VER" ] || VER=1
@@ -93,6 +105,9 @@ state() { # phase pct msg [step-pct]
 note() {
   echo "$1"
   [ -x /system/bin/log ] && /system/bin/log -p i -t OpenDeX "[linux-setup] $1"
+  # Always true: callers write `test && note ok || note bad`, and with no log
+  # binary to run (or one that failed) both lines were printed.
+  return 0
 }
 
 # Copy a log somewhere a human can reach it. $ROOT is the app's private storage,
@@ -179,6 +194,17 @@ dpkg_dirty() {
   [ -n "$(ls -A rootfs/var/lib/dpkg/updates 2>/dev/null)" ] && return 0
   grep -qE '^Status: [a-z]+ [a-z]+ (half-installed|unpacked|half-configured|triggers-awaited|triggers-pending)$' \
     rootfs/var/lib/dpkg/status 2>/dev/null
+}
+
+# Only a freshly unpacked, verified base can skip the two full apt repair
+# passes. Retry, Add apps and upgrades keep the original recovery path.
+# Recheck the journal before SSH in case an optional package failed.
+repair_install() {
+  if [ "$EXTRACTED_NOW" = 1 ] && [ -s rootfs/var/lib/dpkg/status ] &&
+      [ -d rootfs/var/lib/dpkg/updates ] && ! dpkg_dirty; then
+    return 0
+  fi
+  repair_dpkg
 }
 
 repair_if_dirty() {
@@ -405,10 +431,12 @@ step_progress() {
   _sp_msg=$_sb_word
   _sp_pct=-1
   if [ -n "$_sb_file" ]; then
-    # Bytes over (size / 100), never bytes * 100 / size: mksh's arithmetic is
-    # 32-bit, and 330 MB times a hundred is far past 2^31.
-    [ "${_sb_size:-0}" -ge 100 ] 2>/dev/null || return 0
-    _sp_pct=$(( $(fsize "$_sb_file") / (_sb_size / 100) ))
+    # In whole MB, taken as text (mb): mksh's arithmetic is 32-bit, so bytes
+    # times a hundred overflowed long ago, and bytes alone will too, once an
+    # archive passes 2147483647 (IntelliJ's was 1.76 GB in 2026).
+    _sp_mb=$(mb "${_sb_size:-0}")
+    [ "$_sp_mb" -ge 1 ] 2>/dev/null || return 0
+    _sp_pct=$(( $(mb "$(fsize "$_sb_file")") * 100 / _sp_mb ))
     [ "$_sp_pct" -le 100 ] || _sp_pct=100
     return 0
   fi
@@ -436,6 +464,17 @@ fsize() {
   echo "${_fs:-0}"
 }
 
+# Whole megabytes (10^6) in a byte count given as text, cut off as text: mksh's
+# arithmetic is 32-bit, so a count past 2147483647 bytes, as IntelliJ's archive
+# will be before long (1.76 GB in 2026), wraps negative in $(( )).
+mb() {
+  case "$1" in
+    *[!0-9]*) echo 0 ;;
+    ??????*) _mb=${1%??????}; echo "${_mb:-0}" ;;
+    *) echo 0 ;;
+  esac
+}
+
 # An apt-get install line for a step, with apt's machine-readable progress on
 # fd 3. /tmp in the guest is $ROOT/tmp out here, which is where step_progress
 # reads it; truncated per call (>, never >>).
@@ -446,12 +485,19 @@ apt_in() { # packages...
 # Fetch a big tarball into the guest's /tmp: resumable, and with its progress
 # on the install screen. A run cut short — Skip, Restart, the desktop app's
 # clean-up — used to throw away everything downloaded so far, 330 MB for VS
-# Code and about 1 GB for IntelliJ, because `curl -o` starts the file over.
+# Code and about 1.8 GB for IntelliJ, because `curl -o` starts the file over.
 #
 # Resumed only onto the SAME build. The URLs are "latest" redirects, so the one
 # a partial file came from is recorded beside it (<file>.url, with the size the
 # server gave in <file>.size), and a different answer now starts clean instead
 # of grafting a newer build's bytes onto an older one's half.
+#
+# The same build means the same file, so the address is compared without its
+# query. JetBrains answers with a CDN link signed for a day
+# (idea-2026.3.1-aarch64.tar.gz?Expires=...&Signature=...) and signs it afresh
+# after a while, so the whole link differed between two runs of one build and
+# a partial IntelliJ, up to 1.8 GB, was thrown away (found 2026-12-13). The
+# newest link is always the one recorded, the likeliest to be still valid.
 #
 # And never thrown away for less than a server that will not resume it. A
 # probe that fails is a blip, not news about the build: the half already here
@@ -459,19 +505,23 @@ apt_in() { # packages...
 # a dropped connection, the stall limit — keeps every byte for the next attempt
 # to resume from. Only curl 33 (no ranges) or 416 (a range past the file's end)
 # makes the half worthless, and then that file starts over, once.
+#
+# Failed means curl's exit status, never the text it printed: curl writes -w
+# after a transfer that failed as well, with url_effective the address it got
+# as far as. A probe cut off before the redirect (no network, a DNS or TLS
+# error, -f on a 5xx) printed the "latest" address itself, which is not the
+# recorded file, so the half was thrown away all the same (audit, 2026-12-13).
 fetch_tarball() { # step pct name url file-in-/tmp
   _ft_dst=$ROOT/tmp/$5
-  _ft_head=$(run_guest "curl -fsIL --connect-timeout 30 --max-time 60 -o /dev/null -w '%{url_effective} %header{content-length}' '$4'" 2>/dev/null)
+  _ft_head=$(run_guest "curl -fsIL --connect-timeout 30 --max-time 60 -o /dev/null -w '%{url_effective} %header{content-length}' '$4'" 2>/dev/null) || _ft_head=
   _ft_url=${_ft_head%% *}
   _ft_size=${_ft_head##* }
   case "$_ft_url" in https://*) ;; *) _ft_url= ;; esac
   case "$_ft_size" in ''|*[!0-9]*) _ft_size= ;; esac
   _ft_was=$(cat "$_ft_dst.url" 2>/dev/null)
   if [ -n "$_ft_url" ]; then
-    if [ "$_ft_url" != "$_ft_was" ]; then
-      rm -f "$_ft_dst"
-      printf '%s\n' "$_ft_url" > "$_ft_dst.url"
-    fi
+    [ "${_ft_url%%[?]*}" = "${_ft_was%%[?]*}" ] || rm -f "$_ft_dst"
+    printf '%s\n' "$_ft_url" > "$_ft_dst.url"
     printf '%s\n' "$_ft_size" > "$_ft_dst.size"
   elif [ -n "$_ft_was" ] && [ -f "$_ft_dst" ]; then
     _ft_url=$_ft_was
@@ -484,23 +534,74 @@ fetch_tarball() { # step pct name url file-in-/tmp
     _ft_url=$4
   fi
   step_begin "$1" "$2" "downloading:$3" "$_ft_dst" "$_ft_size"
+  room_for_tarball "$3" "$_ft_size" "$_ft_dst" || return 1
   # Already whole: a run that stopped between the download and the extract.
   [ -n "$_ft_size" ] && [ "$(fsize "$_ft_dst")" = "$_ft_size" ] && return 0
   # Under 1 KB/s for two minutes is a stalled connection, not a slow one: curl
-  # gives up on it and --retry picks the file up where it stopped. With no
-  # limit a dead connection held the step for ever.
-  _ft_opt="-fL --retry 3 --connect-timeout 30 --speed-limit 1024 --speed-time 120"
-  _ft_out=$(run_guest "curl $_ft_opt -C - -o '/tmp/$5' -w 'http=%{http_code}' '$_ft_url'" 2>&1)
-  _ft_rc=$?
-  [ "$_ft_rc" -eq 0 ] && return 0
-  case "$_ft_rc $_ft_out" in
-    "33 "*|*http=416*)
-      rm -f "$_ft_dst"
-      guest_or_note "$3-download" "curl $_ft_opt -o '/tmp/$5' '$_ft_url'"
-      return
-      ;;
-  esac
+  # gives up on it. With no limit a dead connection held the step for ever.
+  #
+  # Each new try is a curl of its own, resuming from the bytes already here,
+  # and never curl's own --retry. A retry truncates the file back to the size
+  # its curl started at ("Throwing away N bytes") and asks again down the same
+  # dead connection. Wi-Fi dropping mid-download stalls the transfer, and a
+  # real network cut at 300 MB of IntelliJ left 0 bytes once the stall limit
+  # passed, then waited two minutes more per retry (rig, 2026-12-13).
+  _ft_opt="-fL --connect-timeout 30 --speed-limit 1024 --speed-time 120"
+  _ft_try=1
+  while :; do
+    _ft_out=$(run_guest "curl $_ft_opt -C - -o '/tmp/$5' -w 'http=%{http_code}' '$_ft_url'" 2>&1)
+    _ft_rc=$?
+    [ "$_ft_rc" -eq 0 ] && return 0
+    case "$_ft_rc $_ft_out" in
+      "33 "*|*http=416*)
+        rm -f "$_ft_dst"
+        guest_or_note "$3-download" "curl $_ft_opt -o '/tmp/$5' '$_ft_url'"
+        return
+        ;;
+      # A 4xx answer, such as a signed link gone stale, is the same next time.
+      *http=4[0-9][0-9]*) break ;;
+    esac
+    [ "$_ft_try" -ge 4 ] && break
+    note "$3-download: try $_ft_try stopped (curl $_ft_rc) at $(fsize "$_ft_dst") bytes - trying again"
+    sleep $(( _ft_try * 10 ))
+    _ft_try=$(( _ft_try + 1 ))
+  done
   note "$3-download FAILED (curl $_ft_rc) - keeping $(fsize "$_ft_dst") bytes to resume: $(echo "$_ft_out" | tail -2 | tr '\n' ' ' | cut -c1-300)"
+  return 1
+}
+
+# Room for a fetched tarball and the tree it unpacks to, side by side, which is
+# the extract's peak: what is left to download plus three times the archive.
+# IntelliJ 2026.3.1 unpacks 1.76 GB into 5.12 GB, and VS Code 337 MB into
+# 0.92 GB (arm64, measured 2026-12-13); 200 MB more leaves Android some of its
+# own. Short of it, the step stops before a byte is fetched and says why: the
+# download only filled the phone, and the extract that then failed deleted the
+# archive, to be fetched whole again on the next try (audit, 2026-12-13). In
+# MB (mb), as mksh's arithmetic is 32-bit. Without a size, or a df it can
+# read, it lets the step go on as before.
+#
+# Linux.appMb counts the same way, the archive and three times the archive, so
+# the space Add apps says an app needs is never less than what this asks for.
+# It said 7.08 GB for IntelliJ while this wanted 7.23 GB, read as 7.41 GB of
+# real space (below), so a phone between the two heard no warning and then
+# failed here (audit, 2026-12-14).
+room_for_tarball() { # name size-in-bytes file
+  [ -n "$2" ] || return 0
+  _rt_name=$1
+  _rt_size=$(mb "$2")
+  _rt_have=$(mb "$(fsize "$3")")
+  _rt_need=$(( _rt_size - _rt_have + 3 * _rt_size + 200 ))
+  # df -k: Filesystem 1K-blocks Used Available Use% Mounted-on.
+  _rt_line=$(df -k "$ROOT" 2>/dev/null | tail -n 1)
+  # shellcheck disable=SC2086
+  set -- $_rt_line
+  case "$4" in ''|*[!0-9]*) return 0 ;; esac
+  # 1K-blocks are KiB, 1024 bytes each: times 1.024 for the MB above, in an
+  # order that stays inside 32 bits up to 2 TB free. Divided by 1000 alone
+  # they read 2.4% under, which asked for more room than the app had said.
+  _rt_free=$(( $4 / 1000 * 1024 / 1000 ))
+  [ "$_rt_free" -ge "$_rt_need" ] && return 0
+  note "$_rt_name: not enough space - needs about $_rt_need MB, $_rt_free MB free"
   return 1
 }
 
@@ -533,6 +634,19 @@ drop_half_tree() { # tree-in-/opt file-in-/tmp
   rm -rf "rootfs/opt/$1"
 }
 
+# A staging tree (extract_tarball) at the start of a run is one a killed
+# extract left: every extract that ends removes its own, and only one run at a
+# time gets past the double-run guard, so nothing is unpacking into it now.
+# Half an IntelliJ is up to 5 GB, and room_for_tarball, which runs before the
+# extract that would have cleared it, counted that as used space: the retry
+# was refused for want of the room the leftover itself took, and so was every
+# retry after it (audit, 2026-12-14). So it goes ahead of any space check.
+drop_staging() { # tree-in-/opt
+  [ -e "rootfs/opt/.$1-new" ] || return 0
+  note "$1: an extract that was cut short left a half-unpacked copy - removing it"
+  rm -rf "rootfs/opt/.$1-new"
+}
+
 # The start of a step Restart asked to begin again: its unfinished downloads
 # go, so it really does start over. apt's finished .debs stay — apt checks each
 # one against its hash before use. A restart the user asked for is a fresh
@@ -559,7 +673,7 @@ redo_clean() { # step
 # update, and nothing here uninstalls anything.
 #   repos     apt-get update would go on polling them for nothing; the xtradeb
 #             PPA is the slowest source in the guest
-#   tarballs  half a VS Code or IntelliJ download is up to a gigabyte
+#   tarballs  half a VS Code or IntelliJ download is up to almost 2 GB
 #   .debs     a browser that finished downloading but never unpacked
 drop_unwanted() {
   if ! wants firefox && [ ! -x rootfs/usr/bin/firefox ]; then
@@ -627,7 +741,7 @@ PROOT=${LINUX_PROOT:-$ROOT/proot/root/bin/proot}
 export PROOT_LOADER=${PROOT_LOADER:-$ROOT/proot/root/libexec/proot/loader}
 export PROOT_LOADER_32=${PROOT_LOADER_32:-$ROOT/proot/root/libexec/proot/loader32}
 export PROOT_TMP_DIR=$ROOT/tmp
-run_guest() { "$PROOT" -0 --link2symlink --kill-on-exit -r "$ROOT/rootfs" -b /dev -b /proc -b /sys -b "$ROOT/tmp:/tmp" -b "$ROOT/shm:/dev/shm" -w /root /usr/bin/env -i HOME=/root TERM=xterm-256color DEBIAN_FRONTEND=noninteractive PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /bin/sh -c "$1"; }
+run_guest() { "$PROOT" ${LINUX_KERNEL:+-k "$LINUX_KERNEL"} -0 --link2symlink --kill-on-exit -r "$ROOT/rootfs" -b /dev -b /proc -b /sys -b "$ROOT/tmp:/tmp" -b "$ROOT/shm:/dev/shm" -w /root /usr/bin/env -i HOME=/root TERM=xterm-256color DEBIAN_FRONTEND=noninteractive PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /bin/sh -c "$1"; }
 
 # proot's syscall-interception mode is NOT one-size-fits-all, and picking wrong
 # is silent-then-fatal:
@@ -643,7 +757,7 @@ run_guest() { "$PROOT" -0 --link2symlink --kill-on-exit -r "$ROOT/rootfs" -b /de
 pick_seccomp() {
   [ -x "$ROOT/rootfs/usr/bin/true" ] || return 0   # nothing to probe yet
   unset PROOT_NO_SECCOMP
-  if "$PROOT" -0 -r "$ROOT/rootfs" -b /dev -b /proc -b /sys /usr/bin/true 2>/dev/null; then
+  if "$PROOT" ${LINUX_KERNEL:+-k "$LINUX_KERNEL"} -0 -r "$ROOT/rootfs" -b /dev -b /proc -b /sys /usr/bin/true 2>/dev/null; then
     : > "$ROOT/noseccomp"           # empty file = seccomp is fine
   else
     export PROOT_NO_SECCOMP=1
@@ -677,12 +791,22 @@ fi
 # payload version bump, which wipes the stamps) must never leave half-written
 # files under a fresh base — a version bump IS a container reset.
 extract_rootfs() {
+  if [ "$DISTRO" = void ]; then
+    [ -s linux-rootfs.tar ] || return 1
+  else
+    [ -s linux-rootfs.tar.gz ] || return 1
+  fi
   rm -rf rootfs
   mkdir -p rootfs || return 1
   # rc is unreliable (toybox tar exits 0 despite link errors), so we judge
   # success by a sentinel file existing afterwards, not by $?.
-  /system/bin/tar -xzf linux-rootfs.tar.gz -C rootfs 2>"$ROOT/tar.err"
-  [ -x rootfs/bin/bash ] || [ -e rootfs/bin/sh ] || return 1
+  if [ "$DISTRO" = void ]; then
+    /system/bin/tar -xf linux-rootfs.tar -C rootfs 2>"$ROOT/tar.err"
+    rm -f linux-rootfs.tar
+  else
+    /system/bin/tar -xzf linux-rootfs.tar.gz -C rootfs 2>"$ROOT/tar.err"
+  fi
+  [ -x rootfs/bin/bash ] || [ -e rootfs/bin/sh ] || [ -x rootfs/bin/busybox ] || return 1
   # tar: can't link 'usr/bin/perl5.38.2' -> 'usr/bin/perl': Permission denied
   q=\'
   while IFS= read -r line; do
@@ -701,34 +825,44 @@ extract_rootfs() {
   rm -f "$ROOT/tar.err"
 }
 
+EXTRACTED_NOW=0
 if [ ! -f .stamp-rootfs ]; then
   state extracting 15 extract-rootfs
   extract_rootfs || fail extract-rootfs
+  EXTRACTED_NOW=1
   touch .stamp-rootfs
 fi
 
 # ── phase: configure the guest ────────────────────────────────────────────
 # Plain file writes into the extracted tree — no proot needed yet.
 configure_guest() {
-  mkdir -p rootfs/etc/apt/sources.list.d rootfs/etc/apt/apt.conf.d || return 1
-  # arm64 lives on ports.ubuntu.com, x86_64 (the emulator) on
-  # archive.ubuntu.com; the base image ships without the updates/security
-  # pockets, so the file is overwritten, not appended.
-  case "$(uname -m)" in
-    x86_64) MIRROR=http://archive.ubuntu.com/ubuntu ;;
-    *)      MIRROR=http://ports.ubuntu.com/ubuntu-ports ;;
-  esac
-  cat > rootfs/etc/apt/sources.list.d/ubuntu.sources <<EOF || return 1
+  # resolv.conf may be a dangling systemd-resolved symlink — rm first.
+  rm -f rootfs/etc/resolv.conf || return 1
+  printf 'nameserver 8.8.8.8\nnameserver 1.1.1.1\n' > rootfs/etc/resolv.conf || return 1
+  printf '127.0.0.1 localhost\n::1 localhost ip6-localhost ip6-loopback\n' > rootfs/etc/hosts || return 1
+  if [ "$DISTRO" = alpine ] && [ ! -e rootfs/usr/bin/true ]; then
+    ln -sf ../../bin/busybox rootfs/usr/bin/true || return 1
+  fi
+  [ "$APT" = 1 ] || return 0
+  # Debian's official slim images already include their release, updates
+  # and security sources. Do not mix the Ubuntu archive into them.
+  if [ "$DISTRO" = ubuntu ]; then
+    mkdir -p rootfs/etc/apt/sources.list.d rootfs/etc/apt/apt.conf.d || return 1
+    # arm64 lives on ports.ubuntu.com, x86_64 (the emulator) on
+    # archive.ubuntu.com; the base image ships without the updates/security
+    # pockets, so the file is overwritten, not appended.
+    case "$(uname -m)" in
+      x86_64) MIRROR=http://archive.ubuntu.com/ubuntu ;;
+      *)      MIRROR=http://ports.ubuntu.com/ubuntu-ports ;;
+    esac
+    cat > rootfs/etc/apt/sources.list.d/ubuntu.sources <<EOF || return 1
 Types: deb
 URIs: $MIRROR
 Suites: noble noble-updates noble-security
 Components: main restricted universe multiverse
 Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
 EOF
-  # resolv.conf may be a dangling systemd-resolved symlink — rm first.
-  rm -f rootfs/etc/resolv.conf || return 1
-  printf 'nameserver 8.8.8.8\nnameserver 1.1.1.1\n' > rootfs/etc/resolv.conf || return 1
-  printf '127.0.0.1 localhost\n::1 localhost ip6-localhost ip6-loopback\n' > rootfs/etc/hosts || return 1
+  fi
   cat > rootfs/etc/apt/apt.conf.d/99dex <<'EOF' || return 1
 APT::Sandbox::User "root";
 Acquire::Retries "3";
@@ -758,15 +892,20 @@ fi
 # into apt's cache by every update after. Outside the stamp, so a guest built
 # before this gets it too: apt deletes the files it stops fetching at its next
 # update, and nothing else changes.
-grep -q '^Acquire::Languages' rootfs/etc/apt/apt.conf.d/99dex 2>/dev/null \
+[ "$APT" = 0 ] || grep -q '^Acquire::Languages' rootfs/etc/apt/apt.conf.d/99dex 2>/dev/null \
   || echo 'Acquire::Languages "none";' >> rootfs/etc/apt/apt.conf.d/99dex
 
 # Decide proot's seccomp mode now that a guest binary exists — every run_guest
 # below (and linux-rt.sh) depends on it.
 pick_seccomp
 
+case "$DISTRO" in
+  alpine) . "$ROOT/linux-alpine.sh" && setup_alpine || fail installing-desktop ;;
+  void) . "$ROOT/linux-void.sh" && setup_void || fail installing-desktop ;;
+esac
+
 # ── phase: apt-get update ─────────────────────────────────────────────────
-if [ ! -f .stamp-apt-update ]; then
+if [ "$APT" = 1 ] && [ ! -f .stamp-apt-update ]; then
   state apt-update 32 apt-update
   run_guest "apt-get update" || fail apt-update
   touch .stamp-apt-update
@@ -782,7 +921,7 @@ fi
 # apt_msg — this phase runs for many minutes and naming the package it is on is
 # the difference between "installing desktop" for ten minutes and something a
 # person can watch.
-if [ ! -f .stamp-desktop ]; then
+if [ "$APT" = 1 ] && [ ! -f .stamp-desktop ]; then
   redo_clean desktop
   # Restart can be had here, Skip never: this step IS the desktop. Its ticker
   # stays its own (the bar is the rootfs growing), with STEP beside it.
@@ -815,7 +954,7 @@ if [ ! -f .stamp-desktop ]; then
   # interruption lands in, and it must be able to pick itself up. See
   # repair_dpkg — `dpkg --configure -a` alone, which is all this used to do,
   # cannot.
-  repair_dpkg
+  repair_install
   # The theme packages ride the SAME line as xfce4 so a fresh install is themed
   # in one pass rather than pulling a second apt round after the desktop is
   # already on disk. setup_theme installs them again for a guest that predates
@@ -872,7 +1011,9 @@ if [ ! -f .stamp-desktop ]; then
     'path-exclude=/usr/share/icons/Humanity/*' 'path-exclude=/usr/share/icons/Humanity-Dark/*' \
     'path-exclude=/usr/share/icons/LoginIcons/*' 'path-exclude=/usr/share/icons/ubuntu-mono-dark/*' \
     'path-exclude=/usr/share/icons/ubuntu-mono-light/*' > rootfs/etc/dpkg/dpkg.cfg.d/oadx-icons
-  run_guest "apt-get install -y --no-install-recommends xfce4 xfce4-terminal dbus-x11 x11-xserver-utils xfonts-base tigervnc-standalone-server tigervnc-tools sudo ca-certificates librsvg2-common arc-theme adwaita-icon-theme gtk-update-icon-cache fonts-cantarell python3" \
+  EXTRA=
+  [ "$DISTRO" = ubuntu ] || EXTRA="python3-setuptools"
+  run_guest "apt-get install -y --no-install-recommends $EXTRA xfce4 xfce4-terminal dbus-x11 x11-xserver-utils xfonts-base tigervnc-standalone-server tigervnc-tools sudo ca-certificates librsvg2-common arc-theme adwaita-icon-theme gtk-update-icon-cache fonts-cantarell python3" \
     || { apt_note installing-desktop; fail installing-desktop; }
   novnc_files || { note "novnc: could not fetch and place noVNC and websockify"; fail installing-desktop; }
   step_end
@@ -882,7 +1023,7 @@ fi
 # NOVNC_SYNC bump reaches a guest that already has one. Never fatal here — a
 # refresh that fails keeps the files that were there, and the next pass tries
 # again.
-if [ -f .stamp-desktop ]; then
+if [ "$APT" = 1 ] && [ -f .stamp-desktop ]; then
   novnc_files || note "novnc: refresh failed - keeping what is there"
 fi
 
@@ -919,6 +1060,18 @@ fi
 # guest with Firefox in it is a working guest. Firefox failing is a real
 # failure.
 install_browsers() {
+  if [ "$DISTRO" != ubuntu ]; then
+    for _browser in firefox chromium; do
+      wants "$_browser" || continue
+      [ -x "rootfs/usr/bin/$_browser" ] && continue
+      _pkg=$_browser
+      [ "$_browser" = firefox ] && _pkg=firefox-esr
+      step_begin "$_browser" 95 "preparing:$_browser"
+      run_guest "$(apt_in "$_pkg")" || return 1
+      step_end
+    done
+    return 0
+  fi
   redo_clean firefox
   redo_clean chromium
   # The step on screen, and the one Skip drops: the browser still to come.
@@ -928,7 +1081,13 @@ install_browsers() {
     step_begin chromium 94 preparing:chromium
   fi
   # The base image has no downloader at all, and apt needs two signing keys.
-  run_guest "$(apt_in curl ca-certificates)" || return 1
+  # Only while one of the two is missing: an apt-get install of a package
+  # already in place still upgrades it whenever the lists name a newer one,
+  # and offline that download failed a pass that was only after Chromium
+  # (audit, 2026-12-14).
+  if ! pkg_ok curl || ! pkg_ok ca-certificates; then
+    run_guest "$(apt_in curl ca-certificates)" || return 1
+  fi
   run_guest "install -d -m 0755 /etc/apt/keyrings" || return 1
 
   # Each browser's repo goes in only when that browser was asked for: an
@@ -939,7 +1098,18 @@ install_browsers() {
     # Signed-By, so nothing has to be dearmoured and gpg is never needed.
     # Bounded, like the other key fetch: a server that takes the connection and
     # then sends nothing would otherwise hold the step for ever.
-    run_guest "curl -fsSL --connect-timeout 30 --max-time 120 https://packages.mozilla.org/apt/repo-signing-key.gpg -o /etc/apt/keyrings/packages.mozilla.org.asc" || return 1
+    #
+    # Fetched on the way to installing Firefox, and for a guest whose key has
+    # gone. With Firefox in and its key there, the pass after a Chromium that
+    # did not install fetched it again: offline that failed the run, and a
+    # desktop that was working stayed shut until Chromium was skipped
+    # (audit, 2026-12-14). With Firefox in, a fetch that fails is a note.
+    _moz_key="curl -fsSL --connect-timeout 30 --max-time 120 https://packages.mozilla.org/apt/repo-signing-key.gpg -o /etc/apt/keyrings/packages.mozilla.org.asc"
+    if [ ! -x rootfs/usr/bin/firefox ]; then
+      run_guest "$_moz_key" || return 1
+    elif [ ! -s rootfs/etc/apt/keyrings/packages.mozilla.org.asc ]; then
+      run_guest "$_moz_key" || note "firefox: its repo key could not be fetched - Firefox stays as it is"
+    fi
     mkdir -p rootfs/etc/apt/preferences.d || return 1
     cat > rootfs/etc/apt/sources.list.d/mozilla.sources <<'EOF' || return 1
 Types: deb
@@ -980,17 +1150,19 @@ EOF
   CHROMIUM_OK=
   if wants chromium && [ ! -x rootfs/usr/bin/chromium ]; then
     step_begin chromium 94 preparing:chromium
-    if run_guest "$(apt_in chromium)"; then
+    # Only from xtradeb. Without its list (the PPA down, its key not fetched)
+    # `chromium` is a name Ubuntu's own chromium-browser answers to: the snap
+    # stand-in, which brought snapd, systemd and udev into the guest (17
+    # packages, 118 MB) and still no browser (audit, 2026-12-14). The same
+    # guard as Node.js's NodeSource check.
+    if ! run_guest "apt-cache policy chromium | grep -q launchpadcontent.net/xtradeb"; then
+      note "chromium: the xtradeb PPA is unavailable - not taking Ubuntu's snap stand-in"
+    elif run_guest "$(apt_in chromium)"; then
       CHROMIUM_OK=1
     else
       echo "WARNING: chromium install failed" >&2
     fi
   fi
-
-  # Point the installed menu entries at the wrappers. /usr/local/bin comes
-  # first on PATH, but a .desktop file names its binary by ABSOLUTE path, so
-  # PATH order alone would never reach them.
-  run_guest 'for d in /usr/share/applications/firefox*.desktop; do [ -f "$d" ] && sed -i -E "s#^(Exec=)[^ ]*firefox#\1/usr/local/bin/dex-firefox#" "$d"; done; for d in /usr/share/applications/chromium*.desktop; do [ -f "$d" ] && sed -i -E "s#^(Exec=)[^ ]*chromium#\1/usr/local/bin/dex-chromium#" "$d"; done; true' || true
 
   return 0
 }
@@ -1021,7 +1193,9 @@ browser_wrappers() {
 # Every Firefox child process sandboxes itself with user namespaces and
 # seccomp; a ptrace chroot has neither, and disabling only the content one
 # leaves the rest to crash. The crash reporter is off because a crash would
-# otherwise stack a modal window over the desktop.
+# otherwise stack a modal window over the desktop. MOZ_SHM_NO_SEALS: every tab
+# process crashed without it, as Firefox cannot seal its shared memory under
+# proot (see linux-rt.sh).
 export MOZ_DISABLE_CONTENT_SANDBOX=1
 export MOZ_DISABLE_GMP_SANDBOX=1
 export MOZ_DISABLE_RDD_SANDBOX=1
@@ -1030,6 +1204,7 @@ export MOZ_DISABLE_UTILITY_SANDBOX=1
 export MOZ_DISABLE_GPU_SANDBOX=1
 export MOZ_CRASHREPORTER_DISABLE=1
 export MOZ_ENABLE_WAYLAND=0
+export MOZ_SHM_NO_SEALS=1
 exec /usr/bin/firefox "$@"
 EOF
   cat > rootfs/usr/local/bin/dex-chromium <<'EOF' || return 1
@@ -1043,11 +1218,46 @@ EOF
 #   12 to 38 fps and WebGL from none to 45-50 fps, with scrolling unchanged
 #   (2026-11-12). Without the probe's yes, Xvnc has no GL.
 # --password-store=basic: no gnome-keyring or kwallet in this session.
+# ANGLE on Vulkan on an Adreno phone whose probe passed: the flags linux-rt.sh
+#   writes into /etc/chromium.d/oadx-gpu, for the launchers that read no such
+#   folder. Void's /usr/bin/chromium takes only CHROME_FLAGS, so the flags
+#   never reached its Chromium (found 2026-12-13 by reading that launcher).
+#   Ubuntu's and Debian's read the folder, so this adds nothing there.
 GPU=--disable-gpu
 [ "$MESA_LOADER_DRIVER_OVERRIDE" = zink ] && GPU=
+if [ -z "$GPU" ] && [ "$OADX_GPU" = turnip ] && [ ! -d /etc/chromium.d ]; then
+  GPU="--use-angle=vulkan --enable-features=Vulkan"
+fi
 exec /usr/bin/chromium --no-sandbox --disable-dev-shm-usage $GPU --password-store=basic "$@"
 EOF
-  chmod 755 rootfs/usr/local/bin/dex-firefox rootfs/usr/local/bin/dex-chromium || return 1
+  # "The web browser" (tune_browsers): what the dock's Web Browser button, a
+  # link opened from another app and x-www-browser run. It picks when it is
+  # asked, so a browser added or taken out since the last setup pass is still
+  # right; Chromium first, for tune_browsers' reason. With neither in, a window
+  # says so and where to get one. The button used to run Firefox's wrapper
+  # whatever was in, so with no app ticked it opened nothing and said nothing
+  # (Alpine on the S25, 2026-12-14). xfce4-terminal is in every desktop this
+  # script builds; --disable-server keeps the window this launch's own. Not
+  # --hold: it tops the text with "The child process exited normally", which
+  # pushed the first line out of sight (Alpine 3.23, xfce4-terminal 1.1.3).
+  # The message stays up by sleeping instead, no cursor and no echo, until the
+  # window is closed. The sleep is the window's own process, not one started
+  # under it, so closing asks nothing.
+  cat > rootfs/usr/local/bin/dex-browser <<'EOF' || return 1
+#!/bin/sh
+[ -x /usr/bin/chromium ] && exec /usr/local/bin/dex-chromium "$@"
+[ -x /usr/bin/firefox ] && exec /usr/local/bin/dex-firefox "$@"
+exec xfce4-terminal --disable-server --title="No web browser" --hide-menubar \
+  --hide-toolbar --hide-scrollbar --geometry=50x7 -x sh -c \
+  'stty -echo; printf "\033[?25l\n  No web browser is installed yet.\n\n  To add one, tap Add apps on the screen you\n  started Linux from.\n"; exec sleep 2147483647'
+EOF
+  # Point the installed menu entries at the wrappers. /usr/local/bin comes
+  # first on PATH, but a .desktop file names its binary by ABSOLUTE path, so
+  # PATH order alone would never reach them.
+  run_guest 'for d in /usr/share/applications/firefox*.desktop; do [ -f "$d" ] && sed -i -E "s#^(Exec=)[^ ]*firefox(-esr)?#\1/usr/local/bin/dex-firefox#" "$d"; done; for d in /usr/share/applications/chromium*.desktop; do [ -f "$d" ] && sed -i -E "s#^(Exec=)[^ ]*chromium(-browser)?#\1/usr/local/bin/dex-chromium#" "$d"; done; true' || true
+
+  chmod 755 rootfs/usr/local/bin/dex-firefox rootfs/usr/local/bin/dex-chromium \
+    rootfs/usr/local/bin/dex-browser || return 1
 }
 
 tune_browsers() {
@@ -1088,28 +1298,40 @@ defaultPref("browser.crashReports.unsubmittedCheck.enabled", false);
 EOF
   fi
 
-  # Which browser "the web browser" means. Chromium is preferred when it is
-  # actually installed: it is the one verified working on a real phone under
-  # this container, and Firefox asks far more of the kernel than proot has to
-  # give. One word here is the whole switch.
-  if [ -x rootfs/usr/bin/chromium ]; then
-    DEFAULT_BROWSER=dex-chromium
-  else
-    DEFAULT_BROWSER=dex-firefox
-  fi
+  # Which browser "the web browser" means: dex-browser (browser_wrappers),
+  # which takes Chromium when it is in and Firefox when only that is, and says
+  # so when neither is. Chromium first: it is the one verified working on a
+  # real phone under this container, and Firefox asks far more of the kernel
+  # than proot has to give. One word here is the whole switch.
+  DEFAULT_BROWSER=dex-browser
 
   # XFCE resolves "the web browser" through exo's helper table, NOT through
   # $BROWSER or update-alternatives -- that lookup is the one that printed
   # "Failed to execute default web browser". Give it helpers of our own so the
   # answer cannot depend on how either browser happens to be packaged.
+  # X-XFCE-Binaries is what XFCE checks before it offers a helper, as in its
+  # Default Applications: the browser itself for the two named ones, so
+  # neither is offered while it is not in (their wrappers always are).
   mkdir -p rootfs/usr/share/xfce4/helpers rootfs/root/.config/xfce4 || return 1
+  cat > rootfs/usr/share/xfce4/helpers/dex-browser.desktop <<'EOF' || return 1
+[Desktop Entry]
+Version=1.0
+Encoding=UTF-8
+Type=X-XFCE-Helper
+X-XFCE-Category=WebBrowser
+X-XFCE-Binaries=dex-browser;
+X-XFCE-Commands=/usr/local/bin/dex-browser;
+X-XFCE-CommandsWithParameter=/usr/local/bin/dex-browser "%s";
+Icon=web-browser
+Name=Chromium or Firefox
+EOF
   cat > rootfs/usr/share/xfce4/helpers/dex-firefox.desktop <<'EOF' || return 1
 [Desktop Entry]
 Version=1.0
 Encoding=UTF-8
 Type=X-XFCE-Helper
 X-XFCE-Category=WebBrowser
-X-XFCE-Binaries=dex-firefox;
+X-XFCE-Binaries=firefox;
 X-XFCE-Commands=/usr/local/bin/dex-firefox;
 X-XFCE-CommandsWithParameter=/usr/local/bin/dex-firefox "%s";
 Icon=firefox
@@ -1121,7 +1343,7 @@ Version=1.0
 Encoding=UTF-8
 Type=X-XFCE-Helper
 X-XFCE-Category=WebBrowser
-X-XFCE-Binaries=dex-chromium;
+X-XFCE-Binaries=chromium;
 X-XFCE-Commands=/usr/local/bin/dex-chromium;
 X-XFCE-CommandsWithParameter=/usr/local/bin/dex-chromium "%s";
 Icon=chromium
@@ -1131,6 +1353,7 @@ EOF
     > rootfs/root/.config/xfce4/helpers.rc || return 1
 
   # Belt for everything that does not ask exo: x-www-browser and $BROWSER.
+  [ "$APT" = 1 ] || return 0
   run_guest "update-alternatives --install /usr/bin/x-www-browser x-www-browser /usr/local/bin/$DEFAULT_BROWSER 200; update-alternatives --install /usr/bin/gnome-www-browser gnome-www-browser /usr/local/bin/$DEFAULT_BROWSER 200; true" || true
   return 0
 }
@@ -1359,19 +1582,24 @@ EOF
 # clean-up force-stops the launcher mid-install, and Skip and Restart stop a run
 # the same way — leaves the next apt-get refusing to work at all. The desktop
 # phase repairs for itself; this is every apt step after it, the browsers'
-# included, and two file reads when there is nothing to repair. Then a half
-# tree an old-style extract left (drop_half_tree) — ahead of drop_unwanted,
-# which deletes the tarball that tells one — and whatever an app that is no
-# longer wanted left behind.
-repair_if_dirty
-drop_half_tree vscode vscode.tar.gz
-drop_half_tree intellij intellij.tar.gz
-drop_unwanted
+# included, and two file reads when there is nothing to repair. Then what a
+# killed extract left: its staging tree (drop_staging), ahead of the space
+# check that would count it, and a half tree an old-style extract left
+# (drop_half_tree), ahead of drop_unwanted, which deletes the tarball that
+# tells one. Last, whatever an app that is no longer wanted left behind.
+if [ "$APT" = 1 ]; then
+  repair_if_dirty
+  drop_staging vscode
+  drop_staging intellij
+  drop_half_tree vscode vscode.tar.gz
+  drop_half_tree intellij intellij.tar.gz
+  drop_unwanted
+fi
 
 # Before the browsers on purpose: git is one small package and the browsers are
 # the slowest phase in the script. An editor that can open a repository should
 # not be waiting on a 400 MB download to get there.
-if wants git; then
+if [ "$APT" = 1 ] && wants git; then
   redo_clean git
   step_begin git 92 preparing:git
   setup_git || note "git: phase failed, continuing"
@@ -1380,7 +1608,7 @@ fi
 
 # Ahead of the browsers for the same reason git is: one small download that
 # should not queue behind two big ones.
-if wants nodejs; then
+if [ "$APT" = 1 ] && wants nodejs; then
   redo_clean nodejs
   step_begin nodejs 92 preparing:nodejs
   setup_node || note "nodejs: phase failed, continuing"
@@ -1410,7 +1638,7 @@ setup_gimp() {
   return 0
 }
 
-if wants gimp; then
+if [ "$APT" = 1 ] && wants gimp; then
   redo_clean gimp
   step_begin gimp 93 preparing:gimp
   setup_gimp || note "gimp: phase failed, continuing"
@@ -1452,6 +1680,7 @@ fi
 # exist. The guard costs two stats once the packages are in.
 setup_audio() {
   if [ ! -x rootfs/usr/bin/pulseaudio ] || [ ! -x rootfs/usr/bin/pavucontrol ]; then
+    [ "$APT" = 1 ] || return 1
     # pavucontrol is not padding: it is what the panel volume plugin runs for
     # "Audio mixer", and it is the only per-application volume control in the
     # guest. pulseaudio-utils is pactl, which is the only way to ask this setup
@@ -1618,7 +1847,7 @@ setup_ssh() {
     # An install cut short leaves dpkg mid-transaction, and every apt-get
     # after it refuses until that is finished — the same repair the desktop
     # phase runs, and a no-op when there is nothing to finish.
-    repair_dpkg
+    repair_install
     # The package lists are whatever the guest was built with, and on a guest
     # built a while ago they name versions the mirror has since replaced: an
     # install off them fails on 404s. Not fatal, like every update here — a
@@ -1645,8 +1874,10 @@ setup_ssh() {
   return 0
 }
 
-state installing-desktop 93 ssh
-setup_ssh || note "ssh: phase failed, continuing"
+if [ "$APT" = 1 ]; then
+  state installing-desktop 93 ssh
+  setup_ssh || note "ssh: phase failed, continuing"
+fi
 
 # Guarded on the selection AND the binaries, not on a stamp: the chooser can
 # come back with a browser ticked that the stamped pass was never asked for,
@@ -1659,7 +1890,7 @@ browsers_pending() {
 }
 
 BROWSERS_RAN=
-if browsers_pending; then
+if [ "$APT" = 1 ] && browsers_pending; then
   # A failure leaves STEP naming the browser it was on, for the error screen.
   install_browsers || fail install-browsers
   step_end
@@ -1672,7 +1903,7 @@ browser_wrappers || fail configure-browsers
 # Re-tuned whenever an install pass just ran, not only on the first pass: the
 # tuning is per-browser (Firefox's AutoConfig only lands when Firefox exists)
 # and the default-browser pick depends on what is installed NOW.
-if [ ! -f .stamp-browser-tune ] || [ -n "$BROWSERS_RAN" ]; then
+if [ ! -f .stamp-browser-tune ] || [ -n "$BROWSERS_RAN" ] || [ "$APT" = 0 ]; then
   state installing-desktop 96 configure-browsers
   tune_browsers || fail configure-browsers
   touch .stamp-browser-tune
@@ -1774,7 +2005,7 @@ EOF
   # Installed from HERE and not only from the desktop apt line, because that
   # phase is stamped: no guest that already exists would ever get it there.
   # Guarded on the loader file so a settled guest costs no network round trip.
-  if ! ls rootfs/usr/lib/*/gdk-pixbuf-2.0/*/loaders/libpixbufloader-svg.so        >/dev/null 2>&1; then
+  if [ "$APT" = 1 ] && ! ls rootfs/usr/lib/*/gdk-pixbuf-2.0/*/loaders/libpixbufloader-svg.so        >/dev/null 2>&1; then
     guest_or_note "share-icons"       "apt-get install -y --no-install-recommends librsvg2-common" || true
   fi
   if [ "${LINUX_SHARED_OFFERED:-1}" = 0 ]; then
@@ -1855,7 +2086,18 @@ setup_dock() {
     DOCK_IDS="$DOCK_IDS dex-intellij"
   fi
   note "dock: launchers ->${DOCK_IDS:- none}"
-  [ -n "$DOCK_IDS" ] || return 0
+  # No app of ours here is not yet nothing to do: a launcher an app that has
+  # gone left on the dock or the desktop still has to come off (dock.py). Only
+  # a guest that has none of ours anywhere stops here. Each place on its own: a
+  # pattern with no match stays as typed, so one ls over all three fails as
+  # soon as any one of them is empty.
+  if [ -z "$DOCK_IDS" ]; then
+    for _f in rootfs/$LAUNCHERS/dex-*.desktop rootfs/root/Desktop/dex-*.desktop \
+              rootfs/root/.config/xfce4/panel/launcher-*/dex-*.desktop; do
+      [ -e "$_f" ] && break
+    done
+    [ -e "$_f" ] || return 0
+  fi
 
   # The panel edit needs a real XML parser. Regex on xfconf's config is how you
   # hand someone an empty panel, and python3 is a rounding error next to the
@@ -1863,7 +2105,7 @@ setup_dock() {
   # without ElementTree, so the edit would have failed silently (measured).
   # Asked of dpkg's status file first: python3 is in every guest by now, and an
   # apt-get with nothing to do still loads the package cache through proot.
-  pkg_ok python3 || run_guest "apt-get install -y --no-install-recommends python3" || true
+  [ "$APT" = 0 ] || pkg_ok python3 || run_guest "apt-get install -y --no-install-recommends python3" || true
   [ -x rootfs/usr/bin/python3 ] || return 0
 
   cat > rootfs/usr/local/share/openandroiddex/dock.py <<'PYEOF'
@@ -1874,8 +2116,11 @@ sets, and getting one of them wrong hands the user a broken desktop. So this
 starts from whatever config already exists -- theirs, or the distro default --
 and only ADDS: a launcher plugin per app, appended to the first panel's
 plugin-ids, plus the launcher item files the panel resolves those against.
+What it takes away is only its own: the launchers it made for an app that has
+gone since.
 """
 import os
+import shutil
 import sys
 import xml.etree.ElementTree as ET
 
@@ -1888,6 +2133,32 @@ import xml.etree.ElementTree as ET
 USER = "/root/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml"
 SYSTEM = "/etc/xdg/xfce4/panel/default.xml"
 APPS = "/usr/local/share/openandroiddex/launchers"
+DESKTOP = "/root/Desktop"
+PANEL_DIR = "/root/.config/xfce4/panel"
+
+# Our launchers, and the file each one's app is: setup_dock's own tests, asked
+# again here because this also runs at every session start, and an app can be
+# taken out inside Linux between two setup runs. An app that is gone keeps no
+# launcher of ours -- not its template, not its desktop icon, not its place on
+# the dock. They used to stay: after GIMP was taken out, the dock and the
+# desktop both went on showing a GIMP that no longer started (S25, 2026-12-14).
+# The brace is indented on purpose: setup_dock, which writes this, ends at the
+# first line that is only a brace, and the tests cut setup_dock out by that.
+OURS = {
+    "dex-firefox": "/usr/bin/firefox",
+    "dex-chromium": "/usr/bin/chromium",
+    "dex-code": "/opt/vscode/bin/code",
+    "dex-gimp": "/usr/bin/gimp",
+    "dex-intellij": "/opt/intellij/bin/idea.sh",
+    }
+gone = set(i for i, app in OURS.items() if not os.access(app, os.X_OK))
+for i in sorted(gone):
+    for f in (os.path.join(APPS, i + ".desktop"),
+              os.path.join(DESKTOP, i + ".desktop")):
+        try:
+            os.remove(f)
+        except OSError:
+            pass
 
 # Whatever is in the launcher directory, which is only ever the apps that
 # actually installed. No argument list to keep in step with it.
@@ -1896,12 +2167,13 @@ try:
                  if f.endswith(".desktop"))
 except OSError:
     ids = []
-if not ids:
+if not ids and not gone:
     sys.exit(0)
 
 src = USER if os.path.exists(USER) else SYSTEM
 if not os.path.exists(src):
-    sys.exit("no panel config to extend")
+    # Nothing to take off a panel that was never written either.
+    sys.exit("no panel config to extend" if ids else 0)
 
 tree = ET.parse(src)
 root = tree.getroot()
@@ -1909,7 +2181,42 @@ root = tree.getroot()
 panels = root.find("./property[@name='panels']")
 plugins = root.find("./property[@name='plugins']")
 if panels is None or plugins is None:
-    sys.exit("panel config has no panels/plugins section")
+    sys.exit("panel config has no panels/plugins section" if ids else 0)
+
+# A launcher of ours whose app is gone, off every panel: its number out of the
+# panel's plugin-ids, its plugin entry, and the folder the panel keeps its copy
+# of the .desktop in. Only a launcher holding exactly one item, one of ours, is
+# touched; a launcher the user made or added to is left as it is.
+removed = 0
+for child in list(plugins):
+    name = child.get("name", "")
+    if not name.startswith("plugin-") or child.get("value") != "launcher":
+        continue
+    items = [os.path.basename(v.get("value", ""))
+             for v in child.findall("./property[@name='items']/value")]
+    if len(items) != 1 or not items[0].endswith(".desktop") \
+            or items[0][:-len(".desktop")] not in gone:
+        continue
+    num = name.split("-", 1)[1]
+    plugins.remove(child)
+    for each in panels:
+        pids = each.find("./property[@name='plugin-ids']")
+        if pids is None:
+            continue
+        for v in list(pids):
+            if v.get("value") == num:
+                pids.remove(v)
+    shutil.rmtree(os.path.join(PANEL_DIR, "launcher-" + num), ignore_errors=True)
+    removed += 1
+
+if not ids:
+    # No app of ours left to add, so no dock of ours to place either: what came
+    # off is the whole of this pass.
+    if removed:
+        os.makedirs(os.path.dirname(USER), exist_ok=True)
+        tree.write(USER, encoding="UTF-8", xml_declaration=True)
+        print("took %d launcher(s) of apps that are gone off the panel" % removed)
+    sys.exit(0)
 
 kind = {}
 for child in plugins:
@@ -2149,7 +2456,7 @@ for app in ids:
     at += 1
     added += 1
 
-if not added and not moved:
+if not added and not moved and not removed:
     sys.exit(0)
 
 os.makedirs(os.path.dirname(USER), exist_ok=True)
@@ -2164,6 +2471,8 @@ if moved:
           % (panel.get("name"), _snap, _len))
 if added:
     print("added %d launcher(s) to %s" % (added, panel.get("name")))
+if removed:
+    print("took %d launcher(s) of apps that are gone off the panel" % removed)
 PYEOF
 
   # Run it here too, for the case where no session is up — but linux-rt.sh is
@@ -2291,14 +2600,20 @@ state installing-desktop 98 vscode-url-handler
 setup_vscode_urls || note "vscode-url-handler: phase failed, continuing"
 
 # -- phase: IntelliJ IDEA --------------------------------------------------
-# Community Edition, from JetBrains' official tarball — the same shape as the
-# VS Code phase, for stronger reasons: JetBrains publishes no .deb at all
-# (their Linux channels are snap and Toolbox, neither of which can exist in
-# here), and the tarball bundles its own JetBrains Runtime, so no Java has to
-# be installed for it. The data-services URL is JetBrains' documented "latest
-# release" redirect, the same role update.code.visualstudio.com plays for VS
-# Code. A JVM needs no sandbox flags, so unlike the Electron apps there is no
-# dex- wrapper: the stock idea.sh is the launcher everywhere.
+# From JetBrains' official tarball — the same shape as the VS Code phase, for
+# stronger reasons: JetBrains publishes no .deb at all (their Linux channels
+# are snap and Toolbox, neither of which can exist in here), and the tarball
+# bundles its own JetBrains Runtime, so no Java has to be installed for it.
+# The data-services URL is JetBrains' documented "latest release" redirect,
+# the same role update.code.visualstudio.com plays for VS Code. A JVM needs no
+# sandbox flags, so unlike the Electron apps there is no dex- wrapper: the
+# stock idea.sh is the launcher everywhere.
+#
+# Product code IIU, not IIC. Since 2025.3 there is one IntelliJ IDEA, whose
+# free features need no account and no activation, and Community Edition is
+# no longer built. IIC stopped at 2025.3, a build of that same one product, so
+# every install got a build that never moved on: still 2025.3 a year later,
+# when IIU gave 2026.3.1 (found 2026-12-13).
 #
 # The X/AWT libraries are listed by hand because --no-install-recommends
 # strips them from everything else and the bundled JBR dlopens them at
@@ -2310,9 +2625,50 @@ setup_vscode_urls || note "vscode-url-handler: phase failed, continuing"
 #
 # Unstamped and guarded on the binary, like setup_git. Non-fatal like
 # Chromium — a guest without IDEA is still a working guest.
+#
+# The menu entry takes its name and window class from the build's own
+# product-info.json: the name, and the class its Linux launcher gives every
+# window. Both changed when Community Edition ended, and the old fixed
+# jetbrains-idea-ce matched no window of the build IIC was handing out
+# (jetbrains-idea), so the apps list could not tell an IntelliJ window was
+# IntelliJ's: on the PC the window opened with no icon, apart from IntelliJ's
+# app. Written on every pass, so an entry from before is put right too. Each
+# value is cut down to the characters such names are made of; the fallbacks
+# are what 2025.3 says.
+#
+# The icon is the PNG the tarball ships beside idea.svg (2026.3.1 has both).
+# The apps list on the phone draws an icon given as a path only when it is a
+# PNG, and the PC gets its icons from that list, so with the SVG IntelliJ had
+# no icon anywhere but the XFCE menu (audit, 2026-12-13). The SVG stays the
+# answer for a build that has no PNG.
+intellij_desktop() {
+  _ij_info=rootfs/opt/intellij/product-info.json
+  _ij_name=$(sed -n 's/^  "name": "\([A-Za-z0-9 ._()+-]*\)",*$/\1/p' "$_ij_info" 2>/dev/null | head -n 1)
+  _ij_class=$(sed -n 's/^ *"startupWmClass": "\([A-Za-z0-9._-]*\)",*$/\1/p' "$_ij_info" 2>/dev/null | head -n 1)
+  _ij_icon=/opt/intellij/bin/idea.svg
+  [ -f rootfs/opt/intellij/bin/idea.png ] && _ij_icon=/opt/intellij/bin/idea.png
+  mkdir -p rootfs/usr/local/share/applications || return 1
+  cat > rootfs/usr/local/share/applications/intellij.desktop <<EOF || return 1
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=${_ij_name:-IntelliJ IDEA}
+GenericName=Java IDE
+Comment=Capable and Ergonomic IDE for JVM
+Icon=$_ij_icon
+Exec=/opt/intellij/bin/idea.sh %f
+Terminal=false
+StartupNotify=true
+StartupWMClass=${_ij_class:-jetbrains-idea}
+Categories=Development;IDE;
+EOF
+  note "intellij: menu entry ${_ij_name:-IntelliJ IDEA}, window class ${_ij_class:-jetbrains-idea}, icon $_ij_icon"
+}
+
 setup_intellij() {
   if [ -x rootfs/opt/intellij/bin/idea.sh ]; then
     note "intellij: already installed"
+    intellij_desktop || note "intellij: menu entry not written"
     return 0
   fi
   case "$(uname -m)" in
@@ -2325,9 +2681,9 @@ setup_intellij() {
     curl ca-certificates fontconfig libfreetype6 libxext6 libxrender1 \
     libxtst6 libxi6)" || return 1
 
-  note "intellij: downloading (about 1 GB)"
+  note "intellij: downloading (about 1.8 GB)"
   fetch_tarball intellij 98 intellij \
-    "https://data.services.jetbrains.com/products/download?code=IIC&platform=$IJ_PLATFORM&type=release" \
+    "https://data.services.jetbrains.com/products/download?code=IIU&platform=$IJ_PLATFORM&type=release" \
     intellij.tar.gz || return 1
 
   note "intellij: extracting"
@@ -2338,21 +2694,7 @@ setup_intellij() {
     return 1
   fi
 
-  mkdir -p rootfs/usr/local/share/applications || return 1
-  cat > rootfs/usr/local/share/applications/intellij.desktop <<'EOF' || return 1
-[Desktop Entry]
-Version=1.0
-Type=Application
-Name=IntelliJ IDEA Community
-GenericName=Java IDE
-Comment=Capable and Ergonomic IDE for JVM
-Icon=/opt/intellij/bin/idea.svg
-Exec=/opt/intellij/bin/idea.sh %f
-Terminal=false
-StartupNotify=true
-StartupWMClass=jetbrains-idea-ce
-Categories=Development;IDE;
-EOF
+  intellij_desktop || return 1
   note "intellij: installed"
   return 0
 }
@@ -2505,9 +2847,9 @@ setup_theme() {
   # the only other thing that installs it and it returns early, before doing
   # so, on a guest whose chooser asked for no apps at all. Such a guest is
   # `ready` with no python3 and would never get the theme.py pass below.
-  if [ ! -d rootfs/usr/share/themes/Arc-Dark ] \
+  if [ "$APT" = 1 ] && { [ ! -d rootfs/usr/share/themes/Arc-Dark ] \
      || [ ! -f rootfs/usr/share/fonts/opentype/cantarell/Cantarell-Regular.otf ] \
-     || [ ! -x rootfs/usr/bin/python3 ]; then
+     || [ ! -x rootfs/usr/bin/python3 ]; }; then
     guest_or_note "theme-pkgs" "apt-get install -y --no-install-recommends \
       arc-theme adwaita-icon-theme gtk-update-icon-cache fonts-cantarell \
       librsvg2-common python3" || true
@@ -2913,6 +3255,46 @@ PYEOF
 
 state installing-desktop 99 theme
 setup_theme || true
+
+# apk and XBPS have no APT post-install hook. Refresh an already-running
+# desktop's menu after Add apps so new entries also use the apps process.
+if [ "$APT" = 0 ] && [ -x rootfs/usr/local/bin/oadx-apps-menu ]; then
+  run_guest '/usr/local/bin/oadx-apps-menu --menu-only' || note "menu: refresh on next launch"
+fi
+
+# The ticked apps this run finished without. Most app phases note a failure
+# and carry on, since a guest without GIMP is still a working guest, so `ready`
+# says nothing about the apps, and the echo below claims every ticked one. An
+# IntelliJ whose download failed was then ticked, missing and never tried
+# again: the app saw a selection that matched what was built, and Add apps
+# had nothing to install (audit, 2026-12-13). So each ticked app still missing
+# here is counted in .missing-<id>, the runs in a row that finished without
+# it. Linux.needsProvision runs setup again while one is under three, the home
+# screen says the app did not install, and Install in Add apps clears the
+# count to ask again. The paths are Linux.GUEST_APPS', and -e follows a link
+# the way Java's File.exists does, so both sides agree on what is there.
+app_path() { # id
+  case "$1" in
+    firefox) echo usr/bin/firefox ;;
+    chromium) echo usr/bin/chromium ;;
+    code) echo opt/vscode/bin/code ;;
+    git) echo usr/bin/git ;;
+    nodejs) echo usr/bin/node ;;
+    gimp) echo usr/bin/gimp ;;
+    intellij) echo opt/intellij/bin/idea.sh ;;
+  esac
+}
+for _id in firefox chromium code git nodejs gimp intellij; do
+  if ! wants "$_id" || [ -e "rootfs/$(app_path "$_id")" ]; then
+    rm -f ".missing-$_id"
+    continue
+  fi
+  _n=$(cat ".missing-$_id" 2>/dev/null)
+  case "$_n" in ''|*[!0-9]*) _n=0 ;; esac
+  _n=$((_n + 1))
+  echo "$_n" > ".missing-$_id"
+  note "$_id: ticked but not installed, runs in a row without it: $_n"
+done
 
 # The selection this guest was built from, echoed back VERBATIM:
 # Linux.needsProvision compares it byte-for-byte against the stored tick list,

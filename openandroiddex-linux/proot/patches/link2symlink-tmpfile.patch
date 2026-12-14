@@ -1,0 +1,23 @@
+--- a/src/extension/link2symlink/link2symlink.c
++++ b/src/extension/link2symlink/link2symlink.c
+@@ -8 +8,2 @@
+-#include <limits.h>    /* PATH_MAX, */
++#include <limits.h>    /* PATH_MAX, */
++#include <fcntl.h>     /* O_TMPFILE, O_EXCL */
+@@ -573 +574,15 @@
+-		switch (get_sysnum(tracee, ORIGINAL)) {
++		word_t sysnum = get_sysnum(tracee, ORIGINAL);
++		switch (sysnum) {
++		case PR_open:
++		case PR_openat: {
++			/* A linkable O_TMPFILE has no backing name for our
++			 * hard-link emulation. Let callers use their fallback
++			 * before writing. O_EXCL forbids linking, so anonymous
++			 * scratch files with that flag can still work. */
++			int flags = peek_reg(tracee, ORIGINAL,
++					sysnum == PR_open ? SYSARG_2 : SYSARG_3);
++			if (data1 >= 0 && (flags & (O_TMPFILE | O_EXCL)) == O_TMPFILE
++			    && ((flags & O_ACCMODE) == O_RDWR || (flags & O_ACCMODE) == O_WRONLY))
++				return -EOPNOTSUPP;
++			break;
++		}

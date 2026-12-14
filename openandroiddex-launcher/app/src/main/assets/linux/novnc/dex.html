@@ -7,6 +7,22 @@
 <meta name="theme-color" content="#0a0c10">
 <title>Linux</title>
 <link rel="stylesheet" href="dex.css">
+<!--
+  No H.264 question for noVNC. From 1.6 on, noVNC asks the browser, as its
+  modules load, whether WebCodecs can decode H.264 (a test decode, in
+  core/util/browser.js), and no module of it runs, this page's own dex.js
+  included, until the answer comes. Android's WebView can leave the question
+  open: on the S25, Android 17, while a WhatsApp call was on, the test decode
+  never finished, and the window sat on Starting Linux desktop over a desktop
+  that was up (Alpine with noVNC 1.6.0, 2026-12-14). Void's noVNC 1.7.0 and
+  Debian 13's 1.6.0 ask the same. The desktop never sends H.264 (TigerVNC's
+  server has no H.264 encoder), so the page takes the question away: with no
+  VideoDecoder, noVNC answers no at once. A plain script, so it runs before
+  every module.
+-->
+<script>
+try { delete window.VideoDecoder; } catch (e) { /* noVNC asks as before */ }
+</script>
 </head>
 <!--
   The Linux window's viewer.

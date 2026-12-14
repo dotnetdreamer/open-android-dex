@@ -79,6 +79,12 @@ if [ -n "$SHARED" ]; then
     SHARED_BIND="-b $SHARED:/root/Desktop/LinuxOnDeX"
   fi
 fi
+# The desktop's empty PCI bus, for the reason it has one: see linux-rt.sh.
+# Chromium's GPU process dies at its start without it, wherever the guest has
+# libpci.
+PCI_BIND=
+mkdir -p "$ROOT/pci/devices" 2>/dev/null
+[ -d "$ROOT/pci/devices" ] && PCI_BIND="-b $ROOT/pci:/sys/bus/pci"
 
 # How Chromium draws, the same file linux-rt.sh writes and for the same reasons
 # (see it there): a window of its own may be the only way someone runs Chromium,
@@ -96,6 +102,15 @@ if [ "$OADX_GPU" = turnip ] && [ "$MESA_LOADER_DRIVER_OVERRIDE" = zink ]; then
   CHROMIUM_FLAGS="$CHROMIUM_FLAGS --use-angle=vulkan --enable-features=Vulkan"
 fi
 GPUEOF
+fi
+# The Vulkan loader in Chromium's own folder, where ANGLE looks for it, as
+# linux-rt.sh links it and for the same reason (see it there): without it, Void's
+# Chromium draws everything in software.
+CHR=$ROOT/rootfs/usr/lib/chromium
+if [ -f "$CHR/libGLESv2.so" ] && [ -e "$CHR/../libvulkan.so.1" ] \
+   && [ ! -e "$CHR/libvulkan.so.1" ] && [ ! -L "$CHR/libvulkan.so.1" ]; then
+  ln -s ../libvulkan.so.1 "$CHR/libvulkan.so.1" 2>/dev/null \
+    && echo "chromium: Vulkan loader linked into /usr/lib/chromium"
 fi
 
 # The guest side, as one single-quoted string. NO APOSTROPHES ANYWHERE IN IT,
@@ -195,7 +210,7 @@ export DBUS_SESSION_BUS_ADDRESS=unix:abstract=dex-win-bus \
   MOZ_DISABLE_CONTENT_SANDBOX=1 MOZ_DISABLE_GMP_SANDBOX=1 \
   MOZ_DISABLE_RDD_SANDBOX=1 MOZ_DISABLE_SOCKET_PROCESS_SANDBOX=1 \
   MOZ_DISABLE_UTILITY_SANDBOX=1 MOZ_DISABLE_GPU_SANDBOX=1 \
-  MOZ_CRASHREPORTER_DISABLE=1 MOZ_ENABLE_WAYLAND=0
+  MOZ_CRASHREPORTER_DISABLE=1 MOZ_ENABLE_WAYLAND=0 MOZ_SHM_NO_SEALS=1
 # The first app waits for the sound server, a few seconds at most: a browser
 # picks its audio output once, at start, and one that found no server then
 # stays silent until it is restarted.
@@ -243,7 +258,7 @@ SESSION=$(echo "$SESSION" | sed -e "s/GEOMETRY/$GEO/" -e "s/DPIVALUE/$DPI/")
 exec 3<&0
 "$PROOT" -0 --link2symlink --kill-on-exit -r "$ROOT/rootfs" \
   -b /dev -b /proc -b /sys -b "$ROOT/tmp:/tmp" -b "$ROOT/shm:/dev/shm" \
-  $STORAGE_BIND $SHARED_BIND \
+  $STORAGE_BIND $SHARED_BIND $PCI_BIND \
   -w /root /usr/bin/env -i HOME=/root TERM=xterm-256color \
   PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
   XDG_CONFIG_DIRS=/usr/local/etc/xdg:/etc/xdg \

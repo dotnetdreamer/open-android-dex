@@ -22,9 +22,9 @@ lines() { wc -l | tr -d ' '; }
 
 if /system/bin/sh -n "$S"; then check "the whole script parses" ok ok; else check "the whole script parses" no ok; fi
 
-FUNCS="state ticker_stop step_begin step_end step_progress fsize apt_in fetch_tarball extract_tarball
-  drop_half_tree dpkg_dirty repair_if_dirty redo_clean drop_unwanted guest_or_note vscode_settled
-  pkg_ok novnc_files"
+FUNCS="state ticker_stop step_begin step_end step_progress fsize mb room_for_tarball apt_in fetch_tarball
+  extract_tarball drop_half_tree dpkg_dirty repair_install repair_if_dirty redo_clean drop_unwanted guest_or_note
+  vscode_settled pkg_ok novnc_files"
 : > funcs.sh
 for f in $FUNCS; do
   check "linux-setup.sh still has $f()" "$(grep -c "^$f() {" "$S")" 1
@@ -185,6 +185,18 @@ printf 'Package: a\nStatus: install ok installed\n' > rootfs/var/lib/dpkg/status
 repair_if_dirty
 check "repair: nothing to repair, nothing run" "$(cat dpkg.calls 2>/dev/null)" ""
 
+EXTRACTED_NOW=1
+repair_install
+check "fresh base: clean dpkg skips the apt repair" "$(cat dpkg.calls 2>/dev/null)" ""
+: > rootfs/var/lib/dpkg/updates/0001
+repair_install
+check "fresh base: interrupted optional package is repaired" "$(cat dpkg.calls)" "repair"
+rm -f dpkg.calls rootfs/var/lib/dpkg/updates/0001
+EXTRACTED_NOW=0
+repair_install
+check "retry: keep the full recovery path even with an empty journal" "$(cat dpkg.calls)" "repair"
+rm -f dpkg.calls
+
 # -- Restart's clean-up, and what an unwanted app left -----------------------
 mkdir -p rootfs/var/cache/apt/archives/partial rootfs/opt/.vscode-new
 : > tmp/vscode.tar.gz; : > tmp/vscode.tar.gz.url; : > tmp/vscode.tar.gz.size; : > .vscode-attempts
@@ -237,6 +249,20 @@ rm -f tmp/intellij.tar.gz
 # Only a path after a space is the guest's: this directory's own path has a
 # /tmp/ in it too (/data/local/tmp/...), which must stay as it is.
 G=$ROOT/guest; mkdir -p "$G/opt" "$G/tmp"
+# extract_tarball runs under the guest's GNU tar. Android 11/12 toybox
+# lacks --strip-components, so emulate that one option on the test fixture.
+if ! tar --help 2>&1 | grep -q strip-components; then
+  mkdir -p "$G/bin"
+  cat > "$G/bin/tar" <<'EOF'
+#!/system/bin/sh
+[ "$5" = "--strip-components=1" ] || exec /system/bin/tar "$@"
+[ "$1" = -xzf ] && [ "$3" = -C ] || exit 1
+/system/bin/tar -xzf "$2" -C "$4" || exit 1
+mv "$4"/VSCode-linux-arm64/* "$4/" && rmdir "$4"/VSCode-linux-arm64
+EOF
+  chmod +x "$G/bin/tar"
+  export PATH="$G/bin:$PATH"
+fi
 run_guest() { /system/bin/sh -c "$(printf '%s' "$1" | sed "s# /opt/# $G/opt/#g; s# /tmp/# $G/tmp/#g")"; }
 mkdir -p mk/VSCode-linux-arm64/bin
 echo new > mk/VSCode-linux-arm64/bin/code; chmod 755 mk/VSCode-linux-arm64/bin/code
@@ -270,15 +296,27 @@ fake_curl() {
 }
 run_guest() { fake_curl "$1"; }
 step_begin() { STEP=$1; }
+# The waits between tries are the script's, not this test's to sit through: a
+# minute in all for the four tries below.
+sleep() { :; }
 fetch() { rm -f "$ROOT/calls"; fetch_tarball code 98 vscode https://latest vscode.tar.gz && echo ok || echo failed; }
 calls() { tr '\n' '|' 2>/dev/null < "$ROOT/calls"; }
 U1=https://cdn/v1.tar.gz U2=https://cdn/v2.tar.gz
 
 rm -f "$DST"*; truncate -s 524288000 "$DST"; echo "$U1" > "$DST.url"
 HEAD="$U1 600000000" RESUME_RC=28 RESUME_HTTP=000 SIZE=600000000
+_n0=$(grep -c 'vscode-download: try [123] stopped (curl 28) at 524288000 bytes - trying again' "$T/notes" 2>/dev/null)
 r=$(fetch)
-check "fetch: a timeout keeps all of a 500 MB partial for the next attempt" \
-  "$r|$(fsize "$DST")|$(calls)" "failed|524288000|resume $U1 at 524288000|"
+check "fetch: a timeout is tried four times, each from all of a 500 MB partial, which is kept" \
+  "$r|$(fsize "$DST")|$(calls)" \
+  "failed|524288000|resume $U1 at 524288000|resume $U1 at 524288000|resume $U1 at 524288000|resume $U1 at 524288000|"
+check "...with a note after each of the first three" \
+  "$(( $(grep -c 'vscode-download: try [123] stopped (curl 28) at 524288000 bytes - trying again' "$T/notes") - ${_n0:-0} ))" 3
+rm -f "$DST"*; truncate -s 300 "$DST"; echo "$U1" > "$DST.url"
+HEAD="$U1 600" RESUME_RC=22 RESUME_HTTP=403 SIZE=600
+r=$(fetch)
+check "fetch: a refusal (403) is not asked again, and the partial is kept" \
+  "$r|$(fsize "$DST")|$(calls)" "failed|300|resume $U1 at 300|"
 rm -f "$DST"*; truncate -s 700 "$DST"; echo "$U1" > "$DST.url"
 HEAD="$U1 600" RESUME_RC=22 RESUME_HTTP=416 SIZE=600
 r=$(fetch)
@@ -306,6 +344,105 @@ rm -f "$DST"*; truncate -s 600 "$DST"; echo "$U1" > "$DST.url"
 HEAD="$U1 600" RESUME_RC=28 SIZE=600
 r=$(fetch)
 check "fetch: already whole, nothing fetched" "$r|$(calls)" "ok|"
+unset -f sleep
+
+# -- the dock: dock.py also runs for the launchers of apps that are gone -----
+# With no app of ours left in, setup_dock used to stop before dock.py, so what
+# an app taken out inside Linux left on the dock and the desktop stayed there
+# (S25, 2026-12-14). dock.py itself is test/linux-dock-test.mjs's.
+check "linux-setup.sh still has dock_entry() and setup_dock()" \
+  "$(grep -c '^dock_entry() {' "$S")|$(grep -c '^setup_dock() {' "$S")" "1|1"
+{
+  grep '^LAUNCHERS=' "$S"
+  sed -n '/^dock_entry() {/,/^}/p; /^setup_dock() {/,/^}/p' "$S"
+} > "$T/dock-funcs.sh"
+. "$T/dock-funcs.sh"
+run_guest() { echo "$1" >> "$T/dock-guest"; }
+APT=0
+dock_case() { # dir, then what the guest holds: app:<path> or file:<path>
+  _d=$T/dock-$1; shift
+  rm -rf "$_d" "$T/dock-guest"; mkdir -p "$_d/rootfs/usr/bin"; cd "$_d" || return 1
+  printf '#!/bin/sh\n' > rootfs/usr/bin/python3; chmod 755 rootfs/usr/bin/python3
+  for _x in "$@"; do
+    mkdir -p "rootfs/$(dirname "${_x#*:}")"
+    case $_x in
+      app:*) printf '#!/bin/sh\n' > "rootfs/${_x#app:}"; chmod 755 "rootfs/${_x#app:}" ;;
+      file:*) : > "rootfs/${_x#file:}" ;;
+    esac
+  done
+  setup_dock; _rc=$?
+  _ran=$(grep -c 'dock\.py' "$T/dock-guest" 2>/dev/null)
+  echo "$_rc|${_ran:-0}"
+}
+check "setup_dock: nothing of ours in the guest, no dock.py" "$(dock_case none)" "0|0"
+check "setup_dock: only the user's own desktop icon, no dock.py" \
+  "$(dock_case user file:root/Desktop/notes.desktop)" "0|0"
+check "setup_dock: no app of ours, a dock launcher left behind, dock.py runs" \
+  "$(dock_case panel file:root/.config/xfce4/panel/launcher-26/dex-gimp.desktop)" "0|1"
+check "setup_dock: no app of ours, only a desktop icon left behind, dock.py runs" \
+  "$(dock_case icon file:root/Desktop/dex-gimp.desktop)" "0|1"
+check "setup_dock: no app of ours, only a template left behind, dock.py runs" \
+  "$(dock_case template file:usr/local/share/openandroiddex/launchers/dex-gimp.desktop)" "0|1"
+check "setup_dock: Firefox in, dock.py runs" "$(dock_case firefox app:usr/bin/firefox)" "0|1"
+check "...with a template and a desktop icon for Firefox and nothing else" \
+  "$(cd "$T/dock-firefox/rootfs" && ls usr/local/share/openandroiddex/launchers | tr '\n' ' ')|$(cd "$T/dock-firefox/rootfs" && ls root/Desktop | tr '\n' ' ')" \
+  "dex-firefox.desktop |dex-firefox.desktop "
+cd "$T" || exit 1
+rm -rf "$T"/dock-*
+
+# -- "the web browser", whatever is installed ---------------------------------
+# The dock's Web Browser button asks XFCE for "the web browser": helpers.rc
+# names a helper, the helper a command. With no app ticked there is no browser,
+# and that command was Firefox's wrapper anyway: nothing opened and nothing
+# said why (Alpine on the S25, 2026-12-14). What each case runs is what XFCE
+# would: the first command of the helper helpers.rc names, the guest's paths
+# under the case's own rootfs, every program a stand-in that says its name.
+check "linux-setup.sh still has browser_wrappers() and tune_browsers()" \
+  "$(grep -c '^browser_wrappers() {' "$S")|$(grep -c '^tune_browsers() {' "$S")" "1|1"
+# Cut by awk, not sed: tune_browsers writes a JSON file whose last line is a
+# lone brace, which a cut to the first such line would end the function on.
+for _f in browser_wrappers tune_browsers; do
+  awk -v f="$_f() {" '
+    $0 == f { on = 1 }
+    !on { next }
+    { print }
+    hd && $0 == "EOF" { hd = 0; next }
+    !hd && /<<.?EOF/ { hd = 1; next }
+    !hd && $0 == "}" { on = 0 }' "$S"
+done > "$T/browser-funcs.sh"
+. "$T/browser-funcs.sh"
+run_guest() { :; }
+APT=0
+browser_case() { # dir, then the browsers in: firefox, chromium
+  _d=$T/browser-$1; shift
+  rm -rf "$_d"; mkdir -p "$_d/rootfs/usr/bin" "$_d/stub"; cd "$_d" || return 1
+  for _b in "$@"; do
+    printf '#!/system/bin/sh\necho %s\n' "$_b" > "rootfs/usr/bin/$_b"
+    chmod 755 "rootfs/usr/bin/$_b"
+  done
+  printf '#!/system/bin/sh\necho window\nprintf "%%s\\n" "$@" > %s/window\n' "$_d" > stub/xfce4-terminal
+  chmod 755 stub/xfce4-terminal
+  { browser_wrappers && tune_browsers; } > /dev/null 2>&1 || { echo "setup failed"; return; }
+  for _s in rootfs/usr/local/bin/*; do
+    sed "1s|^#!/bin/sh|#!/system/bin/sh|; s|/usr/|$_d/rootfs/usr/|g" "$_s" > "$_s.t" &&
+      mv "$_s.t" "$_s" && chmod 755 "$_s"
+  done
+  _h=$(sed -n 's/^WebBrowser=//p' rootfs/root/.config/xfce4/helpers.rc)
+  _c=$(sed -n 's/^X-XFCE-Commands=//p' "rootfs/usr/share/xfce4/helpers/$_h.desktop" | cut -d';' -f1)
+  _out=$(PATH=$_d/stub:$PATH "$_d/rootfs$_c" 2>/dev/null); _rc=$?
+  echo "$_out|$_rc"
+}
+check "the web browser with no browser in: a window says so" "$(browser_case none)" "window|0"
+check "...that there is none, and to tap Add apps" \
+  "$(grep -c 'No web browser is installed' "$T/browser-none/window" 2>/dev/null)|$(grep -c 'tap Add apps' "$T/browser-none/window" 2>/dev/null)" "1|1"
+check "the web browser with Chromium in: Chromium" "$(browser_case chromium chromium)" "chromium|0"
+check "the web browser with Firefox in: Firefox" "$(browser_case firefox firefox)" "firefox|0"
+check "the web browser with both in: Chromium" "$(browser_case both firefox chromium)" "chromium|0"
+check "XFCE offers Firefox and Chromium by name only while each is in" \
+  "$(cd "$T/browser-none/rootfs/usr/share/xfce4/helpers" && sed -n 's/^X-XFCE-Binaries=//p' dex-firefox.desktop dex-chromium.desktop | tr '\n' ' ')" \
+  "firefox; chromium; "
+cd "$T" || exit 1
+rm -rf "$T"/browser-*
 
 # -- one run is one process group (the real re-exec block) ------------------
 cd "$T" || exit 1
@@ -316,11 +453,18 @@ cd "$T" || exit 1
   echo 'sleep 300'
 } > t2.sh
 check "the re-exec block is in the script" "$(grep -c LINUX_SETUP_SETSID t2.sh)" 3
+case "$(getprop ro.product.cpu.abi)" in
+  armeabi-v7a) LINUX_KERNEL=$(uname -r); export LINUX_KERNEL ;;
+esac
 /system/bin/sh t2.sh & bg=$!
 sleep 1
 me=$(cat t2.pid 2>/dev/null)
-check "setsid execs in place: the pid the app waits on is the script's" "$me" "$bg"
-check "...and leads its own process group" "$(ps -o PGID= -p "$me" 2>/dev/null | tr -d ' ')" "$me"
+if [ -n "$LINUX_KERNEL" ] && [ "$bg" != "$me" ]; then
+  check "setsid -w waits on its session leader" "$(ps -o PPID= -p "$me" | tr -d '[:space:]')" "$bg"
+else
+  check "setsid execs in place: the pid the app waits on is the script's" "$me" "$bg"
+fi
+check "...and leads its own process group" "$(ps -o PGID= -p "$me" 2>/dev/null | tr -d '[:space:]')" "$me"
 before=$(ps -A -o PGID=,PID= | while read g p; do [ "$g" = "$me" ] && echo "$p"; done | lines)
 check "the group holds the script and what it started" "$([ "$before" -ge 3 ] && echo yes || echo "no ($before)")" yes
 /system/bin/kill -9 -"$me"

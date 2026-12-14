@@ -19,8 +19,9 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.security.MessageDigest;
 import java.util.Map;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -108,10 +109,18 @@ public class LinuxService extends Service {
      * provision() goes straight into the next run instead of finishing.
      */
     private static final AtomicBoolean rerun = new AtomicBoolean(false);
+    /** Runs that ended killed, with no verdict, and what follows them. io only. */
+    private static final SetupEnd setupEnd = new SetupEnd();
     /** linux-setup.sh while it runs, for {@link #stopSetup}. One per process, like provisioning. */
     private static volatile Process setupProc;
 
-    private final ExecutorService io = Executors.newSingleThreadExecutor();
+    /**
+     * One thread, as Executors.newSingleThreadExecutor() gives, but with its
+     * queue in reach: idleStop must not stop the service while a start's work
+     * still waits here (see {@link #workQueued}).
+     */
+    private final ThreadPoolExecutor io = new ThreadPoolExecutor(
+            1, 1, 0L, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>());
     private final android.os.Handler mainHandler = new android.os.Handler(android.os.Looper.getMainLooper());
     /**
      * ":linuxapps", where the apps a session starts run (LinuxAppsService):
@@ -171,6 +180,15 @@ public class LinuxService extends Service {
             new java.util.concurrent.atomic.AtomicInteger();
     /** Newest start we have seen, so idleStop cannot cancel a start in flight. */
     private volatile int lastStartId;
+    /**
+     * onStartCommand calls running on the main thread. One is counted from
+     * before it moves lastStartId until the work it sends to io is queued, so
+     * idleStop can tell a start whose work has not run yet; see idleStop.
+     */
+    private final java.util.concurrent.atomic.AtomicInteger startsInProgress =
+            new java.util.concurrent.atomic.AtomicInteger();
+    /** idleStop as queued on io, told apart from the work it waits for. */
+    private final Runnable idleStopTask = this::idleStop;
 
     /**
      * Provision if — and only if — there is anything to provision.
@@ -356,14 +374,15 @@ public class LinuxService extends Service {
      * clears what the app left behind (linux-setup.sh's repair_if_dirty and
      * drop_unwanted).
      */
-    static void skipStep(Context ctx, String app) {
+    static boolean skipStep(Context ctx, String app) {
         java.util.LinkedHashSet<String> keep = new java.util.LinkedHashSet<>();
         for (String id : Linux.OPTIONAL_APPS) {
             if (!id.equals(app) && Linux.wantsApp(ctx, id)) keep.add(id);
         }
-        Linux.setApps(ctx, keep);
+        if (!Linux.setApps(ctx, keep)) return false;
         DexLog.step("linux", "skipping " + app + " — asked on the install screen");
         send(ctx, ACTION_RERUN, 0, 0);
+        return true;
     }
 
     /**
@@ -489,9 +508,12 @@ public class LinuxService extends Service {
         }
     }
 
+    // A lifetime connection from LinuxActivity. Commands still arrive as intents.
+    private final IBinder desktopBinder = new android.os.Binder();
+
     @Override
     public IBinder onBind(Intent intent) {
-        return null;
+        return desktopBinder;
     }
 
     /**
@@ -613,6 +635,15 @@ public class LinuxService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        startsInProgress.incrementAndGet();
+        try {
+            return handleStart(intent, flags, startId);
+        } finally {
+            startsInProgress.decrementAndGet();
+        }
+    }
+
+    private int handleStart(Intent intent, int flags, int startId) {
         // Repeated on every start: the deadline is armed per startForegroundService
         // call, and a start that arrives after an idleStop dropped us out of the
         // foreground has its own five seconds to satisfy.
@@ -1297,7 +1328,7 @@ public class LinuxService extends Service {
             idleStop();
             return;
         }
-        if (!Linux.abiSupported()) {
+        if (!Linux.abiSupported(this)) {
             writeError("unsupported-abi");
             idleStop();
             return;
@@ -1321,6 +1352,11 @@ public class LinuxService extends Service {
             }
             copyAsset("linux/linux-setup.sh", Linux.setupScript(this));
             copyAsset("linux/linux-rt.sh", Linux.rtScript(this));
+            LinuxDistro distro = LinuxDistro.selected(this);
+            if (distro == LinuxDistro.ALPINE || distro == LinuxDistro.VOID) {
+                String script = "linux-" + distro.id + ".sh";
+                copyAsset("linux/" + script, new File(dir, script));
+            }
             if (!ensureRootfs()) {
                 // Stopped for a wipe is not a failed download: the container
                 // this would describe is about to be deleted. Nor is one cut
@@ -1333,7 +1369,33 @@ public class LinuxService extends Service {
                 return;
             }
             if (wipesQueued.get() > 0) return;
-            runSetup(); // blocks here until the script exits
+            if (distro == LinuxDistro.VOID && Linux.needsExtraction(dir)) {
+                writeState("extracting", 15, "extract-rootfs");
+                if (!unpackXz(dir)) return;
+            }
+            int rc = runSetup(); // blocks here until the script exits
+            // Ended on its own, neither stopped for Skip or Restart (rerun goes
+            // up before that kill) nor for a wipe: had it a verdict? SetupEnd.
+            if (wipesQueued.get() == 0 && !rerun.get()) {
+                Linux.Status after = Linux.readStatus(this);
+                switch (setupEnd.after(Linux.isInstallPhase(after.phase))) {
+                    case AGAIN:
+                        DexLog.step("linux", "setup ended (" + rc + ") at " + after.phase + " "
+                                + after.pct + "% with no verdict: killed from outside; picking it back up");
+                        stopLeftovers(dir);
+                        rerun.set(true);
+                        break;
+                    case FAILED:
+                        DexLog.step("linux", "setup ended (" + rc + ") at " + after.phase + " "
+                                + after.pct + "% with no verdict, " + (SetupEnd.AGAIN_MAX + 1)
+                                + " runs in a row; showing Retry");
+                        stopLeftovers(dir);
+                        writeError("provision-failed");
+                        break;
+                    default:
+                        break;
+                }
+            }
         } catch (Exception e) {
             DexLog.step("linux", "provision error: " + e);
             if (wipesQueued.get() == 0) writeError("provision-failed");
@@ -1452,6 +1514,10 @@ public class LinuxService extends Service {
         }
         // Last, after the uninstall marker: between the two, a reader would
         // see neither and take the container for one waiting to be installed.
+        if (Linux.hasHomeScreen(this) && !Linux.clearSelection(this)) {
+            Linux.setRemoveFailure(this, 0, 1, "linux-apps");
+            return;
+        }
         Linux.setRemoving(this, false);
         DexLog.step("linux", "uninstall — container removed, nothing left, provisioning off");
     }
@@ -1597,13 +1663,14 @@ public class LinuxService extends Service {
      */
     private boolean ensureRootfs() {
         File out = Linux.rootfsTarball(this);
-        String want = Linux.rootfsSha256();
+        LinuxDistro.Image image = LinuxDistro.selected(this).image(Linux.primaryAbi());
+        if (image == null) return false;
+        String want = image.sha256;
         if (out.exists() && want != null && want.equalsIgnoreCase(sha256(out))) {
             return true; // already have it, verified
         }
-        String url = Linux.rootfsUrl();
-        if (url == null || want == null) return false;
-        writeState("pushing", 0, "downloading-ubuntu");
+        String url = image.url;
+        writeState("pushing", 0, "downloading-rootfs");
         File part = new File(out.getAbsolutePath() + ".part");
         Download d;
         try {
@@ -1630,7 +1697,7 @@ public class LinuxService extends Service {
                     int pct = (int) (d.seen * 25 / total); // download spans 0..25%
                     if (pct != lastPct) {
                         lastPct = pct;
-                        writeState("pushing", pct, "downloading-ubuntu");
+                        writeState("pushing", pct, "downloading-rootfs");
                     }
                 }
             }
@@ -1652,6 +1719,30 @@ public class LinuxService extends Service {
         }
         out.delete();
         return part.renameTo(out);
+    }
+
+    /** Only the verified archive reaches the decoder. Never hand a partial tar to setup. */
+    private boolean unpackXz(File dir) throws java.io.IOException {
+        File tar = new File(dir, "linux-rootfs.tar");
+        boolean complete = false;
+        try (InputStream file = new java.io.BufferedInputStream(
+                     new java.io.FileInputStream(Linux.rootfsTarball(this)));
+             // Void uses a 64 MiB dictionary. XZ also charges decoder overhead (KiB).
+             InputStream in = new org.tukaani.xz.XZInputStream(file, 72 * 1024);
+             FileOutputStream out = new FileOutputStream(tar)) {
+            byte[] buf = new byte[65536];
+            int n;
+            while ((n = in.read(buf)) != -1) {
+                if (wipesQueued.get() > 0 || Thread.currentThread().isInterrupted()) return false;
+                out.write(buf, 0, n);
+            }
+            complete = true;
+            return true;
+        } catch (OutOfMemoryError oom) {
+            throw new java.io.IOException("Not enough memory to unpack Void Linux", oom);
+        } finally {
+            if (!complete) tar.delete();
+        }
     }
 
     /** One rootfs download, run on a thread of its own; see {@link #ensureRootfs}. */
@@ -1749,8 +1840,12 @@ public class LinuxService extends Service {
         }
     }
 
-    /** Run linux-setup.sh to completion, its output tee'd to setup.log. */
-    private void runSetup() throws Exception {
+    /**
+     * Run linux-setup.sh to completion, its output tee'd to setup.log.
+     *
+     * @return the script's exit status
+     */
+    private int runSetup() throws Exception {
         File dir = Linux.root(this);
         // A pid left behind by a run that died with its process names nothing
         // any more, and stopSetup must never group-kill whatever has that
@@ -1790,6 +1885,7 @@ public class LinuxService extends Service {
             if (wake != null && wake.isHeld()) wake.release();
         }
         DexLog.step("linux", "setup exited " + rc + " — " + Linux.installedApps(this));
+        return rc;
     }
 
     /**
@@ -1839,6 +1935,25 @@ public class LinuxService extends Service {
         } catch (Throwable ignored) {
         }
         DexLog.step("linux", "setup run stopped");
+    }
+
+    /**
+     * What a setup script killed from outside left running: proot and the
+     * guest's commands under it carry on as orphans in the script's process
+     * group, and an apt still at work would hold dpkg's lock against the run
+     * that takes over. stopSetup's group kill, for a script that is gone
+     * already: called the moment it exited, while the members still alive
+     * keep the group's id from naming anything else.
+     */
+    private static void stopLeftovers(File dir) {
+        String script = "P=$(cat " + q(dir) + "/setup.pid 2>/dev/null); "
+                + "if [ -n \"$P\" ]; then /system/bin/kill -9 -\"$P\" 2>/dev/null; fi; true";
+        try {
+            new ProcessBuilder("/system/bin/sh", "-c", script)
+                    .redirectErrorStream(true).start().waitFor();
+        } catch (Exception e) {
+            DexLog.step("linux", "setup leftovers stop error: " + e);
+        }
     }
 
     // ── runtime ──
@@ -2645,6 +2760,9 @@ public class LinuxService extends Service {
      * exact contract breach that kills the process.
      */
     private void idleStop() {
+        // Read before every check below. A start that arrives after this read
+        // makes the id old, and stopSelfResult refuses an old id.
+        final int startId = lastStartId;
         if (provisioning.get()) return;
         // A wipe still queued behind whatever called this: stopping now would
         // take it with the service (onDestroy shuts io down), and an uninstall
@@ -2676,10 +2794,31 @@ public class LinuxService extends Service {
         // "Open in a browser" is on: listening is the reason to be up, as with
         // remote access. The marker, for the same reason as remote access's.
         if (browser(this).isOn() && !Linux.isRemoving(this)) return;
-        if (stopSelfResult(lastStartId)) {
+        // A start that startId already counts may not have done its work yet:
+        // it is still in onStartCommand, or its work waits on io behind this.
+        // Its id is the newest, so stopSelfResult would say yes, and the work
+        // would then run in a service that is going away. Seen when the first
+        // desktop's START came while an install was finishing: the service
+        // stopped, the desktop started anyway, and with nothing in the
+        // foreground Android froze the process and the desktop with it. So ask
+        // again once that work is through: main runs this after the start in
+        // progress, and io queues it behind the work.
+        if (startsInProgress.get() > 0 || workQueued()) {
+            mainHandler.post(this::idleStopQueued);
+            return;
+        }
+        if (stopSelfResult(startId)) {
             stopForeground(STOP_FOREGROUND_REMOVE);
             appsProcess.release();
         }
+    }
+
+    /** Work waiting on io behind the current task, other than idleStop itself. */
+    private boolean workQueued() {
+        for (Runnable queued : io.getQueue()) {
+            if (queued != idleStopTask) return true;
+        }
+        return false;
     }
 
     /**
@@ -2691,7 +2830,7 @@ public class LinuxService extends Service {
      */
     private void idleStopQueued() {
         try {
-            io.execute(this::idleStop);
+            io.execute(idleStopTask);
         } catch (java.util.concurrent.RejectedExecutionException destroyed) {
             // onDestroy has run; there is nothing left to stop.
         }

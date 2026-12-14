@@ -53,6 +53,11 @@ ROOT=${LINUX_ROOT:-/data/local/tmp/linux}
 if [ -z "$LINUX_RT_SETSID" ] && [ -x /system/bin/setsid ]; then
   LINUX_RT_SETSID=1
   export LINUX_RT_SETSID
+  # Some Android 11 builds put the child in its own process group.
+  # setsid then forks. Keep the Java Process alive until the real child exits.
+  if [ -n "$LINUX_KERNEL" ]; then
+    exec /system/bin/setsid -w /system/bin/sh "$0" "$@"
+  fi
   exec /system/bin/setsid /system/bin/sh "$0" "$@"
 fi
 
@@ -134,6 +139,21 @@ if [ -n "$SHARED" ]; then
     echo "shared folder: could not create or write $SHARED - bind skipped"
   fi
 fi
+
+# An empty PCI bus. Android lets an app read neither /sys/bus/pci nor
+# /proc/bus/pci/devices, and libpci, with no bus it can read, prints "pcilib:
+# Cannot open /proc/bus/pci/devices" and calls exit(1) in whatever program
+# asked. In Chromium that program is the GPU process, at its start: on Void,
+# which has libpci, it died at every try, and with ANGLE on Vulkan Chromium
+# then quit the moment it opened ("GPU process isn't usable. Goodbye.", S25,
+# 2026-12-14); lspci exited 1 the same way. libpci tries /sys/bus/pci first,
+# so an empty folder there is a bus it can read with nothing on it, which is
+# all an app ever sees of the phone's PCI anyway: lspci then exits 0. On a
+# phone with no /sys/bus/pci, proot makes the path up, as it does /dev/shm.
+# Guarded like the shared folder: a missing -b source stops proot.
+PCI_BIND=
+mkdir -p "$ROOT/pci/devices" 2>/dev/null
+[ -d "$ROOT/pci/devices" ] && PCI_BIND="-b $ROOT/pci:/sys/bus/pci"
 
 # The dock's keeper, written into the guest at every start for the reason the
 # app copies this script in at every start: a guest built by an older setup
@@ -412,6 +432,25 @@ fi
 GPUEOF
 fi
 
+# ANGLE, the GL Chromium draws with, opens the Vulkan loader only from
+# Chromium's own folder (OpenLibVulkan in its vk_renderer.cpp; a miss is
+# "Internal Vulkan error (-3)" at initialize). Debian's chromium-common ships a
+# loader there; Void's chromium ships none, so ANGLE on Vulkan never started
+# and Chromium drew everything in software, WebGL off, since its software
+# fallback, SwiftShader, needs the same loader (S25, Chromium 159,
+# 2026-12-14). With Void's own loader linked in, chrome://gpu read hardware
+# accelerated throughout, on Turnip, and a WebGL test drew 47.5 frames a
+# second where GL through Zink drew 18.3. Linked only into a folder that has
+# ANGLE and no loader of its own, and relative, so the link reads the same
+# from here and from inside the guest. Made at every start, as the file above
+# is, so an older guest gets it with no setup pass.
+CHR=$ROOT/rootfs/usr/lib/chromium
+if [ -f "$CHR/libGLESv2.so" ] && [ -e "$CHR/../libvulkan.so.1" ] \
+   && [ ! -e "$CHR/libvulkan.so.1" ] && [ ! -L "$CHR/libvulkan.so.1" ]; then
+  ln -s ../libvulkan.so.1 "$CHR/libvulkan.so.1" 2>/dev/null \
+    && echo "chromium: Vulkan loader linked into /usr/lib/chromium"
+fi
+
 # A browser's microphone, into Linux (LinuxStreamMic.java): the app writes the
 # computer's sound into a pipe in the guest's /tmp, and PulseAudio reads it as
 # a source of its own, the default one, so that whatever records in Linux hears
@@ -452,6 +491,15 @@ PAEOF
 # MOZ_CRASHREPORTER_DISABLE keeps a crash from stacking a modal reporter window
 # on top of the desktop. The env reaches the browsers because every menu launch
 # inherits xfce4-session's environment, which is this one.
+#
+# MOZ_SHM_NO_SEALS: Firefox's tab processes ask for sealed shared memory, and
+# under proot the main process cannot make it. Its read-only reopen of
+# /proc/self/fd fails, so it falls back to memory with no seals, and every tab
+# process died on it ("Shared memory PlatformHandle is not safe to map", then
+# signal 11): the window came up, but no page ever loaded (Firefox 162 on Void,
+# N55, 2026-12-13; Firefox 158 on the S25 before it). Set, no process asks for
+# seals. Firefox calls the seal check a guard against a harmless crash, not a
+# security boundary.
 SESSION='rm -f /tmp/.X1-lock /tmp/.X11-unix/X1 /tmp/.oadx-bus
 mkdir -p /tmp/runtime-root && chmod 700 /tmp/runtime-root
 # The GPU (doc/linux-gpu.md). OADX_GPU names the driver the app copied into
@@ -672,10 +720,39 @@ env DISPLAY=:1 DBUS_SESSION_BUS_ADDRESS=unix:abstract=dex-session-bus \
   MOZ_DISABLE_CONTENT_SANDBOX=1 MOZ_DISABLE_GMP_SANDBOX=1 \
   MOZ_DISABLE_RDD_SANDBOX=1 MOZ_DISABLE_SOCKET_PROCESS_SANDBOX=1 \
   MOZ_DISABLE_UTILITY_SANDBOX=1 MOZ_DISABLE_GPU_SANDBOX=1 \
-  MOZ_CRASHREPORTER_DISABLE=1 MOZ_ENABLE_WAYLAND=0 \
+  MOZ_CRASHREPORTER_DISABLE=1 MOZ_ENABLE_WAYLAND=0 MOZ_SHM_NO_SEALS=1 \
   startxfce4 >/root/.vnc/session.log 2>&1 &
 XFCE=$!
-/usr/bin/websockify --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901 &
+# noVNC fetches dozens of small modules over persistent loopback HTTP.
+# Send the body immediately after the headers. Keep the packaged entry
+# point, its import path and arguments for Python launchers.
+set -- /usr/bin/websockify
+if IFS= read -r shebang < /usr/bin/websockify; then
+  case "$shebang" in
+    "#!/usr/bin/python3"|"#! /usr/bin/python3")
+      set -- /usr/bin/python3 -c "
+import os, sys
+sys.argv.pop(0)
+sys.path[0] = os.path.dirname(sys.argv[0])
+import runpy, socketserver
+socketserver.StreamRequestHandler.disable_nagle_algorithm = True
+runpy.run_path(sys.argv[0], run_name=__name__)" "$@" ;;
+    "#!/bin/sh")
+      # Void ships our pinned 0.13 proxy. Its threaded HTTP server avoids
+      # starting a Python interpreter for each parallel WebView connection.
+      if [ -f /usr/local/lib/websockify/websockify/__main__.py ]; then
+        # 0.13 reads unix_listen even for a TCP-only LibProxyServer.
+        set -- /usr/bin/python3 -c "
+import sys, socketserver
+sys.path[0] = \"/usr/local/lib/websockify\"
+from websockify import websocketproxy
+websocketproxy.LibProxyServer.unix_listen = None
+socketserver.StreamRequestHandler.disable_nagle_algorithm = True
+websocketproxy.websockify_init()" --libserver
+      fi ;;
+  esac
+fi
+"$@" --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901 &
 WS=$!
 # The dock follows the screen: see dockfit.py, written above this string. It
 # waits on X for a resize and costs nothing until one comes; niced, so that its
@@ -722,9 +799,9 @@ SESSION=$(echo "$SESSION" | sed "s/GEOMETRY/$GEO/")
 # ACTIVATED, so it is spawned by dbus-daemon and inherits dbus-daemon's
 # environment, not the session command's. dbus-daemon is started from inside
 # $SESSION, so the only environment both of them share is this one.
-"$PROOT" -0 --link2symlink --kill-on-exit -r "$ROOT/rootfs" \
+"$PROOT" ${LINUX_KERNEL:+-k "$LINUX_KERNEL"} -0 --link2symlink --kill-on-exit -r "$ROOT/rootfs" \
   -b /dev -b /proc -b /sys -b "$ROOT/tmp:/tmp" -b "$ROOT/shm:/dev/shm" \
-  $STORAGE_BIND $SHARED_BIND \
+  $STORAGE_BIND $SHARED_BIND $PCI_BIND \
   -w /root /usr/bin/env -i HOME=/root TERM=xterm-256color DEBIAN_FRONTEND=noninteractive \
   PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
   XDG_CONFIG_DIRS=/usr/local/etc/xdg:/etc/xdg \

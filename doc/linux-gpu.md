@@ -34,7 +34,7 @@ is unproven".
 | Whether to try | `LinuxGpu.env` | which GPU (`LinuxGpu.driver`), switch on, staged → `LINUX_GPU=turnip`, `xclipse` or `virgl`; for VirGL, its check on this phone (`virglCheck`) and the server up (`startVirgl`) |
 | Whether it works | `linux-rt.sh`, `linux-win.sh` | the probe, and only on its yes, the GL environment |
 | The server's life | `LinuxGpu.startVirgl` / `stopVirgl`, from `LinuxService` | up before a session that will use it, down when neither session is left |
-| How Chromium draws | `linux-rt.sh`, `linux-win.sh` → the guest's `/etc/chromium.d/oadx-gpu` | on an Adreno whose probe said yes, ANGLE on Vulkan straight on Turnip ("Chromium", under "Measured") |
+| How Chromium draws | `linux-rt.sh`, `linux-win.sh` → the guest's `/etc/chromium.d/oadx-gpu`; on Void, `dex-chromium` | on an Adreno whose probe said yes, ANGLE on Vulkan straight on Turnip ("Chromium", under "Measured") |
 | What it said | `LinuxGpu.reportVerdict` | the session's `gpu:` line, copied into the app's log |
 | The switch | `LinuxSettingsActivity` | "Use the graphics chip" under "Graphics for Linux apps" on the Linux settings page: the desktop's Linux tile menu opens it, and so does LinuxOnDroid's home screen menu; `filesDir/linux-gpu`. The line under it says which way the phone takes (`LinuxGpu.offer`) |
 
@@ -167,9 +167,13 @@ Linux app ──GLX──▶ Ubuntu's Mesa: virpipe (GALLIUM_DRIVER) ──vtest
   desktop and the session for apps in windows, `--no-fork --multi-clients`,
   because a process per GL app would count against Android's limit on an
   app's child processes, which closes Linux when it is reached
-  (`ChildProcessLimit`). Its GL context exists only while
-  a guest app is connected. It goes when neither session is left, with the
-  service, or with the app's process.
+  (`ChildProcessLimit`). Not for Debian 12: its Mesa 22.3 speaks vtest
+  protocol 2, where each app numbers its own GL resources, so one process
+  for several apps is refused ("protocol version too low" in `virgl.log`,
+  "lost connection to rendering server" in the guest). For Debian 12 the
+  server starts a process per GL app (`LinuxGpu.virglServerCommand`). Its GL
+  context exists only while a guest app is connected. It goes when neither
+  session is left, with the service, or with the app's process.
 - **The guest's probe** (`oadx-glprobe`, `openandroiddex-linux/gpu-probe/`):
   a GL context through GLX on the session's own display, which is what its
   apps will use, and a yes only for a VirGL renderer (llvmpipe would mean the
@@ -177,7 +181,9 @@ Linux app ──GLX──▶ Ubuntu's Mesa: virpipe (GALLIUM_DRIVER) ──vtest
   or no libGL (through VirGL it offered no config at all). A guest with no
   Mesa yet (no GL app installed) is "not checked" and still gets the variable:
   the server was checked on the Android side, and an app installed later
-  draws through it. The session's `gpu:` line names the renderer and the way
+  draws through it. Void's desktop names `mesa-dri` itself: nothing else there
+  depends on it, and libglvnd alone (no Mesa behind it) made the probe say "no
+  GLX visual". The session's `gpu:` line names the renderer and the way
   it was asked.
 - **The environment**: `GALLIUM_DRIVER=virpipe` alone, exported after the
   probe's yes. Xvnc has no DRI3, so Mesa's GLX takes its software path,
@@ -378,7 +384,22 @@ gets it too. At each launch it adds `--use-angle=vulkan
 --enable-features=Vulkan` when that launch's environment has `OADX_GPU=turnip`
 and the probe's `MESA_LOADER_DRIVER_OVERRIDE=zink`. Anywhere else it adds
 nothing: `dex-chromium` still decides `--disable-gpu`, and an Xclipse phone
-keeps Zink (not measured there).
+keeps Zink (not measured there). Void's `/usr/bin/chromium` reads no such
+folder, only `CHROME_FLAGS`, so where `/etc/chromium.d` is missing
+`dex-chromium` adds the same two flags itself, on the same condition (since
+2026-12-13). On an Adreno phone running Void (Galaxy S25, Chromium 159,
+2026-12-14) that took two more fixes. First, the GPU process died at its start
+(libpci ends it when Android refuses the PCI bus), and with these flags
+Chromium quit the moment it opened: every proot now binds an empty PCI bus
+(`openandroiddex-linux/README.md`). Second, ANGLE opens the Vulkan loader only
+from Chromium's own folder, and Void's package ships none there (Debian's
+chromium-common does), so ANGLE on Vulkan never started and Chromium drew in
+software, WebGL off: `linux-rt.sh` and `linux-win.sh` link Void's
+`/usr/lib/libvulkan.so.1` into `/usr/lib/chromium` at every start. With both,
+chrome://gpu reads hardware accelerated throughout, on Turnip, and a WebGL 2
+test (30,000 blended triangles) drew 47.5 frames a second, where GL through
+Zink drew 18.3. Alpine gets no GPU at all (`LinuxGpu.driver`: the bundled Mesa
+needs glibc).
 
 Why: on Zink, Chromium leaves full screen the moment it enters it. A page's
 `requestFullscreen()` resolves, `fullscreenchange` fires true and then false,
