@@ -20,6 +20,8 @@ access it through the built-in Web viewer in a browser.
 [![Licence](https://img.shields.io/badge/Licence-GPL--3.0-blue?style=for-the-badge)](LICENSE)
 [![Platform](https://img.shields.io/badge/Android%20%7C%20Windows%20%7C%20macOS%20%7C%20Linux-lightgrey?style=for-the-badge)](https://github.com/dotnetdreamer/open-android-dex/releases/latest)
 
+**Just want Linux on your phone?** [Download LinuxOnDroid separately from Google Play](https://play.google.com/store/apps/details?id=com.dotnetdreamer.linuxondroid)
+
 **Free. Open source. No account. No subscription. No root**
 
 
