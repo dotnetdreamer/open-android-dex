@@ -158,15 +158,19 @@ final class OwnWindows {
 
     /**
      * Keep this window's content below the bar: its content view is padded at
-     * the top by the part of the bar the window's own insets do not already
-     * leave free. A shell that publishes a captionBar inset has made room for
-     * its caption already, and a window that pads itself for the system bars
-     * (systemBars() includes captionBar()) has taken that room. The content
-     * view outlives setContentView, so a window that rebuilds itself keeps it.
-     * {@link #opened} calls this; a window not listed there calls it from
-     * onCreate, and {@link #stopKeepingClear} from onDestroy.
+     * the top by what the bar covers, as CaptionService reports it ({@link
+     * #barsOver}) or as the shell does, in a captionBar inset. Android 16 sends
+     * that inset and leaves the room to the window: we draw edge to edge
+     * (targetSdk 35), so the first 42 dp of Settings and File transfer sat under
+     * the bar. Taken here for all of our windows, the inset goes no further: one
+     * that pads itself for the system bars (systemBars() includes captionBar())
+     * would leave the room a second time. The content view outlives
+     * setContentView, so a window that rebuilds itself keeps it. {@link #opened}
+     * calls this; a window not listed there calls it from onCreate, and {@link
+     * #stopKeepingClear} from onDestroy.
      */
     static void keepClearOfBar(Activity a) {
+        final int[] caption = {0};                     // the shell's inset, as last sent
         Runnable pad = () -> {
             // Never build the window from here: before setContentView that would
             // fix its features early. The run posted below comes after onCreate.
@@ -174,13 +178,7 @@ final class OwnWindows {
             View decor = w == null ? null : w.peekDecorView();
             View content = decor == null ? null : decor.findViewById(android.R.id.content);
             if (content == null) return;
-            int over = barOver(a.getTaskId());
-            if (over > 0 && Build.VERSION.SDK_INT >= 30) {
-                WindowInsets insets = content.getRootWindowInsets();
-                if (insets != null) {
-                    over = Math.max(0, over - insets.getInsets(WindowInsets.Type.captionBar()).top);
-                }
-            }
+            int over = Math.max(barOver(a.getTaskId()), caption[0]);
             if (content.getPaddingTop() != over) {
                 content.setPadding(content.getPaddingLeft(), over,
                         content.getPaddingRight(), content.getPaddingBottom());
@@ -191,7 +189,19 @@ final class OwnWindows {
         // A window opened under a bar already reported (one recreated for a theme
         // change, say) hears no report: pad it once its onCreate has built it.
         new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
-            if (keepingClear.get(a) == pad) pad.run();
+            if (keepingClear.get(a) != pad) return;
+            View content = a.findViewById(android.R.id.content);
+            if (content != null && Build.VERSION.SDK_INT >= 30) {
+                content.setOnApplyWindowInsetsListener((v, insets) -> {
+                    caption[0] = insets.getInsets(WindowInsets.Type.captionBar()).top;
+                    pad.run();
+                    return new WindowInsets.Builder(insets)
+                            .setInsets(WindowInsets.Type.captionBar(), android.graphics.Insets.NONE)
+                            .build();
+                });
+                content.requestApplyInsets();
+            }
+            pad.run();
         });
     }
 

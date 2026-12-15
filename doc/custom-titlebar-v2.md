@@ -253,9 +253,12 @@ Two more that were visual rather than silent:
   - `ensureCaption` records how far the bar reaches over its host (`height + dy`, 0 on a
     caption window). After each pass `reportOwnBars` hands our tasks' values to
     `OwnWindows.barsOver`.
-  - The windows pad `android.R.id.content` by that, minus any captionBar inset they get:
-    `OwnWindows.opened` does it for every window on the taskbar, and `LinuxWindowActivity`
-    calls `keepClearOfBar` itself.
+  - The windows pad `android.R.id.content` by that or by the captionBar inset they get,
+    whichever is more: `OwnWindows.opened` does it for every window on the taskbar, and
+    `LinuxWindowActivity` calls `keepClearOfBar` itself. Stock Android 16 does give them a
+    caption and its inset, and leaves the room to the window; until 2026-12-15 that inset
+    was taken off instead, so there the first 42 dp still lay under the bar. The inset is
+    used up there, so a page that pads itself for it does not leave the room twice.
   - The Web viewer was on neither list: `isDesktopTask` took it for the desktop, so on One
     UI 17 it had no bar at all, and no taskbar tile or Task Manager row either. It is on all
     of them now.
@@ -275,6 +278,26 @@ Two more that were visual rather than silent:
   - Tests: `app/src/test` (`DesktopWindowsTest`, `DesktopBarRoomTest`, `DesktopRaiseTest`).
   - Reported once a pass has settled, because a theme or density rebuild drops every bar
     between passes.
+- **Stock Android 16 (emulator, 2026-12-15): what One UI had hidden.**
+  - On a display whose own windowing mode is freeform, WMShell puts a caption on every
+    fullscreen app (`CaptionWindowDecorViewModel.shouldShowWindowDecor`), and the desktop
+    is one to it: a see-through ← and ⧉ ✕ over the wallpaper, whose ✕ closed the desktop.
+    Only Samsung phones get `wm set-display-windowing-mode … 5` now
+    (`freeform_default_command`). Elsewhere the launcher asks for freeform itself, and an
+    app opened from inside a window comes up as a window: Clock opened from Android's
+    Settings was freeform from the first look on, about 40 ms after the click. Starting
+    the desktop as a home app, which gets no caption either, put it on the phone's own
+    screen.
+  - Two windows at exactly the same place (two maximised, two snapped, two at the default
+    place) share one host window, so the lower one's bar lay on the upper one and its ✕
+    closed the wrong app. A window exactly under another gets no bar until it shows
+    (`underAnother`).
+  - A bar hosted on the caption window needs no offset of its own. Sometimes the task's
+    top was taken off all the same, and the bar was cut off: 16 of 25 openings.
+  - A blurred window has a dim layer behind it, which Android 16 counts as a window of
+    somebody else's, and every click through it is dropped ("Dropping untrusted touch
+    event"): nothing outside an open taskbar panel could be clicked. `Glass.blurSupported`
+    says no from Android 16 on.
 
 ### 0.2.4 Host selection must be stable, not merely correct
 

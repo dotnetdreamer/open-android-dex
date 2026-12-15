@@ -185,6 +185,29 @@ public class DesktopWindowsTest {
         return out;
     }
 
+    private static WmClient.Task at(int left, int top, int right) {
+        WmClient.Task t = new WmClient.Task();
+        t.left = left;
+        t.top = top;
+        t.right = right;
+        t.bottom = 1016;
+        return t;
+    }
+
+    /**
+     * Two maximised windows, say: a bar finds its window by place, so the lower one's
+     * would go over the upper one's, with the lower one's name and ✕.
+     */
+    @Test
+    public void aWindowExactlyUnderAnother_getsNoBarUntilItShows() {
+        List<WmClient.Task> topmostFirst = java.util.Arrays.asList(
+                at(0, 0, 1846), at(0, 0, 1846), at(0, 40, 1846), at(619, 0, 1231));
+        assertFalse("the upper one", CaptionService.underAnother(topmostFirst, 0));
+        assertTrue("the one under it", CaptionService.underAnother(topmostFirst, 1));
+        assertFalse("one whose top is lower", CaptionService.underAnother(topmostFirst, 2));
+        assertFalse("one that is narrower", CaptionService.underAnother(topmostFirst, 3));
+    }
+
     @Test
     public void everyListedWindow_hasATaskbarTile() throws Exception {
         ActivityController<LauncherActivity> c = launcher();

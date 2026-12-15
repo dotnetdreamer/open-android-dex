@@ -337,14 +337,15 @@ A13's pump ran nothing of the Redmi's.
   desktop display does keep full-screen apps above the taskbar, but it moved the
   taskbar up with them; tried and reset, not used.
 - The rotation hold's failure branches were forced in a test build; none was met for real.
-- The enforcer's `wm set-display-windowing-mode -d N 5` leaves nothing for the next
-  display. A review (2026-11-18) read in the Android 12 source that a display's windowing
-  mode is kept under its identity, but nothing sets it there: AOSP 12, 13, 14 and 15 (r1)
-  have no such shell command, the A13 answers "Unknown command", and every A13 and Redmi
+- The enforcer's `wm set-display-windowing-mode -d N 5` (Samsung phones only since
+  2026-12-15, `custom-titlebar-v2.md`) leaves nothing for the next display. A review
+  (2026-11-18) read in the Android 12 source that a display's windowing mode is kept
+  under its identity, but nothing sets it there: AOSP 12, 13, 14 and 15 (r1) have no
+  such shell command, the A13 answers "Unknown command", and every A13 and Redmi
   desktop logged `default_freeform=false`. Checked on 2026-11-18 after a day of A13
   desktops: a bare display with their identity came up `mWindowingMode=fullscreen`, and
-  the A13's settings file stayed at 63 bytes. Where the command exists (the S25, Android
-  17), Android keeps no virtual display's settings (since a late Android 14:
+  the A13's settings file stayed at 63 bytes. Where the command exists (the S25,
+  Android 17), Android keeps no virtual display's settings (since a late Android 14:
   `mVirtualDisplayIdentifiers`). Not run: an OEM build that added the command to
   Android 13 or an early 14.
 - ▢ on the A13 with an app full screen under a window: the full-screen app cannot be

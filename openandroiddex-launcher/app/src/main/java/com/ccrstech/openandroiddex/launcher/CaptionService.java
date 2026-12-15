@@ -807,13 +807,20 @@ public final class CaptionService extends AccessibilityService {
         // Height is measured from the platform's own decoration first, because the strip
         // we reserve and the bar we draw both have to cover it exactly.
         int missing = 0;
-        for (WmClient.Task t : stack) {
+        for (int at = 0; at < stack.size(); at++) {
+            WmClient.Task t = stack.get(at);
+            final boolean under = underAnother(stack, at);
             // The shell's caption window first — it is the better host, and it is still
             // checked on every pass even for a task already wearing an app-window bar, so
             // a caption that turns up late is adopted rather than left drawing over us.
-            AccessibilityWindowInfo host = pickHost(windows, t);
+            AccessibilityWindowInfo host = under ? null : pickHost(windows, t);
             boolean onApp = false;
-            if (host == null) {
+            if (under) {
+                // Away from the list, as far as its bar is concerned: one on an app window
+                // is put on afresh when the window can be seen again (followAppWindow).
+                Caption has = captions.get(t.taskId);
+                if (has != null) has.awayPasses++;
+            } else if (host == null) {
                 Caption has = captions.get(t.taskId);
                 host = has != null && has.onApp
                         ? followAppWindow(windows, t, has)    // null: keep the bar it has
@@ -834,6 +841,10 @@ public final class CaptionService extends AccessibilityService {
             // Title and size first, and without needing the host — a window resized on a
             // pass where the host is missing must still get a correctly sized bar.
             boolean ok = syncCaption(t);
+            if (under) {
+                hideCurtain(t.taskId);     // it would lie over the upper window's bar
+                continue;
+            }
             if (host == null) {
                 // The host window is not in the accessibility list this pass. On One UI
                 // that is the platform's caption blinking out; do NOT fall back to the app
@@ -1231,6 +1242,24 @@ public final class CaptionService extends AccessibilityService {
     }
 
     /**
+     * Does a window above this one in the stack (topmost first) lie exactly over its top?
+     * Two maximised windows do, two snapped to the same half, two opened at the default place.
+     *
+     * Such a window is left alone until it can be seen. Its own windows are covered, and so
+     * not in the accessibility list, while the upper one's pass for them by the rect, which
+     * is all a host is matched on. Its bar went over the upper window's that way: Contacts
+     * wore Clock's title, and its ✕ closed Clock (Android 16, 2026-12-15).
+     */
+    static boolean underAnother(List<WmClient.Task> stack, int at) {
+        WmClient.Task t = stack.get(at);
+        for (WmClient.Task above : stack.subList(0, at)) {
+            if (Math.abs(above.left - t.left) <= 2 && Math.abs(above.right - t.right) <= 2
+                    && Math.abs(above.top - t.top) <= 2) return true;
+        }
+        return false;
+    }
+
+    /**
      * The platform's own caption window for this task: TYPE_APPLICATION, taskId -1, at the
      * task origin, task-wide, only a caption tall. Both the host we attach to and the thing
      * we measure, so our bar covers One UI's exactly.
@@ -1488,15 +1517,17 @@ public final class CaptionService extends AccessibilityService {
                 release(made);
                 return;
             }
-            // Host-relative, and the host is not always at the task's origin. One UI's
+            // Host-relative, and the host is not always at the task's origin. The shell's
             // caption window is (offset 0), but an app window on a shell without captions
             // may start below the strip we reserved, and a bar pinned to its top-left
             // would then sit ON the app's content with the strip left empty above it.
-            // Measure the offset instead of assuming it; the surface is cropped to the
-            // TASK, not to the host, so a negative y is legal and lands in the strip.
+            // Measure the offset there instead of assuming it; the surface is cropped to
+            // the TASK, not to the host, so a negative y is legal and lands in the strip.
+            // Not for the caption window: Android 16 slides a new window into place, and
+            // one read on the way left the bar up to 46 px too high, its top cut off.
             android.graphics.Rect hb = new android.graphics.Rect();
             host.getBoundsInScreen(hb);
-            final float dy = task.top - hb.top;
+            final float dy = onApp ? task.top - hb.top : 0f;
             attachAccessibilityOverlayToWindow(id, sc);
             // The attach only reparents and marks the surface trusted — it never shows it.
             // In normal SurfaceControlViewHost use the host SurfaceView does that

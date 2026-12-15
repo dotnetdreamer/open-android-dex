@@ -25,8 +25,18 @@ final class Glass {
     private Glass() {
     }
 
+    /**
+     * Whether Android blurs behind our surfaces, and can do it without harm.
+     *
+     * Never from Android 16 on. The blur sits on a layer of Android's own, the size
+     * of the display, right under the window that asked for it, and since then that
+     * layer counts as another app's window lying on top: every click beneath it is
+     * thrown away ("Dropping untrusted touch event"). With a flyout open nothing
+     * else on the desktop answered, not even the button that closes it.
+     */
     static boolean blurSupported(Context ctx) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false;
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S
+                || Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) return false;
         try {
             WindowManager wm = ctx.getSystemService(WindowManager.class);
             return wm != null && wm.isCrossWindowBlurEnabled();

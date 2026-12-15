@@ -8,9 +8,11 @@ import static org.junit.Assert.assertTrue;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Insets;
 import android.util.SparseIntArray;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
 
 import org.junit.After;
 import org.junit.Before;
@@ -172,6 +174,44 @@ public class DesktopBarRoomTest {
         DeskTestKit.settle(600);
         assertEquals(bare + 40, topOf(page(c.get())));
         c.pause().stop().destroy();
+    }
+
+    /** The room a page leaves at its own top: its padding and its direct children's. */
+    private static int ownRoom(View page) {
+        int room = page.getPaddingTop();
+        ViewGroup g = page instanceof ViewGroup ? (ViewGroup) page : null;
+        for (int i = 0; g != null && i < g.getChildCount(); i++) room += g.getChildAt(i).getPaddingTop();
+        return room;
+    }
+
+    /**
+     * Android 16 tells a window of its title bar in a captionBar inset and leaves the
+     * room to the window. Settings and File transfer took none, and their first lines
+     * sat under the bar; the Linux windows pad themselves for every system bar, and
+     * must not leave the room twice.
+     */
+    @Test
+    public void theShellsOwnInset_isTakenOnce() throws Exception {
+        DeskTestKit.readyContainer(app);
+        for (Class<? extends Activity> k : Arrays.asList(SettingsActivity.class,
+                TaskManagerActivity.class, FileTransferActivity.class, WebActivity.class,
+                DockerActivity.class, LinuxRemoteActivity.class, LinuxSettingsActivity.class,
+                LinuxActivity.class)) {
+            ActivityController<? extends Activity> c = Robolectric.buildActivity(k).setup();
+            DeskTestKit.settle(600);
+            View page = page(c.get());
+            int bare = topOf(page);
+            int own = ownRoom(page);
+            // As from Android 15 on, where we draw edge to edge and nobody moves the page for us.
+            c.get().getWindow().setDecorFitsSystemWindows(false);
+            DeskTestKit.settle(200);                    // it sends the insets afresh: none here
+            c.get().getWindow().getDecorView().dispatchApplyWindowInsets(new WindowInsets.Builder()
+                    .setInsets(WindowInsets.Type.captionBar(), Insets.of(0, 42, 0, 0)).build());
+            DeskTestKit.settle(200);
+            assertEquals(k.getSimpleName() + ": the page starts below the bar", bare + 42, topOf(page));
+            assertEquals(k.getSimpleName() + ": and leaves no more room itself", own, ownRoom(page));
+            c.pause().stop().destroy();
+        }
     }
 
     /** An X connection that goes nowhere: requests are written to memory and dropped. */

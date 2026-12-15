@@ -113,6 +113,16 @@ final class HostFiles {
      */
     private static final int PLAN_TIMEOUT_MS = DATA_TIMEOUT_MS;
 
+    /**
+     * LIST's own deadline when the computer is a Mac.
+     *
+     * macOS asks the user before an app's first look into Downloads, Documents,
+     * Desktop or an external drive, and LIST is answered only after they have.
+     * At 4 s the window said the computer was gone while they were still
+     * reading the question.
+     */
+    private static final int MAC_LIST_TIMEOUT_MS = 60_000;
+
     /** Same as WebFiles.pump, and for the same reason: it is where copy throughput stops improving. */
     private static final int BUF = 64 * 1024;
 
@@ -315,7 +325,8 @@ final class HostFiles {
      * counting. Entries carry their own full host path.
      */
     JSONObject list(String path) throws IOException {
-        return object("LIST", request("LIST " + b64(path)));
+        return object("LIST", request("LIST " + b64(path),
+                "mac".equals(os) ? MAC_LIST_TIMEOUT_MS : READ_TIMEOUT_MS));
     }
 
     /**
@@ -329,7 +340,7 @@ final class HostFiles {
      * has to hold half a walk in the UI's own state.
      */
     JSONObject plan(String path) throws IOException {
-        // The one verb with a deadline of its own, and for one reason: the
+        // A deadline of its own, and for one reason: the
         // walk is expensive. A big tree on a slow volume outlasts a folder
         // click's 4 s, and the honest answer to that is to wait rather than to
         // call a working computer unreadable. It keeps the reconnect retry —
@@ -519,8 +530,8 @@ final class HostFiles {
     }
 
     /**
-     * The same, for a verb that needs a deadline of its own — {@link #plan} is
-     * the one, and the only one.
+     * The same, for a verb that needs a deadline of its own: {@link #plan}, and
+     * {@link #list} on a Mac.
      *
      * The monitor lives here rather than on the one-argument form: it has to
      * cover a request and its reply as a pair, and both attempts of a retry.

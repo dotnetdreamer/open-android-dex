@@ -4017,11 +4017,11 @@ impl Enforcer {
                 }
                 self.display_size = Some(size);
             }
-            // Make freeform the display's DEFAULT windowing mode, so every
-            // launch — including from the in-desktop home — starts windowed
-            // with no fullscreen flash. Where the wm command is missing,
-            // convert_pass still fixes it after the fact.
-            self.run(&format!("wm set-display-windowing-mode -d {display} 5"));
+            // Samsung: make freeform the display's DEFAULT windowing mode, so every
+            // launch — including from the in-desktop home — starts windowed with no
+            // fullscreen flash. Anywhere else an app that does come up fullscreen is
+            // made a window after the fact (window_state_pass).
+            self.run(&freeform_default_command(display));
             // Android 10 and 11: a portrait app that stays full screen would turn the
             // whole desktop (rotation_lock_command).
             if self.run(&rotation_lock_command(display)).is_some_and(|o| o.trim() == "locked") {
@@ -5308,6 +5308,22 @@ fn release_display_density(app: &AppHandle, key: &str, serial: &str, display: i3
     }
 }
 
+/// The shell line that makes freeform the desktop display's own windowing mode, on
+/// Samsung phones only. The command is Android 16's; an older phone does not know it.
+///
+/// On another maker's phone Android puts a title bar of its own on every fullscreen app
+/// of a freeform display (WMShell's `CaptionWindowDecorViewModel.shouldShowWindowDecor`),
+/// and to it the desktop is one: a see-through ← and ⧉ ✕ lay over the wallpaper, and that
+/// ✕ closed the desktop (stock Android 16, 2026-12-15). Nothing is lost there: the
+/// launcher asks for freeform itself, and Android opens an app started from inside a
+/// window as a window too.
+fn freeform_default_command(display: i32) -> String {
+    format!(
+        "if [ \"$(getprop ro.product.manufacturer)\" = samsung ]; then \
+         wm set-display-windowing-mode -d {display} 5; fi"
+    )
+}
+
 /// The shell line that holds an Android 10 or 11 desktop at its own rotation, and says
 /// whether it did ("locked", "none").
 ///
@@ -5537,6 +5553,18 @@ mod tests {
         assert!(cmd.contains("then wm density reset -d 7 && echo reset;"), "{cmd}");
         assert!(cmd.ends_with("else echo none; fi"), "{cmd}");
         assert_eq!(cmd.matches("-d ").count(), 2, "{cmd}");
+    }
+
+    /// On a freeform display Android lays a title bar of its own over the desktop, except
+    /// on Samsung phones: only their desktop is one.
+    #[test]
+    fn only_a_samsung_desktop_is_freeform_by_default() {
+        let cmd = super::freeform_default_command(20);
+        assert_eq!(
+            cmd,
+            "if [ \"$(getprop ro.product.manufacturer)\" = samsung ]; then \
+             wm set-display-windowing-mode -d 20 5; fi"
+        );
     }
 
     /// Android 10 and 11 only, on the desktop's display only, and put back as it ends.
