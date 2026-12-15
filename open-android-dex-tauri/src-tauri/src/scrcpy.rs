@@ -421,6 +421,12 @@ const PROCESS_NAME: &str = "Open Android DeX";
 #[cfg(target_os = "macos")]
 fn branded_exe(app: &AppHandle, exe: &std::path::Path) -> std::path::PathBuf {
     use std::os::unix::fs::MetadataExt;
+    // The Mac App Store edition runs only code inside its own bundle, signed
+    // there (store.rs): a link or a copy in the container would be code
+    // outside it, and the copy would be quarantined. The Dock label is the price.
+    if crate::store::sandboxed() {
+        return exe.to_path_buf();
+    }
     let Ok(dir) = app.path().app_data_dir().map(|d| d.join("bin")) else {
         return exe.to_path_buf();
     };

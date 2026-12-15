@@ -1971,8 +1971,9 @@ impl AppView {
             // The phone's own screen as a controller for its windows here (apps/controller.rs).
             menu.addItem(&edit("Use phone as game controller", sel!(usePhoneController:), ""));
         }
-        // An Android app's: a Linux app is the phone's Linux, not an app of its own.
-        if !ui.shared.linux {
+        // An Android app's: a Linux app is the phone's Linux, not an app of its
+        // own. Not in the Mac App Store edition, which may not touch the Dock (store.rs).
+        if !ui.shared.linux && !crate::store::sandboxed() {
             menu.addItem(&NSMenuItem::separatorItem(mtm));
             menu.addItem(&edit("Keep in Dock", sel!(keepInDock:), ""));
         }

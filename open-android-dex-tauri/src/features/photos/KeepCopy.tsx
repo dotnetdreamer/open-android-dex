@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { SANDBOXED } from "../../lib/host";
 import { Icon } from "../../ui/Icon";
 import { Segmented, Switch } from "../../ui/kit";
 import type { KeepView } from "./model";
@@ -93,9 +94,13 @@ export function KeepCopy({
               <Icon name="folder" size={13} />
               <span className="truncate">{keep.shown}</span>
             </button>
-            <button type="button" className="btn btn-quiet btn-sm" onClick={choose}>
-              {keep.folderGone ? "Choose folder…" : "Change…"}
-            </button>
+            {/* The Mac App Store edition keeps the copies in Pictures, the one
+                folder it may open for good (src-tauri/src/send/keep.rs). */}
+            {!SANDBOXED && (
+              <button type="button" className="btn btn-quiet btn-sm" onClick={choose}>
+                {keep.folderGone ? "Choose folder…" : "Change…"}
+              </button>
+            )}
           </div>
           <Segmented
             label="Which photos to save"

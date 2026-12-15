@@ -294,6 +294,12 @@ pub(crate) fn find(id: &str) -> Result<Phone, String> {
 /// A terminal window running `ssh <alias>`, in whatever terminal this host has.
 #[tauri::command]
 pub fn remote_open_terminal(id: String) -> Result<(), String> {
+    // The Mac App Store edition: the phone's `Host` block is in the app's own
+    // folder, where Terminal never looks, and no sandboxed app may drive
+    // Terminal anyway (store.rs). The window leaves the button out.
+    if crate::store::sandboxed() {
+        return Err("This edition of Open Android DeX can't open Terminal for the phone.".into());
+    }
     let phone = find(&id)?;
     let alias = phone.alias;
     #[cfg(windows)]
@@ -343,6 +349,11 @@ pub fn remote_open_terminal(id: String) -> Result<(), String> {
 #[tauri::command]
 pub fn remote_open_vscode(app: AppHandle, id: String) -> Result<(), String> {
     use tauri_plugin_opener::OpenerExt;
+    // The Mac App Store edition: VS Code reads the real ~/.ssh/config, and the
+    // phone's `Host` block is only in the app's own folder (store.rs).
+    if crate::store::sandboxed() {
+        return Err("This edition of Open Android DeX can't open VS Code on the phone.".into());
+    }
     let phone = find(&id)?;
     let home = if phone.user == "root" { "/root".to_string() } else { format!("/home/{}", phone.user) };
     let url = format!("vscode://vscode-remote/ssh-remote+{}{}", phone.alias, home);

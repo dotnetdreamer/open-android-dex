@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!--
+      The Mac App Store edition's entitlements (tauri.appstore.conf.json). The App
+      Sandbox is what the store requires. Every other key is one thing the app
+      does, and src/store.rs lists what the sandbox turns off. adb and scrcpy
+      inside the app get Entitlements.helper.plist instead.
+    -->
+    <key>com.apple.security.app-sandbox</key>
+    <true/>
+    <!--
+      Two more, the application and team identifiers, have to match the
+      provisioning profile. appstore/appstore.sh adds them from it when it signs.
+    -->
+    <!-- adb talks to the phone over the USB cable. -->
+    <key>com.apple.security.device.usb</key>
+    <true/>
+    <!--
+      adb's server on 127.0.0.1:5037 and the tunnels scrcpy opens through it,
+      wireless debugging and pairing on the local network, and remote access
+      to a paired phone.
+    -->
+    <key>com.apple.security.network.client</key>
+    <true/>
+    <key>com.apple.security.network.server</key>
+    <true/>
+    <!--
+      Files sent from the phone land in Downloads. The phone's Files view opens
+      Downloads, Pictures and Movies, and Keep a copy saves the phone's photos
+      to Pictures/Open Android DeX.
+    -->
+    <key>com.apple.security.files.downloads.read-write</key>
+    <true/>
+    <key>com.apple.security.assets.pictures.read-write</key>
+    <true/>
+    <key>com.apple.security.assets.movies.read-write</key>
+    <true/>
+    <!-- Files the user picks or drops, to send to the phone. -->
+    <key>com.apple.security.files.user-selected.read-write</key>
+    <true/>
+</dict>
+</plist>

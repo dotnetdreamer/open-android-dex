@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { error as logError, info as logInfo } from "@tauri-apps/plugin-log";
-import { THIS_COMPUTER } from "../../lib/host";
+import { SANDBOXED, THIS_COMPUTER } from "../../lib/host";
 import type { DeviceInfo, RemotePhone, RemoteProbe, RemoteUsbStatus } from "../../lib/types";
 import { Icon } from "../../ui/Icon";
 import { Menu, MenuItem } from "../../ui/kit";
@@ -132,7 +132,10 @@ export function RemotePanel({ devices }: { devices: DeviceInfo[] }) {
       setError("");
       setCode("");
       setNotice(
-        `Paired with ${phone.name}. From any terminal: ${phone.sshCommand}` + (phone.note ? `. ${phone.note}` : ""),
+        // The Mac App Store edition: the phone's `Host` block is in the app's own
+        // folder, which no terminal reads (src-tauri/src/store.rs).
+        (SANDBOXED ? `Paired with ${phone.name}` : `Paired with ${phone.name}. From any terminal: ${phone.sshCommand}`) +
+          (phone.note ? `. ${phone.note}` : ""),
       );
       logInfo(`remote: paired with ${phone.name} as ${phone.alias}`);
       refresh();
@@ -214,8 +217,8 @@ export function RemotePanel({ devices }: { devices: DeviceInfo[] }) {
         )}
         <h1 className="display">Linux on your phone</h1>
         <p className={`lede mt-2 ${empty ? "max-w-[460px]" : ""}`}>
-          Open the Ubuntu desktop or a terminal on your phone from {THIS_COMPUTER} — on the same Wi‑Fi, another network,
-          or mobile data.
+          Open the Ubuntu desktop{SANDBOXED ? "" : " or a terminal"} on your phone from {THIS_COMPUTER} — on the same
+          Wi‑Fi, another network, or mobile data.
         </p>
       </header>
 
@@ -264,15 +267,17 @@ export function RemotePanel({ devices }: { devices: DeviceInfo[] }) {
                   >
                     {(close) => (
                       <>
-                        <MenuItem
-                          icon="copy"
-                          onSelect={() => {
-                            close();
-                            copy(p.sshCommand);
-                          }}
-                        >
-                          Copy SSH command
-                        </MenuItem>
+                        {!SANDBOXED && (
+                          <MenuItem
+                            icon="copy"
+                            onSelect={() => {
+                              close();
+                              copy(p.sshCommand);
+                            }}
+                          >
+                            Copy SSH command
+                          </MenuItem>
+                        )}
                         <MenuItem
                           icon="trash"
                           danger
@@ -321,40 +326,47 @@ export function RemotePanel({ devices }: { devices: DeviceInfo[] }) {
                       <Icon name="phone" size={14} />
                       Phone screen
                     </button>
-                    <button
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => invoke("remote_open_terminal", { id: p.id }).catch(fail)}
-                      title={`Open a terminal running ${p.sshCommand}`}
-                    >
-                      <Icon name="terminal" size={14} />
-                      Terminal
-                    </button>
-                    <button
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => invoke("remote_open_vscode", { id: p.id }).catch(fail)}
-                      title="Open VS Code on the phone through Remote-SSH"
-                    >
-                      <Icon name="code" size={14} />
-                      VS Code
-                    </button>
-                    <span className="flex-1" />
-                    <button
-                      className="btn btn-quiet btn-sm mono !font-medium !text-[11.5px]"
-                      onClick={() => copy(p.sshCommand)}
-                      title="Copy — works in any terminal"
-                    >
-                      {copied === p.sshCommand ? (
-                        <>
-                          <Icon name="check" size={13} className="text-[var(--ok)]" />
-                          Copied
-                        </>
-                      ) : (
-                        <>
-                          <Icon name="copy" size={13} />
-                          {p.sshCommand}
-                        </>
-                      )}
-                    </button>
+                    {/* The Mac App Store edition has no Terminal, VS Code or ssh command:
+                        all three need the phone's `Host` block in ~/.ssh/config
+                        (src-tauri/src/store.rs). */}
+                    {!SANDBOXED && (
+                      <>
+                        <button
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => invoke("remote_open_terminal", { id: p.id }).catch(fail)}
+                          title={`Open a terminal running ${p.sshCommand}`}
+                        >
+                          <Icon name="terminal" size={14} />
+                          Terminal
+                        </button>
+                        <button
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => invoke("remote_open_vscode", { id: p.id }).catch(fail)}
+                          title="Open VS Code on the phone through Remote-SSH"
+                        >
+                          <Icon name="code" size={14} />
+                          VS Code
+                        </button>
+                        <span className="flex-1" />
+                        <button
+                          className="btn btn-quiet btn-sm mono !font-medium !text-[11.5px]"
+                          onClick={() => copy(p.sshCommand)}
+                          title="Copy — works in any terminal"
+                        >
+                          {copied === p.sshCommand ? (
+                            <>
+                              <Icon name="check" size={13} className="text-[var(--ok)]" />
+                              Copied
+                            </>
+                          ) : (
+                            <>
+                              <Icon name="copy" size={13} />
+                              {p.sshCommand}
+                            </>
+                          )}
+                        </button>
+                      </>
+                    )}
                   </div>
                 )}
                 {tooOld && (
@@ -459,9 +471,14 @@ export function RemotePanel({ devices }: { devices: DeviceInfo[] }) {
         <Icon name="lock" size={15} className="mt-px shrink-0 text-[var(--ink-3)]" />
         <span>
           End-to-end encrypted. It goes straight between the two when the networks allow it, and through a public relay —
-          which can't read it — when they don't. Pairing also adds the phone to <span className="mono">~/.ssh/config</span>, so{" "}
-          <span className="mono">ssh</span>, <span className="mono">scp</span>, git and VS Code reach it by name, with this app
-          closed.
+          which can't read it — when they don't.
+          {!SANDBOXED && (
+            <>
+              {" "}
+              Pairing also adds the phone to <span className="mono">~/.ssh/config</span>, so <span className="mono">ssh</span>,{" "}
+              <span className="mono">scp</span>, git and VS Code reach it by name, with this app closed.
+            </>
+          )}
         </span>
       </p>
     </div>

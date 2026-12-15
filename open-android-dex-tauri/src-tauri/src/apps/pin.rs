@@ -975,6 +975,11 @@ const OUR_ICNS: &[u8] = include_bytes!("../../icons/icon.icns");
 #[cfg(target_os = "macos")]
 pub fn keep_in_dock(app: &AppHandle, pin: &Pin, label: &str, icon: Option<&[u8]>) -> Result<String, String> {
     use std::process::Command;
+    // The Mac App Store edition offers no Keep in Dock (store.rs): no sandboxed
+    // app may write the Dock's settings or put an app of its own in there.
+    if crate::store::sandboxed() {
+        return Err(format!("{label} can't be kept in the Dock by this edition of Open Android DeX."));
+    }
     let shim = match shim_of(app, &pin.pkg) {
         Some(shim) => shim,
         None => shim_home(app, &pin.pkg).ok_or("no home folder")?.join(format!("{}.app", dock::file_name(label, &pin.pkg))),

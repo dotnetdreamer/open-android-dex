@@ -378,7 +378,7 @@ fn run(app: &AppHandle, phone: &str, link: &Arc<Link>, stop: &AtomicBool, bell: 
             return;
         }
         let choice = CHOICE.load(Ordering::SeqCst);
-        let Some(mut pref) = super::settings().keep.get(phone).cloned().filter(|p| p.on) else { return };
+        let Some(mut pref) = saved_pref(app, phone).filter(|p| p.on) else { return };
         let root = PathBuf::from(&pref.root);
         if pref.root.is_empty() || !root.is_dir() {
             // Only one chosen with Change… has gone, and is never made again here: a drive not plugged in
@@ -746,8 +746,18 @@ pub struct KeepView {
     pub this_computer: &'static str,
 }
 
+/// What is saved for `phone`, if anything is. The Mac App Store edition has one place for the copies
+/// (`keep_choose`), so there the root is always that one, also if this Mac's home folder was renamed since.
+fn saved_pref(app: &AppHandle, phone: &str) -> Option<Pref> {
+    let mut pref = super::settings().keep.get(phone).cloned()?;
+    if let Some(root) = default_root(app).filter(|_| crate::store::sandboxed()) {
+        pref.root = root.to_string_lossy().into_owned();
+    }
+    Some(pref)
+}
+
 fn pref_or_default(app: &AppHandle, phone: &str, name: &str) -> Pref {
-    super::settings().keep.get(phone).cloned().unwrap_or_else(|| Pref {
+    saved_pref(app, phone).unwrap_or_else(|| Pref {
         on: false,
         root: default_root(app).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
         scope: "new".into(),
@@ -846,6 +856,12 @@ fn status_now(l: &Link) -> Option<i64> {
 /// Change…: the system's folder chooser; the phone's folder goes inside what is chosen.
 #[tauri::command(async)]
 pub fn keep_choose(app: AppHandle, serial: String) -> Result<KeepView, String> {
+    // The Mac App Store edition keeps its copies in Pictures, the one place its
+    // entitlements open for good: a folder chosen here would be open to it
+    // only until it quits (store.rs). The window leaves Change… out.
+    if crate::store::sandboxed() {
+        return Err("This edition of Open Android DeX keeps the copies in Pictures.".into());
+    }
     let (phone, name) = super::phone_of(&app, &serial);
     let mut pref = pref_or_default(&app, &phone, &name);
     let start = PathBuf::from(&pref.root);

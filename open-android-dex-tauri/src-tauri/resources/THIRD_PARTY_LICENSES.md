@@ -48,11 +48,17 @@ Licensed under the **Apache License, Version 2.0**.
 Source: https://android.googlesource.com/platform/packages/modules/adb/
 
 Files, Windows: `adb.exe`, `AdbWinApi.dll`, `AdbWinUsbApi.dll`
-Files, macOS: `adb`
+Files, macOS: `adb`, and `libadbunwind.dylib` in the Mac App Store edition
 Files, Linux: `adb`
 
 Shipped as part of the scrcpy release above, which bundles adb on all three
 platforms.
+
+The Mac App Store edition changes this file: one call, which finds the tables
+used to unwind the stack, goes to `libadbunwind.dylib` beside it, a part of
+Open Android DeX that uses public macOS functions. That library also turns off
+adb's internal backtraces, and ends adb when the app quits. Nothing else in adb
+is changed.
 
 ### Apache License 2.0
 

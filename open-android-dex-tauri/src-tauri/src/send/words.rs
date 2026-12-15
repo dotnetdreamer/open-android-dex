@@ -179,6 +179,11 @@ pub enum Keeping {
 }
 
 pub fn keeping(k: &Keeping) -> String {
+    if crate::store::sandboxed() {
+        if let Some(s) = keeping_in_pictures(k) {
+            return s.into();
+        }
+    }
     match k {
         Keeping::Saving { done, total } => format!("Saving {} of {total}…", (done + 1).min(*total)),
         Keeping::UpToDate { kept: 0 } => "Up to date.".into(),
@@ -198,6 +203,18 @@ pub fn keeping(k: &Keeping) -> String {
         Keeping::Newer => "This folder needs a newer version of Open Android DeX.".into(),
         Keeping::OneDrive => "OneDrive uploads photos saved in this folder. To keep them on this PC only, choose another folder.".into(),
         Keeping::Starting => "Checking this folder…".into(),
+    }
+}
+
+/// The Mac App Store edition's words for a folder that can't be used: it keeps the copies in Pictures and has
+/// no button to choose another, so they say what helps there.
+fn keeping_in_pictures(k: &Keeping) -> Option<&'static str> {
+    match k {
+        Keeping::FolderGone | Keeping::CantWrite => Some("Can't save to your Pictures folder. Check that it's there and isn't locked."),
+        // Without its record nothing says which photos were saved, so the new folder gets them all.
+        Keeping::RecordUnreadable => Some("Can't use this folder. Rename it in Finder to start a new one. Photos already saved will be copied again."),
+        Keeping::OtherPhone => Some("This folder is used by another phone. Rename it in Finder and a new one will be made."),
+        _ => None,
     }
 }
 
@@ -313,6 +330,15 @@ mod tests {
         assert_eq!(keeping(&Keeping::OtherPhone), "This folder is used by another phone. Choose another one.");
         assert_eq!(keeping(&Keeping::NotSaved { n: 2 }), "Couldn't save 2 photos. Trying again in a minute.");
         assert_eq!(keeping(&Keeping::Starting), "Checking this folder…");
+        // Every one that says to choose another folder has words for the edition that can't.
+        for k in [Keeping::FolderGone, Keeping::CantWrite, Keeping::RecordUnreadable, Keeping::OtherPhone] {
+            assert!(keeping(&k).contains("Choose another"));
+            assert!(keeping_in_pictures(&k).is_some_and(|s| !s.contains("hoose")));
+        }
+        // Only there are photos saved a second time: the other phone's folder holds none of this one's.
+        assert!(keeping_in_pictures(&Keeping::RecordUnreadable).is_some_and(|s| s.contains("copied again")));
+        assert!(keeping_in_pictures(&Keeping::OtherPhone).is_some_and(|s| !s.contains("again")));
+        assert_eq!(keeping_in_pictures(&Keeping::Again), None);
         assert_eq!(everything(193, 612_000_000), "193 photos (612 MB)");
         assert_eq!(everything(1, 2_500_000_000), "1 photo (2.5 GB)");
         assert_eq!(everything(0, 0), "");

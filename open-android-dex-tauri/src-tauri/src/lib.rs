@@ -18,6 +18,7 @@ mod remote_usb;
 mod scrcpy;
 mod send;
 mod shell;
+mod store;
 mod transfer;
 mod wireless;
 mod wm;
@@ -38,23 +39,30 @@ pub fn remote_cli() -> Option<i32> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    store::tie_adb_to_this_app();
     // A phone app opened at start (a pinned taskbar button) is timed from here.
     apps::note_start();
     let mut builder = tauri::Builder::default();
 
+    // The Mac App Store edition has no single-instance plugin: the plugin's
+    // socket lives in /tmp, which the sandbox does not let the app write, and
+    // LaunchServices already keeps an app that is opened again to one copy
+    // (store.rs).
     #[cfg(desktop)]
     {
-        // note: no window-state plugin — the launcher window is a fixed-size
-        // status surface; tauri.conf.json is the single source of truth.
-        builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            // A phone app pinned to the taskbar, clicked: its window, not this one.
-            if apps::open_from_args(app, &argv) {
-                return;
-            }
-            // This app started again by hand: its window — shown, if a pinned
-            // app started this run without it (apps/pin.rs).
-            apps::pin::show_main(app);
-        }));
+        if !store::sandboxed() {
+            // note: no window-state plugin — the launcher window is a fixed-size
+            // status surface; tauri.conf.json is the single source of truth.
+            builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+                // A phone app pinned to the taskbar, clicked: its window, not this one.
+                if apps::open_from_args(app, &argv) {
+                    return;
+                }
+                // This app started again by hand: its window — shown, if a pinned
+                // app started this run without it (apps/pin.rs).
+                apps::pin::show_main(app);
+            }));
+        }
     }
 
     builder
@@ -62,6 +70,7 @@ pub fn run() {
         .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_os::init())
+        .plugin(store::plugin())
         // Every step of a launch is written to disk — see diag.rs for why the
         // plugin's defaults (40 KB, keep one, no adb/scrcpy detail) left a
         // failed connection with nothing to look at.

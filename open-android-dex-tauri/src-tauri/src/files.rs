@@ -57,7 +57,8 @@
 //!   absolute or that contains `..`, because both make the target depend on
 //!   this process's working directory or on symlink resolution, which is how
 //!   "browse the computer" turns into "browse whatever the caller can
-//!   construct".
+//!   construct". The Mac App Store edition is the exception: it serves three
+//!   folders and refuses every path outside them ([`limits`]).
 //!
 //! Nothing here is exposed to the webview: no `#[tauri::command]`, nothing in
 //! `generate_handler!`. The React window drives none of this, and that is the
@@ -743,10 +744,11 @@ fn decoded(encoded: &str) -> Answer<String> {
 
 /// A path off the wire, decoded and vetted.
 ///
-/// See the module doc for why there is no root to be inside of. The two things
-/// refused here are the two that would make the effective target something the
-/// caller did not spell out: a relative path (resolved against whatever
-/// directory this process happens to be in) and any `..` component.
+/// See the module doc for why there is no root to be inside of, but for the
+/// Mac App Store edition's three folders. The two things refused everywhere
+/// are the two that would make the effective target something the caller did
+/// not spell out: a relative path (resolved against whatever directory this
+/// process happens to be in) and any `..` component.
 fn checked(encoded: &str) -> Answer<PathBuf> {
     let raw = decoded(encoded)?;
     if raw.is_empty() {
@@ -762,7 +764,42 @@ fn checked(encoded: &str) -> Answer<PathBuf> {
     if path.components().any(|c| matches!(c, Component::ParentDir)) {
         return Err(Fault::new("denied", format!("a path with ..: {raw}")));
     }
+    if !allowed(&path, limits().as_deref()) {
+        return Err(Fault::new("denied", format!("not in a folder this edition opens: {raw}")));
+    }
     Ok(path)
+}
+
+/// The only folders the phone may open, or `None` for the whole filesystem.
+///
+/// The Mac App Store edition has three, the ones its entitlements name:
+/// Downloads, Pictures and Movies (store.rs). The sandbox refuses almost every
+/// other path by itself, but never the app's own private folder, and that is
+/// where macOS keeps the app's links to those three: "Up" from Downloads
+/// opened it.
+fn limits() -> Option<Vec<PathBuf>> {
+    if !crate::store::sandboxed() {
+        return None;
+    }
+    // Without a handle there is no telling where the three are: none is open.
+    let Some(app) = app_handle() else {
+        return Some(Vec::new());
+    };
+    let path = app.path();
+    let three = [path.download_dir(), path.picture_dir(), path.video_dir()];
+    Some(three.into_iter().flatten().collect())
+}
+
+/// Whether `path` is one of the `limits` or inside one. Compared a whole name
+/// at a time, so `Downloads-old` is not inside `Downloads`.
+fn allowed(path: &Path, limits: Option<&[PathBuf]>) -> bool {
+    limits.is_none_or(|folders| folders.iter().any(|f| path.starts_with(f)))
+}
+
+/// Where "Up" leads from `dir`: nowhere from the top of a volume, and nowhere
+/// from a folder the `limits` end at.
+fn above<'a>(dir: &'a Path, limits: Option<&[PathBuf]>) -> Option<&'a str> {
+    dir.parent().filter(|p| allowed(p, limits))?.to_str()
 }
 
 // ── ROOTS ───────────────────────────────────────────────────────────────
@@ -783,7 +820,10 @@ struct Root {
 /// of these per platform (`src/path/desktop.rs`), it is already a dependency,
 /// and AGENTS.md's cheapest rule to keep is the one about not adding one.
 fn roots() -> Answer<Value> {
-    let mut all = volumes();
+    // The Mac App Store edition offers only the folders it opens: any other
+    // root would answer every click with a refusal.
+    let only = limits();
+    let mut all = if only.is_some() { Vec::new() } else { volumes() };
     let Some(app) = app_handle() else {
         // Only reachable if `start` was never called, which cannot happen on
         // a live connection — but a `None` here would otherwise be an unwrap.
@@ -799,6 +839,9 @@ fn roots() -> Answer<Value> {
         ("videos", path.video_dir()),
     ] {
         let Ok(dir) = resolved else { continue };
+        if !allowed(&dir, only.as_deref()) {
+            continue;
+        }
         if !dir.is_dir() || all.iter().any(|r| r.path == dir) {
             continue;
         }
@@ -1057,7 +1100,7 @@ fn list(dir: &Path) -> Answer<Value> {
         })
         .collect();
 
-    let parent = match dir.parent().and_then(|p| p.to_str()) {
+    let parent = match above(dir, limits().as_deref()) {
         Some(p) => Value::String(p.to_string()),
         None => Value::Null,
     };
@@ -2051,6 +2094,30 @@ mod tests {
 
         assert_eq!(checked(&b64("")).unwrap_err().code, "proto");
         assert_eq!(checked("not base64!").unwrap_err().code, "proto");
+    }
+
+    #[test]
+    fn the_store_edition_opens_three_folders_and_nothing_above_them() {
+        // As a sandboxed app sees them: side by side in its own private folder.
+        let private = PathBuf::from(host_path("Data"));
+        let three = ["Downloads", "Pictures", "Movies"].map(|f| private.join(f));
+        let only = Some(&three[..]);
+        let downloads = private.join("Downloads");
+
+        assert!(allowed(&downloads, only));
+        assert!(allowed(&downloads.join("trip").join("a.jpg"), only));
+        assert!(!allowed(&private, only));
+        assert!(!allowed(&private.join("Library"), only));
+        assert!(!allowed(&private.join("Downloads-old"), only));
+        assert!(!allowed(&downloads, Some(&[])), "none known, none open");
+
+        // "Up" works inside Downloads and ends there.
+        assert_eq!(above(&downloads.join("trip"), only), downloads.to_str());
+        assert_eq!(above(&downloads, only), None);
+
+        // Every other edition: all of it, as before.
+        assert!(allowed(&private, None));
+        assert_eq!(above(&downloads, None), private.to_str());
     }
 
     #[test]

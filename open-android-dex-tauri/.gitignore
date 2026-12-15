@@ -22,3 +22,8 @@ src-tauri/target
 # `resource path "resources\bin" doesn't exist` when it is missing.
 src-tauri/resources/bin/*
 !src-tauri/resources/bin/.gitkeep
+
+# The Mac App Store provisioning profile (tauri.appstore.conf.json). It names
+# the team and the signing certificate, so it stays out of this public repo:
+# download it from developer.apple.com and put it here before a store build.
+src-tauri/embedded.provisionprofile

@@ -1,0 +1,27 @@
+Open Android DeX is a free, open-source companion for Android phones. It needs an Android phone (Android 10 or newer) for anything beyond its start screen. Without a phone, the app shows how to connect one.
+
+To try it with a phone:
+1. On the phone, turn on USB debugging: Settings > About phone > tap Build number 7 times, then Settings > System > Developer options > USB debugging.
+2. Connect the phone to the Mac with a USB cable and open Open Android DeX. The phone asks "Allow USB debugging?". Tap Allow.
+3. The phone's desktop opens by itself, usually within half a minute: a window on the Mac with a taskbar and an app drawer. Phone apps open in windows of their own. If you close the desktop, click Open desktop again.
+
+What is inside the app: two open-source tools, adb (Android Debug Bridge, from the Android SDK) and scrcpy (screen mirroring). Both are inside the app bundle, signed with it, and run as the app's child processes in its sandbox. Both end when the app quits or is forced to quit. On the first connection, the app installs its own small launcher app on the phone over the cable. The phone's owner can remove it at any time.
+
+Why each permission:
+- USB: adb talks to the phone over the cable.
+- Network: adb's local server on 127.0.0.1, and wireless debugging on the local network (optional).
+- Incoming connections (com.apple.security.network.server): the phone's data reaches the app through servers that listen on the Mac. They listen on 127.0.0.1 only, so nothing else on the network can connect to them:
+  - adb's server, port 5037. The app finds Android phones, opens their desktop and apps, and copies files through it. The app starts it when it opens and stops it when it quits.
+  - scrcpy, a port from 27183 to 27199, when a phone window opens. The phone sends its screen and sound to it through adb.
+  - The app's file service, a port from 7192 to 7199, for the phone's File transfer window.
+  - The Linux window's picture, on a port that macOS picks.
+  adb also opens a UDP socket for Bonjour discovery, to find phones that offer wireless debugging. adb and scrcpy run as child processes and inherit the app's sandbox, so the entitlement has to be on the app itself.
+  To check this without a phone, open the app, then run this in Terminal: lsof -nP -iTCP:5037 -sTCP:LISTEN
+  It lists adb, started by the app, listening on 127.0.0.1:5037. If macOS asks about access to a removable volume, answer that first: adb looks through the USB devices before it starts listening.
+- Downloads: files sent from the phone are saved there.
+- Pictures: "Keep a copy" saves the phone's photos to Pictures/Open Android DeX. It stays off until the user turns it on.
+- Movies: the phone's File transfer window can open the Mac's Downloads, Pictures and Movies folders.
+- Accessibility (asked only when needed): to resize the phone's window, make it full screen, and read three-finger swipes over it. Everything else works without it.
+
+No account, no sign-in, no ads, no data collected. Open Android DeX is an independent project, not made by or affiliated with Google or Samsung.
+Source code: https://github.com/dotnetdreamer/open-android-dex

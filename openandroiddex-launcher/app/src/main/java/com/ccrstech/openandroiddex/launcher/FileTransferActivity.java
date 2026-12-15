@@ -205,6 +205,7 @@ public class FileTransferActivity extends Activity {
 
         TextView meta;
         TextView bar;
+        Button up;
         LinearLayout chips;
         LinearLayout notice;
         LinearLayout list;
@@ -552,11 +553,11 @@ public class FileTransferActivity extends Activity {
         bar.addView(pane.bar, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        Button up = flatButton(s(R.string.ft_up));
-        up.setOnClickListener(v -> {
+        pane.up = flatButton(s(R.string.ft_up));
+        pane.up.setOnClickListener(v -> {
             if (pane.parent != null) navigate(pane, pane.parent);
         });
-        bar.addView(up);
+        bar.addView(pane.up);
 
         Button folder = flatButton(s(R.string.ft_new_folder));
         folder.setOnClickListener(v -> newFolder(pane));
@@ -606,6 +607,9 @@ public class FileTransferActivity extends Activity {
     private void renderPane(Pane pane) {
         if (pane.list == null) return;
         pane.bar.setText(pane.path == null ? "" : pane.path);
+        // Off where there is no folder above to open, at half alpha as in copyButton.
+        pane.up.setEnabled(pane.parent != null);
+        pane.up.setAlpha(pane.parent != null ? 1f : 0.45f);
         pane.meta.setText(metaFor(pane));
         renderChips(pane);
         renderNotice(pane);
@@ -957,6 +961,8 @@ public class FileTransferActivity extends Activity {
         if (!pane.isHost && WebFiles.resolve(phoneRoot(), path) == null) return;
         pane.selection.clear();
         pane.path = path;
+        // Still the old folder's. The new one's comes with its listing; Up is off until then.
+        pane.parent = null;
         load(pane);
         renderArrows();
     }

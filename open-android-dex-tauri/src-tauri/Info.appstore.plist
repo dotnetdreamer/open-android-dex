@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Info.plist's keys for the Mac App Store edition (bundle.macOS.infoPlist in
+  tauri.appstore.conf.json). The Tauri CLI still merges src-tauri/Info.plist
+  as well, so its openandroiddex:// URL scheme is registered here too: the
+  scheme is harmless in this edition, which keeps no phone apps in the Dock
+  (src/store.rs), so nothing it makes ever opens such a URL.
+-->
+<plist version="1.0">
+<dict>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Open Android DeX looks for phones offering wireless debugging on your local network, so you can connect without a cable.</string>
+
+    <!--
+      adb finds a phone on USB by opening every USB interface on the Mac and
+      looking for the adb one. When a USB drive is plugged in, opening the
+      drive's interface raises macOS's "access files on a removable volume"
+      prompt, and adb waits for the answer (seen on the Mac with a USB SSD
+      plugged in, 2026-12-14). Once answered, either way, adb carries on and
+      starts at once on later launches. No file on the drive is ever read.
+    -->
+    <key>NSRemovableVolumesUsageDescription</key>
+    <string>Open Android DeX checks the USB devices plugged into your Mac to find your Android phone. Files on a USB drive are never read.</string>
+
+    <key>NSBonjourServices</key>
+    <array>
+        <string>_adb-tls-pairing._tcp</string>
+        <string>_adb-tls-connect._tcp</string>
+        <string>_adb._tcp</string>
+    </array>
+
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.utilities</string>
+</dict>
+</plist>

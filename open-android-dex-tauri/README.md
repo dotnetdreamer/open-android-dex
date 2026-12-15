@@ -37,6 +37,8 @@ npm run tauri build
 
 - **Windows** → NSIS installer under `src-tauri/target/release/bundle/nsis/`.
 - **macOS** → `.app` and `.dmg` under `src-tauri/target/release/bundle/`.
+- **Mac App Store** → [appstore/README.md](appstore/README.md), on a Mac, once the
+  version is released on GitHub.
 
 ## Platform differences
 

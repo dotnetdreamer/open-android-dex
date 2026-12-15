@@ -27,6 +27,14 @@ export const IS_WINDOWS = platform() === "windows";
 export const IS_LINUX = platform() === "linux";
 
 /**
+ * The Mac App Store edition: this app inside Apple's App Sandbox
+ * (src-tauri/src/store.rs). Set before any script runs, like the platform
+ * above, so a button this edition leaves out is never drawn.
+ */
+export const SANDBOXED =
+  (window as unknown as { __OADX_SANDBOXED__?: boolean }).__OADX_SANDBOXED__ === true;
+
+/**
  * What to call the machine the app is running on, in a sentence.
  *
  * The UI copy said "this PC" throughout, which is the ordinary word on Windows
