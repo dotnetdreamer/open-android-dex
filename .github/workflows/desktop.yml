@@ -405,9 +405,22 @@ jobs:
              mingw-w64 mingw-w64-tools libz-mingw-w64-dev
 
       - name: Install the build's tools (macOS)
-        if: env.WANTED == '1' && steps.cache.outputs.cache-hit != 'true' && startsWith(matrix.target, 'macos-')
-        # upstream release.yml, build-macos-*
+        if: env.WANTED == '1' && steps.cache.outputs.cache-hit != 'true' && matrix.target == 'macos-aarch64'
+        # upstream release.yml, build-macos-aarch64
         run: brew install meson nasm libiconv zlib automake autoconf libtool
+
+      - name: Install the build's tools (macOS, Intel)
+        if: env.WANTED == '1' && steps.cache.outputs.cache-hit != 'true' && matrix.target == 'macos-x86_64'
+        # Not upstream's list. Homebrew has made no new packages for Intel Macs since
+        # September 2026, so its meson compiled Python and OpenSSL here for an hour,
+        # then failed: v0.3.38 was never released. meson comes from PyPI instead, and
+        # ninja is on the runner. zlib and libiconv are macOS's own, as in every Intel
+        # client before: it never linked Homebrew's.
+        run: |
+          brew install nasm automake autoconf libtool
+          python3 -m venv "$RUNNER_TEMP/meson"
+          "$RUNNER_TEMP/meson/bin/pip" install meson==1.12.1
+          echo "$RUNNER_TEMP/meson/bin" >> "$GITHUB_PATH"
 
       - name: Build scrcpy's client from source, with our patch
         if: env.WANTED == '1' && steps.cache.outputs.cache-hit != 'true'
