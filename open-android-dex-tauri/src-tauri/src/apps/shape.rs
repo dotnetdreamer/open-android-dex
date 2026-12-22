@@ -66,6 +66,27 @@ fn fit_within(want: (f64, f64), room: (f64, f64), bar: f64) -> (f64, f64) {
     (want.0 * k, want.1 * k)
 }
 
+/// Where a picture `cw`×`ch` pixels big goes in an area of `aw`×`ah`, as large
+/// as fits with its shape kept: x and y from the top left, width, height.
+///
+/// In whole pixels, and one for one where it can be: a picture half a pixel
+/// off has every line of its text blurred into the next. A display's sides are
+/// even and an area's may be odd (a phone's 915 points on a screen of one pixel
+/// to the point), so the picture may be a pixel short of it. That pixel is left
+/// empty, at the right or the bottom, not stretched over.
+pub fn place(cw: u32, ch: u32, aw: u32, ah: u32) -> (i32, i32, u32, u32) {
+    if cw == 0 || ch == 0 {
+        return (0, 0, aw, ah);
+    }
+    if (cw..=cw + 1).contains(&aw) && (ch..=ch + 1).contains(&ah) {
+        return (0, 0, cw, ch);
+    }
+    let scale = (aw as f64 / cw as f64).min(ah as f64 / ch as f64);
+    let w = ((cw as f64 * scale).round() as u32).min(aw).max(1);
+    let h = ((ch as f64 * scale).round() as u32).min(ah).max(1);
+    ((aw.saturating_sub(w) / 2) as i32, (ah.saturating_sub(h) / 2) as i32, w, h)
+}
+
 /// What a window does to give its app a size.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Plan {
@@ -196,6 +217,30 @@ mod tests {
         assert_eq!(layout_at(960.0, 484.0), Layout::Phone);
         // Maximised at 175 %: short of 600 points, a tablet by the lean.
         assert_eq!(layout_at(1097.0, 537.0), Layout::Tablet);
+    }
+
+    #[test]
+    fn a_picture_goes_one_for_one_where_it_can() {
+        assert_eq!(place(412, 892, 412, 892), (0, 0, 412, 892));
+        // A side of the area odd, or both: the display is a pixel short of it, and is not stretched.
+        assert_eq!(place(412, 914, 412, 915), (0, 0, 412, 914));
+        assert_eq!(place(1170, 996, 1171, 996), (0, 0, 1170, 996));
+        assert_eq!(place(1110, 914, 1111, 915), (0, 0, 1110, 914));
+        // Drawn smaller than the window, for an encoder that takes no more: over all of it.
+        assert_eq!(place(1920, 1050, 2560, 1400), (0, 0, 2560, 1400));
+    }
+
+    #[test]
+    fn a_picture_of_another_shape_is_letterboxed() {
+        // the window made wider, the phone not there yet: bars at the sides
+        assert_eq!(place(400, 800, 800, 800), (200, 0, 400, 800));
+        // taller: bars above and below
+        assert_eq!(place(800, 400, 800, 800), (0, 200, 800, 400));
+        // an odd one is whole pixels all the same
+        assert_eq!(place(400, 800, 405, 800), (2, 0, 400, 800));
+        // no picture yet, and no room
+        assert_eq!(place(0, 0, 300, 200), (0, 0, 300, 200));
+        assert_eq!(place(400, 800, 0, 0), (0, 0, 1, 1));
     }
 
     #[test]

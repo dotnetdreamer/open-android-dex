@@ -235,10 +235,119 @@ the encoder when
   the last 32 round trips sizes it, between 2 and 12 frames,
 - and it is not faster than the window asked for (60).
 
-A second in which a frame waited on the link for a fifth of it drops the
-bitrate by 30 %; three seconds it kept up raise it by 25 %, to the ceiling the
-window asked for. A slow link costs frames, never latency. A display size no
-encoder takes as it is goes this way too, scaled by the draw.
+A slow link costs frames, never latency. A window the encoder says it cannot
+take at 60 frames a second goes this way too, on a cable as well.
+
+**The bitrate** has a ceiling that follows the window's size, set again by a
+resize. On a cable it is 0.4 bits for each pixel of each frame at 60 a second,
+between 8 and 40 Mb/s, and it stays there. Over Wi-Fi it is 16 Mb/s at 1080p,
+in proportion to the pixels, between 5.6 and 24, and that is where it may get
+to: it starts at half, and each second decides.
+
+- The link kept up: 25 % more. Not for a picture that spends less than half of
+  what it may: it shows nothing about the link.
+- A frame waited on the link for a fifth of the second, and the usual answer
+  came two frames or more after the quickest: the pictures are late. If the
+  link is what makes them late, 30 % less; and if it still is in the next
+  second, down at once to 70 % of what it carries. For the next 30 s it stays
+  30 % below what was too much, and from then on it takes three seconds to
+  raise it.
+- The pictures are late, but not for the link: 30 % less too, but only down to
+  where it started, and after three good seconds up again. From below that it
+  goes back up to it.
+
+Whether it is the link shows in the rate each frame crossed at: the bytes on
+the way when it went, over the time it took. A slow link takes every frame at
+about one rate. A busy computer or a jammed radio holds some frames up and lets
+some fly. In the late seconds the rate a fifth of the frames beat was 1.0–1.6
+times the rate a fifth fell short of on links made to carry 1.5 and 3 Mb/s (21
+seconds of 23), and 5–13 times with an A13 on a jammed Wi-Fi. The line is at
+2.5. A second with few answers can be under it by chance: 5 late seconds of 90
+on that Wi-Fi were. So one second takes only a step. It used to go straight to
+what the link had carried, and once, as a scroll began, that was 0.5 Mb/s, with
+20 s of a blurred page after it.
+
+What the link carries is the middle one of those rates: 1.4–2.7 and 2.9–4.1 Mb/s
+in the late seconds on the links of 1.5 and 3. The bytes answered in a second
+say less, 0.4–3.8 and 1.4–4.6 there: they are few when the page began to move
+halfway through it.
+
+A jam is worth half the bits and no more. With the A13 on that Wi-Fi, the
+bitrates in turn every four seconds in one window, a picture came this long
+after the phone composed it (the median, and the mean):
+
+| | 9 Mb/s | 4.5 | 2.2 | 1.1 |
+| --- | --- | --- | --- | --- |
+| Lightly jammed | 35, 55 ms | 31, 41 ms | 31, 42 ms | 34, 66 ms |
+| Heavily, the Mac busy too | 93, 133 ms | 44, 102 ms | | |
+| Detail left | 84 % | 61 % | 31 % | 29 % |
+
+Part of the jam was the Mac's own. About every 510 ms nothing got through for
+80–100 ms: one ping in five from the Mac to the router took 83 ms on average,
+and none of the A13's to the same router took over 12. By that beat it is
+AirDrop's radio (`awdl0`, which was on), leaving the network's channel for its
+own; it was not tried with that off. No bitrate helps there. A router on
+AirDrop's own channel (44 at 5 GHz in Europe), or a Mac on a network cable,
+should; neither was tried.
+
+It is never more than the encoder says it takes (20 Mb/s on an A13), and an
+encoder spends it only while the picture moves.
+
+It used to be 8 Mb/s at 1080p on every way there, from 2.8 for a phone's
+window, and to drop by 30 % whenever a frame had waited, down to 0.5 Mb/s. Two
+things were wrong with that. A page being scrolled is new in nearly every
+frame, and at those bitrates it smeared until it stood still. And late answers
+were always put down to the link, and it was cut until they were in time, or it
+was at 0.5: an N55 on a cable was cut 34 times in half an hour while its Mac was
+building something.
+
+What is left of the page's own fine detail in the window on a Mac, while it
+moves at up to 1,100–1,200 pixels a second, in a window of 1170×996 or a pixel
+more:
+
+| | Before | Now |
+| --- | --- | --- |
+| A13 on a cable, a page of pictures and text in Chrome | 48 %, 25.7 dB | 92 %, 32.5 dB |
+| The same page, the A13 on the jammed Wi-Fi | 15–17 %, 21 dB (four runs) | 83–90 %, 31–32 dB (five) |
+| Reddit's feed, the A13 on the same Wi-Fi, by the trackpad | 75 % (one run) | 98 and 96 % |
+| S25 over Wi-Fi, the list in Settings | 51–63 %, 26 dB | 100–101 %, 39–42 dB |
+
+Nearly all of the S25's difference is the picture's place in the window ("On a
+Mac"), not the bitrate: standing still, the same window had 62 % before too.
+On a cable and on a good Wi-Fi the frame rate and the delay are as they were.
+On the jammed one the pictures came 29–55 ms after the phone composed them
+instead of 25–30, at about 41 frames a second instead of 45: the price of a page
+that can be read. Reddit's came after 44 and 81 ms instead of 36. All the runs
+over Wi-Fi are from before a jam lowered the bitrate: while one lasts there is
+less detail now, and less delay (the table of bitrates).
+
+A slow link pays for going down a step first. On one made to carry 3 Mb/s, one
+run each, the start of a scroll was late for seven seconds, by up to 1.6 s,
+where it had been late for four, by up to 0.6 s; from then on by 15–30 ms (14–47
+before). Most of it is the first picture of a scroll, often 100–500 KB.
+
+**The picture's size** is the window's own, pixel for pixel, if the encoder
+takes it at 30 frames a second or more. Only a larger one is drawn smaller, a
+16th at a time, and stretched back on the computer, which blurs text. It used
+to be drawn at whatever size the encoder's stated limit gave at 60. A DOOGEE
+N55 states 1080p at 30, so its windows were blurred from about a million
+pixels up, over a cable too, and one maximised on a 1440p screen came at half
+its size. What an encoder makes at a size is taken as its stated limit or what
+the maker measured (`getAchievableFrameRatesFor`), whichever is more. On the
+N55, Settings scrolling, over USB:
+
+| The window | Sent before | Sent now |
+| --- | --- | --- |
+| 1170×996 | 1022×870, 54–59 fps, 19 ms in the phone | 1170×996, 59–60 fps, 20 ms |
+| 2560×1400 | 1280×700, 59–60 fps, 21 ms | 1920×1050, 45–54 fps, 37 ms |
+
+With a second window playing beside it, the first made 41–53 fps before and
+48–53 now, 30–31 ms in the phone before and 34–37 ms now. The other is still
+not the window's own size: that encoder stops at 1920 pixels across.
+
+Drawing straight into the encoder keeps to the stated limit, since nothing
+holds the display to the encoder's speed there: given 60 frames a second at
+1920×1080, where it makes 45, the N55's ran 390 ms late.
 
 **The drain** waits for the encoder's output a second at a time rather than
 asking every 50 ms: each ask is a round trip through MediaCodec's own looper,
@@ -773,6 +882,14 @@ drag and a live resize too. The phone pads its picture to its encoder's
 alignment at the right and the bottom; the layer sits in a clip the size of
 the app's part, which cuts the padding off, letterboxed for the moment a
 resize takes to reach the phone, as on Windows.
+
+It is put on whole pixels of the screen, one for one, at the top left of the
+view (`shape::place`, Windows' too). A display's sides are even, and a view's
+may be odd on a screen of one pixel to the point: a phone's 915 points are, and
+half the sizes a window is dragged to. Centred there, the picture was half a
+pixel off, and every line of text was blurred into the next: 62 % of the fine
+detail was left at 1170×997, and all of it at 1170×996. The view's last pixel
+is left empty instead.
 
 The title bar is macOS's own, with Back and More beside the window's buttons
 (a title bar accessory): an Android app needs a Back, and a Mac keyboard has
@@ -1909,3 +2026,7 @@ Not yet:
   rather than after 30 s. Nor measured: what the rest gains while the sound is
   not carried, over the cable or over Wi‑Fi. The device test's putting back a
   phone whose media was muted before it ran is written, not run.
+- **The picture's size, place and bitrate as of December 2026**: Windows has
+  only been type-checked. An N55 has run the size but not the bitrates. Half the
+  bits in a jam has run on the A13's server alone, not in the app. Every scroll
+  measured was input made for the test, no hand on a trackpad.

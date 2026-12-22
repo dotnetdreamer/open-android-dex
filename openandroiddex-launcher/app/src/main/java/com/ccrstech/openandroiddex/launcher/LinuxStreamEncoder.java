@@ -51,10 +51,11 @@ import java.util.List;
  * encoder down rather than piling frames up.
  *
  * <p>The choice of encoder and its configuration ({@link #candidates},
- * {@link #fit}, {@link #configure}) are public: the app windows on the computer
+ * {@link #configure}) are public: the app windows on the computer
  * (openandroiddex-wmd, AppVideo) feed a hardware encoder the same way, from a
  * virtual display instead of a texture of Xvnc's pixels, and the window
- * daemon's dex compiles this file for them.
+ * daemon's dex compiles this file for them. The size they send is a rule of
+ * their own (AppVideo's {@code sharpest}), not {@link #fit}.
  */
 public final class LinuxStreamEncoder {
 

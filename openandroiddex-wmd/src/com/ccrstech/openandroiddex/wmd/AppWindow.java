@@ -42,12 +42,18 @@ import java.util.List;
  * a key frame. Only if the computer does not, or the app is opened on the
  * phone meanwhile, does the window end as it would have, the app handed back.
  *
- * <p>The pace, the bitrate's rule and their numbers are the desktop stream's
- * (doc/apps-on-pc.md, "The pace"; LinuxStream's before it): the newest
- * frame goes into the encoder once the encoder holds fewer than two and the link
- * holds fewer than its round trip in frames, never faster than the window asked
- * for; a second in which a frame waited on the link for a fifth of it drops the
- * bitrate by 30 %, three seconds it kept up raise it by 25 %.
+ * <p>The pace and its numbers are the desktop stream's (doc/apps-on-pc.md, "The
+ * pace"; LinuxStream's before it): the newest frame goes into the encoder once
+ * the encoder holds fewer than two and the link holds fewer than its round trip
+ * in frames, never faster than the window asked for. The bitrate has a rule of
+ * its own: a second in which a frame waited on the link for a fifth of it takes
+ * 30 % off, if it is the link that is slow ({@link #EVEN}), and the next one in
+ * a row drops it to under what the link carries. Late for another reason, it
+ * goes down a step at a time too, but only to where a window starts. A second
+ * the link kept up raises it by 25 %; after a late one it takes three, and once
+ * the link was too slow, three for every step, up to well under what was too
+ * much. On a cable it is another ({@link #CABLE_BITS_PER_PIXEL}) and stays where
+ * it is.
  */
 final class AppWindow implements LinuxStreamEncoder.Output, AppVideo.Gate {
 
@@ -65,10 +71,42 @@ final class AppWindow implements LinuxStreamEncoder.Output, AppVideo.Gate {
     private static final long ACK_GIVE_UP_MS = 3000;
     private static final double BEHIND_SLOW = 0.2;
     private static final double BEHIND_FINE = 0.02;
+    /** How many frames later than the quickest answer the usual one comes. */
+    private static final double LATE_SLOW = 2;
+    private static final double LATE_FINE = 1;
+    /**
+     * What makes answers late: a slow link, or a busy computer or a jammed
+     * radio, which hold them up now and then. Fewer bits cure the first. The
+     * others' come a little sooner for half the bits, and no sooner for fewer
+     * still: that only blurs the picture. A slow link takes every frame at about
+     * one rate: the bytes on the way when the frame went, over the time it took.
+     * The others hold some frames and let some fly: the rate a fifth of them
+     * beat is this many times the rate a fifth fell short of, or more.
+     */
+    private static final double EVEN = 2.5;
+    /** After late pictures, at least this many good seconds before the bitrate goes up again: a jam comes and goes. */
+    private static final int GOOD_AFTER_LATE = 3;
+    /** What was too much for the link is not tried again before this long: each try is a second of late pictures. */
+    private static final long TOO_MUCH_MS = 30_000;
+    /**
+     * Of what a slow link carries, the next second gets this much: the frames it
+     * still holds have to get through too, and an encoder takes a second or two
+     * to come down.
+     */
     private static final double BITRATE_DOWN = 0.7;
     private static final double BITRATE_UP = 1.25;
     private static final int MIN_BITRATE = 500_000;
     private static final int MAX_BITRATE = 80_000_000;
+    /**
+     * What each pixel of each frame may cost on a cable. A page being scrolled
+     * is new in nearly every frame, and at the bitrate for a slower link it
+     * smeared until it stood still. An encoder spends this only while the
+     * picture moves, and takes no longer over it.
+     */
+    private static final double CABLE_BITS_PER_PIXEL = 0.4;
+    /** …within these: the most is half of what the slowest cable tried carries, a Redmi 9A's 10 MB/s. */
+    private static final int CABLE_MIN_BITRATE = 8_000_000;
+    private static final int CABLE_MAX_BITRATE = 40_000_000;
     /**
      * How often the display's tasks are looked at — what closes a window whose
      * app has gone: often for a moment after the window opened or was used
@@ -145,12 +183,16 @@ final class AppWindow implements LinuxStreamEncoder.Output, AppVideo.Gate {
     private volatile boolean trusted;
     /** What the window wants done with the app when it closes: "phone" hands it back, "close" ends it. */
     private volatile String onClose = "phone";
-    /** On a cable: the display draws straight into the encoder (AppVideo#direct). */
+    /** The computer reaches the phone over a cable. */
+    private volatile boolean cable;
+    /** The display draws straight into the encoder (AppVideo#direct): on a cable, if the encoder keeps up. */
     private boolean direct;
 
     // the open request
     private volatile int bitrate;
     private volatile int ceiling;
+    /** The computer set the ceiling itself; otherwise it follows the window's size. */
+    private boolean ceilingAsked;
     private int fps = 60;
 
     // pacing: the GL thread's draws, the drain's sends, the input thread's acknowledgements
@@ -159,7 +201,14 @@ final class AppWindow implements LinuxStreamEncoder.Output, AppVideo.Gate {
     private long lastDrawAt;
     private long sent;
     private long acked;
-    private final ArrayDeque<Long> sentAt = new ArrayDeque<>();
+    /** When each frame the computer has not answered went out, its bytes, and all that were on the way then, its own too. */
+    private final ArrayDeque<long[]> sentAt = new ArrayDeque<>();
+    private long onTheWay;
+    /** Since the bitrate was last looked at: the bytes answered, how long each answer took, and the link's rate meanwhile. */
+    private long ackedBytes;
+    private final long[] answers = new long[128];
+    private final double[] rates = new double[128];
+    private int answered;
     private final long[] rtts = new long[RTT_SAMPLES];
     private int rttCount;
     private long rttMedianNs = -1;
@@ -168,6 +217,11 @@ final class AppWindow implements LinuxStreamEncoder.Output, AppVideo.Gate {
     private long linkBlockedSince;
     private long linkWaitMs;
     private int keptUp;
+    /** The bitrate the link was too slow for, since the computer came, and when; 0 for none. */
+    private int tooMuch;
+    private long tooMuchAt;
+    /** The last second looked at was one of a slow link's. */
+    private boolean slowLink;
 
     // stats, drain thread
     private long statsSince = SystemClock.elapsedRealtime();
@@ -276,6 +330,7 @@ final class AppWindow implements LinuxStreamEncoder.Output, AppVideo.Gate {
             inFlight = 0;
             sent = acked = 0;
             sentAt.clear();
+            onTheWay = 0;
             linkBlockedSince = 0;
         }
         long until;
@@ -342,6 +397,7 @@ final class AppWindow implements LinuxStreamEncoder.Output, AppVideo.Gate {
             inFlight = 0;
             sent = acked = 0;
             sentAt.clear();
+            onTheWay = ackedBytes = answered = 0;
             rttCount = 0;
             rttMedianNs = -1;
             minRttNs = Long.MAX_VALUE;
@@ -355,6 +411,7 @@ final class AppWindow implements LinuxStreamEncoder.Output, AppVideo.Gate {
         int nh = even(clamp(req.optInt("h", height), MIN_H, MAX_H));
         int nd = clamp(req.optInt("dpi", dpi), 72, 960);
         boolean wantDirect = req.optBoolean("direct", direct);
+        cable = wantDirect;
         synchronized (this) {
             // On a cable the display draws straight into the encoder; over Wi-Fi through the texture, paced.
             AppVideo old2 = null;
@@ -370,7 +427,7 @@ final class AppWindow implements LinuxStreamEncoder.Output, AppVideo.Gate {
             width = nw;
             height = nh;
             dpi = nd;
-            bitrate = ceiling = clamp(req.optInt("bitrate", defaultBitrate(nw, nh)), MIN_BITRATE, MAX_BITRATE);
+            startBudget(req);
             newEncoder();
             if (old2 != null) old2.close();
         }
@@ -393,10 +450,9 @@ final class AppWindow implements LinuxStreamEncoder.Output, AppVideo.Gate {
         height = even(clamp(open.optInt("h", 892), MIN_H, MAX_H));
         dpi = clamp(open.optInt("dpi", 160), 72, 960);
         fps = clamp(open.optInt("fps", 60), 10, 120);
-        bitrate = clamp(open.optInt("bitrate", defaultBitrate(width, height)), MIN_BITRATE, MAX_BITRATE);
-        ceiling = bitrate;
+        cable = direct = open.optBoolean("direct", false);
+        startBudget(open);
         if ("close".equals(open.optString("onClose"))) onClose = "close";
-        direct = open.optBoolean("direct", false);
 
         long t0 = SystemClock.uptimeMillis();
         video = AppVideo.open(String.valueOf(serial), width, height, direct);
@@ -607,6 +663,9 @@ final class AppWindow implements LinuxStreamEncoder.Output, AppVideo.Gate {
             e = video.start(bitrate, fps, this, this);
         }
         if (direct && display != null) display.setSurface(video.sink());
+        // The most this encoder takes, if that is less.
+        ceiling = Math.min(ceiling, e.mostBitrate);
+        bitrate = Math.min(bitrate, ceiling);
         JSONObject v = new JSONObject();
         try {
             v.put("t", "video").put("codec", "avc").put("encoder", e.name).put("hw", e.hardware)
@@ -631,7 +690,14 @@ final class AppWindow implements LinuxStreamEncoder.Output, AppVideo.Gate {
         width = w;
         height = h;
         dpi = newDpi;
-        if (sized) newEncoder();
+        if (!sized) return;
+        if (!ceilingAsked) {
+            // More pixels, more bits: the new size's ceiling, and the share of it the link was carrying.
+            double carried = bitrate / (double) ceiling;
+            ceiling = budget(w, h);
+            bitrate = clamp((int) (ceiling * carried), MIN_BITRATE, ceiling);
+        }
+        newEncoder();
     }
 
     // ── the task watcher (the server's timer thread) ──
@@ -781,7 +847,8 @@ final class AppWindow implements LinuxStreamEncoder.Output, AppVideo.Gate {
             synchronized (pace) {
                 if (inFlight > 0) inFlight--;
                 sent++;
-                sentAt.addLast(System.nanoTime());
+                onTheWay += len;
+                sentAt.addLast(new long[]{System.nanoTime(), len, onTheWay});
             }
         }
         if (firstFrameAt == 0) {
@@ -799,7 +866,7 @@ final class AppWindow implements LinuxStreamEncoder.Output, AppVideo.Gate {
     /** Once a second, from the drain: the numbers, and the bitrate held to what the link carries. */
     private void report(long now) {
         long period = now - statsSince;
-        adapt(period, statsFrames);
+        adapt(period, statsFrames, statsBytes);
         JSONObject j = new JSONObject();
         try {
             double secs = period / 1000.0;
@@ -830,28 +897,76 @@ final class AppWindow implements LinuxStreamEncoder.Output, AppVideo.Gate {
         }
     }
 
-    private void adapt(long periodMs, int frames) {
-        long waited;
+    private void adapt(long periodMs, int frames, long bytes) {
+        long waited, carried;
+        double late, carries;
+        boolean waiting, even;
         synchronized (pace) {
-            if (linkBlockedSince != 0) {
+            waiting = linkBlockedSince != 0;
+            if (waiting) {
                 long now = SystemClock.uptimeMillis();
                 linkWaitMs += now - linkBlockedSince;
                 linkBlockedSince = now;
             }
             waited = linkWaitMs;
             linkWaitMs = 0;
+            carried = ackedBytes * 8000 / Math.max(1, periodMs);
+            int n = Math.min(answered, answers.length);
+            Arrays.sort(answers, 0, n);
+            Arrays.sort(rates, 0, n);
+            late = n == 0 ? 0 : (answers[n / 2] - minRttNs) / 1e9 * fps;
+            even = n >= 5 && rates[n * 4 / 5] < rates[n / 5] * EVEN;
+            carries = n == 0 ? 0 : rates[n / 2] * 8e9;
+            ackedBytes = 0;
+            answered = 0;
         }
+        // A cable carries all the picture may cost. A frame that waits there waits for a busy computer's
+        // answer, and fewer bits only blur it: down to 0.5 Mb/s on an N55, while its Mac was building something.
+        if (cable) return;
         double behind = (double) waited / Math.max(1, periodMs);
         int now = bitrate;
-        if (behind > BEHIND_SLOW) {
-            keptUp = 0;
-            int next = Math.max(MIN_BITRATE, (int) (now * BITRATE_DOWN));
-            if (next < now) setBitrate(next, "the link is behind (" + Math.round(behind * 100) + "% waiting)");
-        } else if (behind < BEHIND_FINE && frames >= fps / 4 && now < ceiling) {
-            if (++keptUp >= 3) {
+        // What the picture would cost with no frame left out: less than it may, if there is little in it.
+        double spends = bytes * 8.0 * fps / Math.max(1, frames);
+        long at = SystemClock.uptimeMillis();
+        boolean known = tooMuch != 0 && at - tooMuchAt < TOO_MUCH_MS;
+        boolean again = slowLink, tooLate = behind > BEHIND_SLOW && late > LATE_SLOW;
+        slowLink = tooLate && even;
+        if (slowLink) {
+            // One such second takes a step: in a jam its few answers may come at one rate by chance. The next in a
+            // row is the link, and goes to under what that carries at once: a step at a time, every second in
+            // between is a longer queue. What it carries is the rate, not the bytes answered: a page that began to
+            // move halfway through the second had few.
+            int next = (int) Math.max(MIN_BITRATE, (again ? Math.min(carries, now) : now) * BITRATE_DOWN);
+            if (next < Math.min(now, spends)) {
+                if (!known) {
+                    tooMuch = now;
+                    tooMuchAt = at;
+                }
                 keptUp = 0;
-                setBitrate(Math.min(ceiling, (int) (now * BITRATE_UP)), "the link keeps up");
+                setBitrate(next, "the link is behind (" + Math.round(behind * 100) + "% waiting)");
+                return;
             }
+        } else if (tooLate) {
+            // Something else holds the pictures up. Smaller ones still get through a jam sooner, down to about half
+            // the most they may cost: that far, and sharp again once they are in time.
+            int next = Math.max(start(), (int) (now * BITRATE_DOWN));
+            if (next < Math.min(now, spends)) {
+                keptUp = 1 - GOOD_AFTER_LATE;
+                setBitrate(next, "the pictures are late (" + Math.round(behind * 100) + "% waiting)");
+                return;
+            }
+        }
+        // A picture with little in it does not show that the link carries more.
+        if (spends < now / 2.0) return;
+        int limit = known ? Math.min(ceiling, (int) (tooMuch * BITRATE_DOWN)) : ceiling;
+        // Held up by something else, and all it was given got through: back to where a window starts.
+        boolean back = !even && carried >= now && now < start();
+        if (back) limit = Math.max(limit, start());
+        boolean fine = behind < BEHIND_FINE || late < LATE_FINE && !waiting;
+        if (frames < fps / 4 || now >= limit || !fine && !back) return;
+        if (++keptUp >= (tooMuch == 0 ? 1 : 3)) {
+            keptUp = 0;
+            setBitrate(Math.min(limit, (int) (now * BITRATE_UP)), "the link keeps up");
         }
     }
 
@@ -1095,6 +1210,7 @@ final class AppWindow implements LinuxStreamEncoder.Output, AppVideo.Gate {
             case "bitrate": {
                 int asked = clamp(j.optInt("bitrate", ceiling), MIN_BITRATE, MAX_BITRATE);
                 ceiling = asked;
+                ceilingAsked = true;
                 keptUp = 0;
                 setBitrate(asked, "the computer's route changed");
                 break;
@@ -1326,10 +1442,14 @@ final class AppWindow implements LinuxStreamEncoder.Output, AppVideo.Gate {
     private void acked() {
         synchronized (pace) {
             acked++;
-            Long at = sentAt.pollFirst();
-            if (at != null) {
-                long rtt = System.nanoTime() - at;
+            long[] frame = sentAt.pollFirst();
+            if (frame != null) {
+                ackedBytes += frame[1];
+                onTheWay -= frame[1];
+                long rtt = System.nanoTime() - frame[0];
                 minRttNs = Math.min(minRttNs, rtt);
+                rates[answered % rates.length] = frame[2] / Math.max(1e6, rtt - minRttNs);
+                answers[answered++ % answers.length] = rtt;
                 rtts[rttCount++ % RTT_SAMPLES] = rtt;
                 if (rttCount % 4 == 0 || rttCount < RTT_SAMPLES) {
                     long[] sorted = Arrays.copyOf(rtts, Math.min(rttCount, RTT_SAMPLES));
@@ -1388,10 +1508,27 @@ final class AppWindow implements LinuxStreamEncoder.Output, AppVideo.Gate {
         return m == null || m.isEmpty() ? e.toString() : m;
     }
 
-    /** Scrcpy's 8 Mb/s at 1080p, scaled with the pixels, within reason. */
-    private static int defaultBitrate(int w, int h) {
-        double mp = w * (double) h / (1920 * 1080);
-        return (int) Math.max(2_000_000, Math.min(24_000_000, 8_000_000 * Math.max(0.35, mp)));
+    /** The most the picture may cost, and what it may at first: over Wi-Fi half of that, until the link has carried it. */
+    private void startBudget(JSONObject asked) {
+        ceilingAsked = asked.has("bitrate");
+        ceiling = clamp(asked.optInt("bitrate", budget(width, height)), MIN_BITRATE, MAX_BITRATE);
+        bitrate = start();
+        tooMuch = 0;
+        slowLink = false;
+    }
+
+    /** Where a window starts, with that ceiling. */
+    private int start() {
+        return cable || ceilingAsked ? ceiling : Math.max(MIN_BITRATE, ceiling / 2);
+    }
+
+    /** The most the picture may cost at this size: 16 Mb/s at 1080p, scaled with the pixels, within reason; more on a cable. */
+    private int budget(int w, int h) {
+        double pixels = w * (double) h;
+        if (cable) {
+            return (int) Math.max(CABLE_MIN_BITRATE, Math.min(CABLE_MAX_BITRATE, CABLE_BITS_PER_PIXEL * pixels * fps));
+        }
+        return (int) Math.min(24_000_000, 16_000_000 * Math.max(0.35, pixels / (1920 * 1080)));
     }
 
     private static int clamp(int v, int lo, int hi) {

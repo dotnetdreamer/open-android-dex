@@ -15,6 +15,7 @@ import android.opengl.GLES20;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.HandlerThread;
+import android.util.Range;
 import android.view.Surface;
 
 import com.ccrstech.openandroiddex.launcher.LinuxStreamEncoder;
@@ -82,12 +83,14 @@ final class AppVideo {
         final int srcHeight;
         /** The display was larger than the encoder takes, and is drawn smaller. */
         final boolean scaled;
+        /** What was asked for, or the most it takes. */
         final int bitrate;
+        final int mostBitrate;
         final int fps;
         final boolean lowLatency;
 
         Encoder(String name, boolean hardware, int width, int height, int srcWidth, int srcHeight,
-                boolean scaled, int bitrate, int fps, boolean lowLatency) {
+                boolean scaled, int bitrate, int mostBitrate, int fps, boolean lowLatency) {
             this.name = name;
             this.hardware = hardware;
             this.width = width;
@@ -96,12 +99,15 @@ final class AppVideo {
             this.srcHeight = srcHeight;
             this.scaled = scaled;
             this.bitrate = bitrate;
+            this.mostBitrate = mostBitrate;
             this.fps = fps;
             this.lowLatency = lowLatency;
         }
     }
 
     private static final String MIME = MediaFormat.MIMETYPE_VIDEO_AVC;
+    /** A window is drawn smaller than it is only where the encoder would make fewer frames a second than this. */
+    private static final int FEWEST_FPS = 30;
     /** EGL_RECORDABLE_ANDROID: a config an encoder's input surface takes. */
     private static final int EGL_RECORDABLE_ANDROID = 0x3142;
 
@@ -542,7 +548,7 @@ final class AppVideo {
             } catch (Exception e) {
                 continue;
             }
-            int[] size = LinuxStreamEncoder.fit(vc, srcW, srcH, fps);
+            int[] size = sharpest(vc, srcW, srcH);
             if (size == null) {
                 tried.add(info.getName() + " (no size)");
                 continue;
@@ -552,7 +558,8 @@ final class AppVideo {
             EGLSurface surface = EGL14.EGL_NO_SURFACE;
             try {
                 media = MediaCodec.createByCodecName(info.getName());
-                int attempt = LinuxStreamEncoder.configure(media, info, size[0], size[1], bitrate, fps);
+                int bps = vc.getBitrateRange().clamp(bitrate);
+                int attempt = LinuxStreamEncoder.configure(media, info, size[0], size[1], bps, fps);
                 input = media.createInputSurface();
                 surface = EGL14.eglCreateWindowSurface(egl, config, input, new int[]{EGL14.EGL_NONE}, 0);
                 if (surface == EGL14.EGL_NO_SURFACE) {
@@ -564,7 +571,7 @@ final class AppVideo {
                 EGL14.eglSwapInterval(egl, 0);
                 boolean scaled = size[0] < srcW || size[1] < srcH;
                 Encoder e = new Encoder(info.getName(), LinuxStreamEncoder.isHardware(info), size[0], size[1],
-                        srcW, srcH, scaled, bitrate, fps, attempt == 0);
+                        srcW, srcH, scaled, bps, vc.getBitrateRange().getUpper(), fps, attempt == 0);
                 Codec c = new Codec(media, input, surface, e, out);
                 c.drain.start();
                 return c;
@@ -586,6 +593,47 @@ final class AppVideo {
         throw new IOException("no H.264 encoder takes " + srcW + "x" + srcH + ": " + tried);
     }
 
+    /** The sizes tried, in parts of the window's own: all of it, then a 16th less each time, to a quarter. */
+    private static final int STEPS = 16;
+
+    /**
+     * The coded size for a window of {@code w}x{@code h}: its own if the
+     * encoder takes it, otherwise the largest step down that it does. Text
+     * drawn smaller here and stretched back on the computer is blurred, where
+     * an encoder short of the window's rate only leaves frames out (the gate
+     * holds it to two), so the rate decides nothing until {@link #FEWEST_FPS}.
+     * Null if the encoder takes none of them.
+     */
+    private static int[] sharpest(MediaCodecInfo.VideoCapabilities vc, int w, int h) {
+        int[] slow = null;
+        for (int step = STEPS; step >= STEPS / 4; step--) {
+            int[] size = coded(vc, w, h, step);
+            if (!vc.isSizeSupported(size[0], size[1])) continue;
+            if (rateAt(vc, size[0], size[1]) >= FEWEST_FPS) return size;
+            if (slow == null) slow = size;
+        }
+        return slow;
+    }
+
+    /** {@code step} parts of {@link #STEPS} of the window, to the encoder's alignment: the whole of it padded up, a part cut down. */
+    private static int[] coded(MediaCodecInfo.VideoCapabilities vc, int w, int h, int step) {
+        int wa = Math.max(2, vc.getWidthAlignment());
+        int ha = Math.max(2, vc.getHeightAlignment());
+        if (step == STEPS) return new int[]{(w + wa - 1) / wa * wa, (h + ha - 1) / ha * ha};
+        return new int[]{w * step / STEPS / wa * wa, h * step / STEPS / ha * ha};
+    }
+
+    /**
+     * The frames a second the encoder makes at a size it takes: what it says is
+     * its limit, or what the phone's maker measured, if that is more. The limit
+     * alone is no guide: an N55's is 1920x1080 at 30, and it makes 45 there.
+     */
+    private static double rateAt(MediaCodecInfo.VideoCapabilities vc, int w, int h) {
+        double limit = vc.getSupportedFrameRatesFor(w, h).getUpper();
+        Range<Double> measured = vc.getAchievableFrameRatesFor(w, h);
+        return measured == null ? limit : Math.max(limit, measured.getLower());
+    }
+
     /** An encoder whose input surface the display draws into itself: no GL at all. */
     private Codec newDirectCodec(int bitrate, int fps, LinuxStreamEncoder.Output out) throws IOException {
         List<String> tried = new ArrayList<>();
@@ -596,22 +644,25 @@ final class AppVideo {
             } catch (Exception e) {
                 continue;
             }
-            int[] size = LinuxStreamEncoder.fit(vc, srcW, srcH, fps);
-            // The display draws at its own size into whatever surface it has: a
-            // coded size other than the display's would scale every frame.
-            if (size == null || size[0] < srcW || size[1] < srcH) {
-                tried.add(info.getName() + " (no size)");
+            // The display draws at its own size into whatever surface it has, and
+            // nothing holds it to the encoder's speed: one that is slower falls
+            // behind, by 390 ms on an N55 given 60 frames a second at 1920x1080,
+            // where it makes 45. Those go through the texture, paced.
+            int[] own = coded(vc, srcW, srcH, STEPS);
+            if (!vc.areSizeAndRateSupported(own[0], own[1], fps)) {
+                tried.add(info.getName() + " (not at " + fps + " fps)");
                 continue;
             }
             MediaCodec media = null;
             Surface input = null;
             try {
                 media = MediaCodec.createByCodecName(info.getName());
-                int attempt = LinuxStreamEncoder.configure(media, info, srcW, srcH, bitrate, fps);
+                int bps = vc.getBitrateRange().clamp(bitrate);
+                int attempt = LinuxStreamEncoder.configure(media, info, srcW, srcH, bps, fps);
                 input = media.createInputSurface();
                 media.start();
                 Encoder e = new Encoder(info.getName(), LinuxStreamEncoder.isHardware(info), srcW, srcH,
-                        srcW, srcH, false, bitrate, fps, attempt == 0);
+                        srcW, srcH, false, bps, vc.getBitrateRange().getUpper(), fps, attempt == 0);
                 Codec c = new Codec(media, input, EGL14.EGL_NO_SURFACE, e, out);
                 c.drain.start();
                 return c;
@@ -626,7 +677,7 @@ final class AppVideo {
                 }
             }
         }
-        throw new IOException("no H.264 encoder takes " + srcW + "x" + srcH + " as it is: " + tried);
+        throw new IOException("no H.264 encoder takes " + srcW + "x" + srcH + " straight from the display: " + tried);
     }
 
     /** Let the current encoder go, if there is one. GL thread. */

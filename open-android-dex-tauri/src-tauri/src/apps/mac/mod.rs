@@ -1846,24 +1846,29 @@ impl AppView {
         }
     }
 
-    /// The app's part of the picture, as large as fits in the view, centred —
-    /// the view's own shape once the phone has caught up with a resize. The
-    /// phone pads what it codes to its encoder's alignment, at the right and
-    /// the bottom; the clip is the app's part, and cuts the padding off.
+    /// The app's part of the picture, as large as fits in the view and on whole
+    /// pixels ([`shape::place`]) — the view's own shape once the phone has
+    /// caught up with a resize. The phone pads what it codes to its encoder's
+    /// alignment, at the right and the bottom; the clip is the app's part, and
+    /// cuts the padding off.
     fn lay_out_picture(&self) {
         let ui = self.ivars();
         let bounds = self.bounds();
-        let (view_w, view_h) = (bounds.size.width, bounds.size.height);
         let ((coded_w, coded_h), (app_w, app_h)) = *ui.shared.picture.lock().unwrap();
         let (clip, picture) = if app_w == 0 || app_h == 0 || coded_w < app_w || coded_h < app_h {
             (bounds, NSRect::new(NSPoint::new(0.0, 0.0), bounds.size))
         } else {
-            let s = (view_w / app_w as f64).min(view_h / app_h as f64);
-            let (w, h) = (app_w as f64 * s, app_h as f64 * s);
-            let clip = NSRect::new(NSPoint::new((view_w - w) / 2.0, (view_h - h) / 2.0), NSSize::new(w, h));
-            // Layers count from the bottom: the app's corner is the top left.
-            let (pw, ph) = (coded_w as f64 * s, coded_h as f64 * s);
-            (clip, NSRect::new(NSPoint::new(0.0, h - ph), NSSize::new(pw, ph)))
+            let scale = ui.shared.scale();
+            let px = |points: f64| (points * scale).round() as u32;
+            let (view_w, view_h) = (px(bounds.size.width), px(bounds.size.height));
+            let (x, y, w, h) = shape::place(app_w, app_h, view_w, view_h);
+            let (x, y, w, h) = (x as f64, y as f64, w as f64, h as f64);
+            // From pixels to points; layers count from the bottom, and the app's corner is the top left.
+            let rect = |x: f64, y: f64, w: f64, h: f64| {
+                NSRect::new(NSPoint::new(x / scale, y / scale), NSSize::new(w / scale, h / scale))
+            };
+            let (pw, ph) = (coded_w as f64 * w / app_w as f64, coded_h as f64 * h / app_h as f64);
+            (rect(x, view_h as f64 - y - h, w, h), rect(0.0, h - ph, pw, ph))
         };
         CATransaction::begin();
         CATransaction::setDisableActions(true);

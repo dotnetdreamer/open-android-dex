@@ -74,6 +74,7 @@ use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 use windows::Win32::System::Threading::WaitForSingleObject;
 
 use super::frame::{self, Bar, Hit, TopBar};
+use super::super::shape;
 
 /// What the bar and the empty window say, from the window's state.
 pub struct Look<'a> {
@@ -750,7 +751,7 @@ impl Renderer {
         };
         // Fit, keeping the shape: one pixel for one when the display is the area's size, which it is
         // except for the moment a resize takes to reach the phone and come back.
-        let fit = fit_rect(cw, ch, area_w, area_h);
+        let fit = shape::place(cw, ch, area_w, area_h);
         let dest = RECT {
             left: area.left + fit.0,
             top: area.top + fit.1,
@@ -1164,20 +1165,6 @@ fn rgb(c: u32) -> D2D1_COLOR_F {
 
 fn rectf(l: i32, t: i32, r: i32, b: i32) -> D2D_RECT_F {
     D2D_RECT_F { left: l as f32, top: t as f32, right: r as f32, bottom: b as f32 }
-}
-
-/// Where a `cw`x`ch` picture goes in an `aw`x`ah` area, its shape kept: x, y, width, height.
-pub fn fit_rect(cw: u32, ch: u32, aw: u32, ah: u32) -> (i32, i32, u32, u32) {
-    if cw == 0 || ch == 0 {
-        return (0, 0, aw, ah);
-    }
-    if cw == aw && ch == ah {
-        return (0, 0, aw, ah);
-    }
-    let scale = (aw as f64 / cw as f64).min(ah as f64 / ch as f64);
-    let w = ((cw as f64 * scale).round() as u32).min(aw).max(1);
-    let h = ((ch as f64 * scale).round() as u32).min(ah).max(1);
-    (((aw - w) / 2) as i32, ((ah - h) / 2) as i32, w, h)
 }
 
 /// D3D11_VIDEO_PROCESSOR_COLOR_SPACE's bits: Usage (0), RGB_Range (1: 16–235),
@@ -1707,8 +1694,6 @@ const _UNUSED: GUID = GUID::zeroed();
 
 #[cfg(test)]
 mod tests {
-    use super::fit_rect;
-
     #[test]
     fn the_colour_rows_turn_black_white_and_grey_into_themselves() {
         let apply = |rows: [[f32; 4]; 3], y: f32, cb: f32, cr: f32| rows.map(|r| r[0] * y + r[1] * cb + r[2] * cr + r[3]);
@@ -1732,18 +1717,5 @@ mod tests {
         let rows = super::ycbcr_rows(true, false);
         let [r, g, b] = rows.map(|row| row[0] * 63.0 / 255.0 + row[1] * 102.0 / 255.0 + row[2] * 240.0 / 255.0 + row[3]);
         assert!(r > 0.97 && g < 0.03 && b < 0.03, "{r} {g} {b}");
-    }
-
-    #[test]
-    fn a_picture_the_areas_size_is_one_for_one() {
-        assert_eq!(fit_rect(412, 892, 412, 892), (0, 0, 412, 892));
-    }
-
-    #[test]
-    fn a_picture_of_another_shape_is_letterboxed() {
-        // the window made wider, the phone not there yet: bars at the sides
-        assert_eq!(fit_rect(400, 800, 800, 800), (200, 0, 400, 800));
-        // taller: bars above and below
-        assert_eq!(fit_rect(800, 400, 800, 800), (0, 200, 800, 400));
     }
 }
