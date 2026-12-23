@@ -4235,7 +4235,7 @@ dependencies = [
 
 [[package]]
 name = "open-android-dex-tauri"
-version = "0.3.39"
+version = "0.3.40"
 dependencies = [
  "base64 0.22.1",
  "block2",
