@@ -90,12 +90,19 @@ class Wire {
     this.queue = [];
     this.waiting = null;
     this.ended = false;
+    /** The app's task on the phone, as the server last named it. */
+    this.task = null;
     this.socket.on("data", (d) => {
       this.buf = Buffer.concat([this.buf, d]);
       while (this.buf.length >= 5) {
         const n = this.buf.readUInt32BE(1);
         if (this.buf.length < 5 + n) break;
-        this.queue.push({ kind: this.buf[0], data: this.buf.subarray(5, 5 + n) });
+        const m = { kind: this.buf[0], data: this.buf.subarray(5, 5 + n) };
+        if (m.kind === 0x01) {
+          const v = JSON.parse(m.data.toString());
+          if (v.t === "task") this.task = v.task;
+        }
+        this.queue.push(m);
         this.buf = this.buf.subarray(5 + n);
       }
       this.wake();
@@ -148,22 +155,31 @@ class Wire {
     }
     return { v: null, video };
   }
-  async first() {
-    const m = await this.read();
-    return m && m.kind === 0x01 ? JSON.parse(m.data.toString()) : m;
+  /**
+   * What the phone answers to an "attach". A picture may come before it, from a
+   * window that is drawing already: the computer's app takes either first (link.rs).
+   */
+  async answer() {
+    return (await this.until("attached")).v;
   }
   close() {
     this.socket.destroy();
   }
 }
 
-/** Which display Settings' task is on, as the phone's activity manager has it. */
-function settingsDisplay() {
+/**
+ * Which display `task` is on, as the phone's activity manager has it; null when
+ * it is on none. The window's own task, by its number: a phone may have a second
+ * Settings open on its own screen, and the first one listed was taken for the
+ * window's (14 of 17 passed on such an A13, with nothing wrong on the phone).
+ */
+function displayOf(task) {
   let display = null;
   for (const line of adb("shell", "dumpsys activity activities").split("\n")) {
     const d = line.match(/^Display #(\d+)/);
     if (d) display = Number(d[1]);
-    if (line.includes("* Task{") && line.includes("com.android.settings") && display !== null) return display;
+    const t = line.match(/\* Task\{\S+ #(\d+) /);
+    if (t && Number(t[1]) === task && display !== null) return display;
   }
   return null;
 }
@@ -173,7 +189,20 @@ async function openWindow(server, key) {
   w.json({ t: "open", pkg: "com.android.settings", activity: "", w: 400, h: 800, dpi: 160, fps: 30, onClose: "phone", direct: false, key });
   const { v: display } = await w.until("display");
   await w.until("video");
-  return { w, display };
+  // Named by the server's watcher, which looks every 300 ms.
+  for (let i = 0; i < 50 && w.task === null; i++) await sleep(100);
+  if (w.task === null) throw new Error("the server named no task for the window: " + server.lines.join(" | "));
+  return { w, display, task: w.task };
+}
+
+/**
+ * The window's app opened on the phone, as its launcher does: the same task comes
+ * to the phone's screen, not another of the app's. Without -W, which waits for the
+ * app to draw: on a phone whose screen is off, for ever.
+ */
+function openOnPhone(server) {
+  const component = server.lines.map((l) => l.match(/window \d+: (com\.android\.settings\/\S+) on display/)?.[1]).filter(Boolean).pop();
+  adb("shell", `am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n '${component}' --display 0`);
 }
 
 function attach(server, key, direct = false) {
@@ -196,20 +225,20 @@ console.log(`server ${server.name} on port ${server.port}`);
 
 // A dropped connection: the window waits, and attach gives it back with a picture.
 const k1 = key();
-const { w: a, display: d1 } = await openWindow(server, k1);
+const { w: a, display: d1, task: t1 } = await openWindow(server, k1);
 check("a window opens with a key", d1?.t === "display", JSON.stringify(d1));
 a.close(); // gone, without a "close": the cable pulled
 await sleep(1500);
-check("its app stays on its display while the computer is away", settingsDisplay() === d1?.id, `display ${settingsDisplay()} vs ${d1?.id}`);
+check("its app stays on its display while the computer is away", displayOf(t1) === d1?.id, `task ${t1} on display ${displayOf(t1)} vs ${d1?.id}`);
 const b = attach(server, k1);
-const bFirst = await b.first();
-check("attach answers 'attached' first", bFirst?.t === "attached", JSON.stringify(bFirst));
+const bFirst = await b.answer();
+check("attach answers 'attached'", bFirst?.t === "attached", JSON.stringify(bFirst));
 const { v: bVideo } = await b.until("video");
 check("the picture comes again after attach", bVideo?.t === "video");
 
 // A second connection takes the window from the first, which is shut.
 const c = attach(server, k1, true);
-const cFirst = await c.first();
+const cFirst = await c.answer();
 check("a second attach takes the window over", cFirst?.t === "attached", JSON.stringify(cFirst));
 while (await b.read(5000)) {}
 check("the connection it replaced is closed", b.ended);
@@ -220,57 +249,57 @@ check("on a cable the picture goes straight into the encoder", cVideo?.paced ===
 c.close();
 await sleep(1000);
 const d = attach(server, k1);
-await d.first();
+await d.answer();
 d.json({ t: "close", app: "phone" });
 await sleep(2500);
-check("a window closed after it came back hands its app back", settingsDisplay() === 0, `display ${settingsDisplay()}`);
+check("a window closed after it came back hands its app back", displayOf(t1) === 0, `display ${displayOf(t1)}`);
 d.close();
 
 // The app opened on the phone while its window was away: the window ends, and says so.
 const k2 = key();
-const { w: e, display: d2 } = await openWindow(server, k2);
-check("a second window opens", settingsDisplay() === d2?.id, `display ${settingsDisplay()} vs ${d2?.id}`);
+const { w: e, display: d2, task: t2 } = await openWindow(server, k2);
+check("a second window opens", displayOf(t2) === d2?.id, `task ${t2} on display ${displayOf(t2)} vs ${d2?.id}`);
 e.close();
 await sleep(1000);
-adb("shell", "am start -W -n com.android.settings/.Settings --display 0");
+openOnPhone(server);
 await sleep(3000);
-check("opened on the phone, the app is on the phone's own screen", settingsDisplay() === 0, `display ${settingsDisplay()}`);
+check("opened on the phone, the app is on the phone's own screen", displayOf(t2) === 0, `display ${displayOf(t2)}`);
 const f = attach(server, k2);
-const fFirst = await f.first();
+const fFirst = await f.answer();
 check("a computer coming back is told the window closed", fFirst?.state === "closed", JSON.stringify(fFirst));
 f.close();
 
 // A window the server never had is "unknown": a computer opens its app again then.
 const g = attach(server, "nobody");
-const gFirst = await g.first();
+const gFirst = await g.answer();
 check("an unknown window is 'unknown'", gFirst?.state === "unknown", JSON.stringify(gFirst));
 g.close();
 
 // The lease: its shell gone, no control connection, a window away — it waits, then stops.
 const k3 = key();
-const { w: h, display: d3 } = await openWindow(server, k3);
+const { w: h, display: d3, task: t3 } = await openWindow(server, k3);
 h.close();
 server.child.stdin.end(); // the adb shell's end: the cable pulled
 const t0 = Date.now();
 await sleep(5000);
-check("with its shell gone the server waits", server.child.exitCode === null && settingsDisplay() === d3?.id, `display ${settingsDisplay()}`);
+check("with its shell gone the server waits", server.child.exitCode === null && displayOf(t3) === d3?.id, `task ${t3} on display ${displayOf(t3)} vs ${d3?.id}`);
 const stopped = await server.waitFor("the computer did not come back", 40000);
 const took = (Date.now() - t0) / 1000;
 check("it stops when nobody came back in time", stopped && took > 25 && took < 40, `${took.toFixed(1)} s`);
 await sleep(3000);
-check("and the app went back to the phone", settingsDisplay() === 0, `display ${settingsDisplay()}`);
+check("and the app went back to the phone", displayOf(t3) === 0, `display ${displayOf(t3)}`);
 server.done();
 
 // "stop" on its stdin is the computer done: at once.
 const server2 = new Server();
 await server2.ready();
-await openWindow(server2, key());
-const t1 = Date.now();
+const { task: t4 } = await openWindow(server2, key());
+const askedAt = Date.now();
 server2.child.stdin.write("stop\n");
 const said = await server2.waitFor("stopping: the computer asked", 10000);
-check("'stop' stops it at once", said && Date.now() - t1 < 5000, `${((Date.now() - t1) / 1000).toFixed(1)} s`);
+check("'stop' stops it at once", said && Date.now() - askedAt < 5000, `${((Date.now() - askedAt) / 1000).toFixed(1)} s`);
 await sleep(2000);
-check("its app back on the phone", settingsDisplay() === 0, `display ${settingsDisplay()}`);
+check("its app back on the phone", displayOf(t4) === 0, `display ${displayOf(t4)}`);
 server2.done();
 await Promise.race([server2.exited, sleep(3000)]);
 

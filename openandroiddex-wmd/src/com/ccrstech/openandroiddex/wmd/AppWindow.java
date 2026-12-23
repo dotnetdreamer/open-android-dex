@@ -153,6 +153,13 @@ final class AppWindow implements LinuxStreamEncoder.Output, AppVideo.Gate {
      * and the phone may be in its owner's hand: the app is theirs again.
      */
     static final long AWAY_MS = 30_000;
+    /**
+     * How long the app of a closed window is given to stop before it goes back
+     * to the phone as it is. An app at rest takes a quarter of a second; one
+     * that is starting answers when it has started, Chrome after 3.9 s on a
+     * Galaxy A13.
+     */
+    static final long STOP_MS = 5000;
 
     private final AppServer server;
     /** The computer's connection now; another replaces it when the computer comes back another way. */
@@ -455,6 +462,8 @@ final class AppWindow implements LinuxStreamEncoder.Output, AppVideo.Gate {
         if ("close".equals(open.optString("onClose"))) onClose = "close";
 
         long t0 = SystemClock.uptimeMillis();
+        // Before the encoder too: nothing of a window is made on a phone about to wake.
+        server.awakeToOpen();
         video = AppVideo.open(String.valueOf(serial), width, height, direct);
         boolean[] madeTrusted = new boolean[1];
         display = server.createDisplay(width, height, dpi, video.sink(), madeTrusted);
@@ -462,6 +471,7 @@ final class AppWindow implements LinuxStreamEncoder.Output, AppVideo.Gate {
         displayId = display.getDisplay().getDisplayId();
         input = new AppInput(displayId, server.clipboard());
         server.hideIme(displayId);
+        server.keepShape(displayId);
         long t1 = SystemClock.uptimeMillis();
         // The app first: it takes far longer to draw than the encoder takes to make.
         // Opened from one of its notifications, by that notification's own
@@ -586,8 +596,18 @@ final class AppWindow implements LinuxStreamEncoder.Output, AppVideo.Gate {
      * TOP (seen on a Galaxy A13, Android 12: the Clock opened over Chrome), so
      * each one is sent to the back as soon as it lands, and if that is refused
      * what the phone showed before is brought back over it.
+     *
+     * <p>Stopped first, and hidden as it moves. Landing on top in the open, the
+     * app is started there for an instant, and an app that restarts itself for a
+     * new size begins that restart and is stopped in the middle of it: Chrome,
+     * between a tablet's width and a phone's, on the same A13. The next window
+     * restarted it again, and it never drew: black, till Chrome was ended. One
+     * still busy starting has not heard that it is hidden, and restarts itself
+     * the same way. A stopped and hidden task moves asleep, as the window left
+     * it, and its next window has nothing to restart.
      */
     private void handBack() {
+        letItStop();
         List<Object> ours = new java.util.ArrayList<>();
         java.util.Set<Integer> ourIds = new java.util.HashSet<>();
         int phoneTop = -1;
@@ -603,26 +623,107 @@ final class AppWindow implements LinuxStreamEncoder.Output, AppVideo.Gate {
                 }
             }
         } catch (Throwable ignored) {
-            // Android 11 and older: no root tasks to ask about; the app lands where Android puts it
+            // Android 11 and older: no root tasks to ask about
+            handBackByFocus();
+            return;
         }
+        boolean hidden = !ours.isEmpty() && hide(ours, true, false);
         release();
         if (ours.isEmpty()) return;
         // The tasks move when WindowManager gets to the display's removal, after
         // release() has returned: sent back before they land, they land on top
         // anyway (one close in twelve on the Android 16 emulator).
         waitUntilOnPhone(ourIds, 2000);
-        try {
-            Object wct = Wm.newTransaction();
-            for (Object token : ours) Wm.reorder(wct, token, false);
-            Wm.applyTransaction(wct);
-        } catch (Throwable t) {
-            AppServer.log("window " + serial + ": could not send the app behind (" + t + ")");
-        }
+        // Behind and out of hiding in one transaction, so nothing is seen of it. If
+        // that is refused, at least out of hiding: a task left hidden would not
+        // show when the person opens the app on the phone.
+        if (!hide(ours, false, true) && hidden) hide(ours, false, false);
         if (phoneTop < 0) return;
         try {
             List<Wm.TaskRec> now = Wm.tasksOnDisplay(0);
             if (!now.isEmpty() && now.get(0).taskId != phoneTop && ourIds.contains(now.get(0).taskId)) {
                 AppTasks.focus(phoneTop);
+            }
+        } catch (Throwable t) {
+            AppServer.log("window " + serial + ": could not put the phone's screen back (" + t + ")");
+        }
+    }
+
+    /**
+     * The app on the window's display brought to a stop, as when a phone's own
+     * screen goes off: with nothing to draw into, a display is off to Android.
+     * Returns once the app says it has stopped, or has left for another window
+     * or the phone, or has been given {@link #STOP_MS}.
+     */
+    private void letItStop() {
+        long until = SystemClock.uptimeMillis() + STOP_MS;
+        try {
+            display.setSurface(null);
+            while (SystemClock.uptimeMillis() < until) {
+                java.util.Set<Integer> here = new java.util.HashSet<>();
+                for (AppTasks.Task t : AppTasks.onDisplay(displayId)) here.add(t.id);
+                if (here.isEmpty() || !AppTasks.yetToStop(here)) return;
+                SystemClock.sleep(50);
+            }
+            AppServer.log("window " + serial + ": " + pkg + " has not stopped after " + STOP_MS + " ms, handed back as it is");
+        } catch (Throwable t) {
+            AppServer.log("window " + serial + ": could not stop the app first (" + t + ")");
+        }
+    }
+
+    /**
+     * Hide {@code tasks}, or show them again, and with {@code behind} send them
+     * under everything else on their display: one transaction.
+     *
+     * @return whether the phone took it
+     */
+    private boolean hide(List<Object> tasks, boolean hidden, boolean behind) {
+        try {
+            Object wct = Wm.newTransaction();
+            for (Object token : tasks) {
+                if (behind) Wm.reorder(wct, token, false);
+                Wm.setHidden(wct, token, hidden);
+            }
+            Wm.applyTransaction(wct);
+            return true;
+        } catch (Throwable t) {
+            AppServer.log("window " + serial + ": could not " + (hidden ? "hide the app" : behind ? "send the app behind" : "show the app again")
+                    + " (" + t + ")");
+            return false;
+        }
+    }
+
+    /**
+     * {@link #handBack} on Android 11 and older, where a task cannot be sent
+     * behind: what the phone showed before is brought back over the app once it
+     * has landed. Left where Android put it, the app of a closed window stayed
+     * in front on the phone (a Redmi 9A, Android 11).
+     */
+    private void handBackByFocus() {
+        int phoneTop = -1;
+        java.util.Set<Integer> ourIds = new java.util.HashSet<>();
+        try {
+            for (AppTasks.Task t : AppTasks.onDisplay(displayId)) ourIds.add(t.id);
+            for (AppTasks.Task t : AppTasks.onDisplay(0)) {
+                if (t.visible) {
+                    phoneTop = t.id;
+                    break;
+                }
+            }
+        } catch (Throwable t) {
+            AppServer.log("window " + serial + ": cannot tell what the phone shows (" + t + ")");
+        }
+        release();
+        if (phoneTop < 0 || ourIds.isEmpty()) return;
+        long until = SystemClock.uptimeMillis() + 2000;
+        try {
+            while (SystemClock.uptimeMillis() < until) {
+                List<AppTasks.Task> now = AppTasks.onDisplay(0);
+                if (!now.isEmpty() && ourIds.contains(now.get(0).id)) {
+                    AppTasks.focus(phoneTop);
+                    return;
+                }
+                SystemClock.sleep(15);
             }
         } catch (Throwable t) {
             AppServer.log("window " + serial + ": could not put the phone's screen back (" + t + ")");
@@ -997,6 +1098,8 @@ final class AppWindow implements LinuxStreamEncoder.Output, AppVideo.Gate {
             if (m.type == Wire.POINTER || m.type == Wire.SCROLL || m.type == Wire.KEY || m.type == Wire.TEXT
                     || m.type == Wire.TOUCH || m.type == Wire.GAMEPAD) {
                 inputAt = SystemClock.uptimeMillis();
+                // Not for a mouse that only passes over: it would light the phone's screen.
+                if (m.type != Wire.POINTER || d.length > 0 && d[0] != 0) server.awakeForUse();
             }
             switch (m.type) {
                 case Wire.ACK:
@@ -1306,6 +1409,7 @@ final class AppWindow implements LinuxStreamEncoder.Output, AppVideo.Gate {
     Boolean dropIn(String batch, JSONArray files, int x, int y) {
         AppInput in = input;
         if (in == null || xid != 0 || closing || displayId < 0) return null;
+        server.awakeForUse();
         droppingIn = true;
         in.carry();
         try {

@@ -11,6 +11,8 @@ import android.os.Build;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.view.Display;
+import android.view.KeyEvent;
 import android.view.Surface;
 
 import org.json.JSONArray;
@@ -77,6 +79,11 @@ public final class AppServer {
      * person reading a page moves nothing; Android's shortest timeout is 15 s.
      */
     private static final long AWAKE_EVERY_MS = 4000;
+    /** How long a sleeping phone gets to wake, and its screen then to finish coming on (as desktop-wake.patch). */
+    private static final long WAKE_WAIT_MS = 2000;
+    private static final long WAKE_SETTLE_MS = 500;
+    /** In a window being used, how often the phone is asked whether it sleeps ({@link #awakeForUse}). */
+    private static final long ASK_AWAKE_MS = 1000;
 
     // DisplayManager.VIRTUAL_DISPLAY_FLAG_*, the hidden ones by value
     private static final int FLAG_PUBLIC = DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC;
@@ -93,9 +100,19 @@ public final class AppServer {
     private static final int FLAGS_PRIVILEGED = FLAG_TRUSTED | FLAG_OWN_FOCUS | FLAG_ALWAYS_UNLOCKED;
     /** WindowManager.DISPLAY_IME_POLICY_HIDE: no on-screen keyboard; the computer's is the keyboard. */
     private static final int IME_POLICY_HIDE = 2;
+    /** Android 11's IWindowManager.FIXED_TO_USER_ROTATION_ENABLED: the display is not turned for its apps. */
+    private static final int FIXED_TO_USER_ROTATION_ENABLED = 2;
 
     private static volatile boolean stopping;
     private static boolean trustedRefused;
+    /**
+     * Whether a window's display sleeps when the phone does, being in the phone's
+     * own power group. Up to Android 12 all are; from 13 not known until this
+     * phone has made one ({@link #sleepsWithPhone()}).
+     */
+    private volatile Boolean sleepsWithPhone = Build.VERSION.SDK_INT < 33 ? Boolean.TRUE : null;
+    /** When {@link #awakeForUse} last found the phone awake, or woke it. */
+    private volatile long awakeAt = -ASK_AWAKE_MS;
     /** The computer's adb shell is still there: its stdin has not closed. */
     private static volatile boolean shellHeld = true;
 
@@ -459,12 +476,6 @@ public final class AppServer {
 
     // ── displays ──
 
-    /**
-     * A display for one app window, drawing into {@code sink}: trusted where
-     * the shell may make one (input focus, the keyboard), its own power group
-     * and unlocked from Android 13, its own focus from 14. {@code trusted[0]}
-     * says which it got.
-     */
     private synchronized DisplayManager createDisplayManager() {
         if (displays == null) {
             try {
@@ -478,13 +489,117 @@ public final class AppServer {
         return displays;
     }
 
+    /**
+     * A display for one app window, drawing into {@code sink}: trusted where
+     * the shell may make one (input focus, the keyboard), its own power group
+     * and unlocked from Android 13, its own focus from 14. {@code trusted[0]}
+     * says which it got.
+     */
     synchronized VirtualDisplay createDisplay(int w, int h, int dpi, Surface sink, boolean[] trusted) {
+        VirtualDisplay made = makeDisplay(w, h, dpi, sink, trusted);
+        if (sleepsWithPhone == null) sleepsWithPhone = inPhonesGroup(made);
+        return made;
+    }
+
+    /**
+     * A window is about to open. Where its display sleeps with the phone, a
+     * sleeping phone is woken before the display is made: nothing is drawn on a
+     * sleeping one. On a Galaxy A13 (Android 12) the window stayed black, and on a
+     * Galaxy S25 (Android 17) the computer waited on "Opening…" for good, or showed
+     * one picture that answered nothing. Not after: a display made asleep can go
+     * dark again later, with the phone awake (desktop-wake.patch). Where a window's
+     * display has a power group of its own, the phone stays dark. Up to Android 11
+     * (a Redmi 9A) a sleeping one is drawn on, only without input, so there nothing
+     * waits for the phone's screen to finish coming on.
+     */
+    synchronized void awakeToOpen() {
+        if (phoneAwake() || !sleepsWithPhone()) return;
+        wakePhone("a window opens", Build.VERSION.SDK_INT < 31 ? 0 : WAKE_SETTLE_MS);
+    }
+
+    /**
+     * A window is used: a press, the wheel, a key or a drop in it. The app in one
+     * that sleeps with the phone gets no input then, and from Android 12 draws
+     * nothing either, and nobody can see why nothing answers: with the screen off,
+     * a window on a Galaxy A13 and on a Redmi 9A would not scroll. So the phone
+     * is woken. A window with a power group of its own stays awake by itself
+     * ({@link #keepAwake}).
+     */
+    void awakeForUse() {
+        if (!Boolean.TRUE.equals(sleepsWithPhone) || SystemClock.uptimeMillis() - awakeAt < ASK_AWAKE_MS) return;
+        if (!phoneAwake()) wakePhone("a window is used", WAKE_SETTLE_MS);
+        awakeAt = SystemClock.uptimeMillis();
+    }
+
+    /**
+     * {@link #sleepsWithPhone}; where no window has shown it yet, by a small display
+     * that nothing draws on. The flags do not say: the Galaxy S25 puts every display
+     * in the phone's group, one asked for with a group of its own too.
+     */
+    private boolean sleepsWithPhone() {
+        if (sleepsWithPhone == null) {
+            VirtualDisplay tried = makeDisplay(128, 128, 160, null, new boolean[1]);
+            sleepsWithPhone = inPhonesGroup(tried);
+            tried.release();
+        }
+        return sleepsWithPhone;
+    }
+
+    /**
+     * Whether a display is in the phone's own power group, which is the first one.
+     * Taken to be, where Android will not say: a phone woken for nothing is better
+     * than a window that never opens.
+     */
+    private static boolean inPhonesGroup(VirtualDisplay made) {
+        try {
+            Object info = Refl.cls("android.view.DisplayInfo").getConstructor().newInstance();
+            Refl.callSig(made.getDisplay(), "getDisplayInfo", new Class<?>[]{info.getClass()}, info);
+            return Integer.valueOf(0).equals(Refl.field(info, "displayGroupId")); // Display.DEFAULT_DISPLAY_GROUP
+        } catch (ReflectiveOperationException | Refl.WmError e) {
+            return true;
+        }
+    }
+
+    /** The phone's own screen is on; taken to be, where Android will not say. */
+    private static boolean phoneAwake() {
+        try {
+            Object power = power();
+            if (power == null) return true;
+            // Of one display, from Android 14: another window's display being awake is not the phone's.
+            Object on = Refl.hasMethod(power.getClass(), "isDisplayInteractive", int.class)
+                    ? Refl.callSig(power, "isDisplayInteractive", new Class<?>[]{int.class}, Display.DEFAULT_DISPLAY)
+                    : Refl.call(power, "isInteractive");
+            return !Boolean.FALSE.equals(on);
+        } catch (Refl.WmError e) {
+            return true;
+        }
+    }
+
+    /** The phone's screen on, by the key that never turns it off; its lock screen stays as it is. */
+    private static void wakePhone(String why, long settle) {
+        new AppInput(Display.DEFAULT_DISPLAY, null).tap(KeyEvent.KEYCODE_WAKEUP);
+        long until = SystemClock.uptimeMillis() + WAKE_WAIT_MS;
+        while (!phoneAwake() && SystemClock.uptimeMillis() < until) SystemClock.sleep(20);
+        boolean awake = phoneAwake();
+        if (awake) SystemClock.sleep(settle);
+        log("the phone sleeps and " + why + ": "
+                + (awake ? "woken first" : "it did not wake within " + WAKE_WAIT_MS + " ms"));
+    }
+
+    private static Object power() {
+        IBinder b = (IBinder) Refl.callStatic(Refl.cls("android.os.ServiceManager"),
+                "getService", new Class<?>[]{String.class}, "power");
+        return b == null ? null : Refl.callStatic(Refl.cls("android.os.IPowerManager$Stub"),
+                "asInterface", new Class<?>[]{IBinder.class}, b);
+    }
+
+    /** One display with a window's flags. */
+    private VirtualDisplay makeDisplay(int w, int h, int dpi, Surface sink, boolean[] trusted) {
         DisplayManager displays = createDisplayManager();
         // scrcpy's flags for a new display, less three: no system decorations
         // (no launcher, no navigation bar — the window is the app), no rotating
-        // with the content (an app that wants landscape is letterboxed until
-        // the window is turned, which the computer does), and no destroying the
-        // content when it goes (the app goes back to the phone).
+        // with the content (the picture is the window's shape: keepShape), and
+        // no destroying the content when it goes (the app goes back to the phone).
         int flags = FLAG_PUBLIC | FLAG_PRESENTATION | FLAG_OWN_CONTENT_ONLY | FLAG_SUPPORTS_TOUCH;
         if (Build.VERSION.SDK_INT >= 30) flags |= FLAG_TRUSTED;
         if (Build.VERSION.SDK_INT >= 33) {
@@ -514,6 +629,31 @@ public final class AppServer {
                     displayId, IME_POLICY_HIDE);
         } catch (Refl.WmError e) {
             // An untrusted display: the keyboard, if an app asks for one, opens on the phone.
+        }
+    }
+
+    /**
+     * The display keeps the window's shape, whichever way up its app asks to be.
+     * Left to itself Android turns it, as it turns a phone, and shrinks what is
+     * drawn there to fit. A portrait page in a window of 1170x996 came out at 85 %
+     * of its size on a Galaxy A13 (Android 12), blurred for it, and each press
+     * reached it up to 150 pixels from where it was made; a landscape one in a tall
+     * window did the same there and on a Redmi 9A (Android 11). Kept as it is, the
+     * app gets the middle of the window, at its own size. Android 10 has no such
+     * call for the shell. Android keeps this for the next display of the name,
+     * which wants the same.
+     */
+    void keepShape(int displayId) {
+        try {
+            if (Build.VERSION.SDK_INT >= 31) {
+                Refl.callSig(Wm.windowManager(), "setIgnoreOrientationRequest", new Class<?>[]{int.class, boolean.class},
+                        displayId, true);
+            } else if (Build.VERSION.SDK_INT == 30) {
+                Refl.callSig(Wm.windowManager(), "setFixedToUserRotation", new Class<?>[]{int.class, int.class},
+                        displayId, FIXED_TO_USER_ROTATION_ENABLED);
+            }
+        } catch (Refl.WmError e) {
+            log("display " + displayId + " may turn with its app (" + e + ")");
         }
     }
 
@@ -1142,14 +1282,11 @@ public final class AppServer {
 
     /** Tell each window's display it is in use every few seconds, for as long as it exists. */
     private void keepAwake() {
-        IBinder b = (IBinder) Refl.callStatic(Refl.cls("android.os.ServiceManager"),
-                "getService", new Class<?>[]{String.class}, "power");
-        if (b == null) {
+        Object power = power();
+        if (power == null) {
             log("no power service: a window may go dark while nothing moves in it");
             return;
         }
-        Object power = Refl.callStatic(Refl.cls("android.os.IPowerManager$Stub"),
-                "asInterface", new Class<?>[]{IBinder.class}, b);
         Thread t = new Thread(() -> {
             // userActivity(displayId, time, event, flags) from Android 12, so
             // only a window's own display group wakes; before it, without the
@@ -1267,7 +1404,7 @@ public final class AppServer {
         // Each window's own thread lets its display go as its socket closes and
         // hands its app back behind the phone's screen: ending first would leave
         // the apps where Android puts a dead display's tasks — on top.
-        long until = SystemClock.uptimeMillis() + 3000;
+        long until = SystemClock.uptimeMillis() + AppWindow.STOP_MS + 3000;
         while ((!running.isEmpty() || !drops.isEmpty()) && SystemClock.uptimeMillis() < until) {
             SystemClock.sleep(20);
         }

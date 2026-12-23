@@ -638,10 +638,11 @@ whose controls were on when its window closed has them on again with its next
 window's first picture.
 
 A game that turns landscape inside a tall window is letterboxed: a window's
-display never rotates (`AppServer.createDisplay`). Its controls are wherever
-the editor's still showed them. The fix is the person's — More › Tablet size,
-or full screen. The phone's `task` message says the app's orientation, which
-could drive that one day.
+display never rotates (`AppServer.keepShape`; until 2026-12-23 it did, on
+Android 11 and 12, and presses landed beside where they were made). Its
+controls are wherever the editor's still showed them. The fix is the person's —
+More › Tablet size, or full screen. The phone's `task` message says the app's
+orientation, which could drive that one day.
 
 ## The editor
 

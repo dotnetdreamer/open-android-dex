@@ -11,7 +11,10 @@ import java.io.InputStream;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Apps onto a window's display, and what is running there now.
@@ -226,6 +229,33 @@ final class AppTasks {
         } catch (Refl.WmError e) {
             return fallback;
         }
+    }
+
+    /** The task in the name of an activity's record: "ActivityRecord{33d06c6 u0 com.android.chrome/….Main t5417}". */
+    private static final Pattern TASK_OF_RECORD = Pattern.compile(" t(\\d+)[ }]");
+    /** The states in which an app has not heard yet, or not answered, that it is to stop (ActivityRecord.State). */
+    private static final List<String> NOT_STOPPED =
+            java.util.Arrays.asList("STARTED", "RESUMED", "PAUSING", "PAUSED", "STOPPING");
+
+    /**
+     * Whether an activity of one of {@code tasks} has yet to stop: STOPPED is
+     * the app's own answer that it has. No call says it, so it is read from
+     * ActivityManager's dump, worded alike from Android 11 to 17. False where
+     * the dump does not name them.
+     */
+    static boolean yetToStop(Set<Integer> tasks) {
+        boolean ours = false;
+        for (String line : exec(2, "dumpsys", "activity", "activities").split("\n")) {
+            String l = line.trim();
+            if (l.startsWith("* Hist")) {
+                Matcher m = TASK_OF_RECORD.matcher(l);
+                ours = m.find() && tasks.contains(Integer.parseInt(m.group(1)));
+            } else if (ours && l.startsWith("state=")) {
+                if (NOT_STOPPED.contains(l.substring(6).split(" ")[0])) return true;
+                ours = false;
+            }
+        }
+        return false;
     }
 
     // ── the keyboard's display ──

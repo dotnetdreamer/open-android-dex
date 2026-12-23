@@ -166,13 +166,39 @@ A virtual display per window, owned by the shell:
   `OWN_FOCUS | DEVICE_DISPLAY_GROUP` from 14: a window keeps its own focus, and
   two windows typed into in turn both keep theirs.
 - Never `DESTROY_CONTENT_ON_REMOVAL`: when the window closes, Android moves
-  the app's task to the phone's screen, behind what is there, as Recents keeps
-  it. Then the task that was on top of the phone before is put back on top
-  (`handBack`), so closing a window never changes what the phone shows. The
-  task moves when WindowManager gets to the display's removal, after
-  `release()` has returned, so the server waits for it to land before sending
-  it back: sent back sooner, it landed on top in one close of twelve on the
-  Android 16 emulator, and when the app was killed; in none of 27 since.
+  the app's task to the phone's screen, on top of what is there. The server
+  sends it behind (`handBack`), as Recents keeps it, so closing a window never
+  changes what the phone shows. The task moves when WindowManager gets to the
+  display's removal, after `release()` has returned, so the server waits for it
+  to land before sending it back: sent back sooner, it landed on top in one
+  close of twelve on the Android 16 emulator, and when the app was killed; in
+  none of 27 since.
+- The app is stopped before its display goes: the display is left with nothing to
+  draw into, which is off to Android, and the server waits until the app says it
+  has stopped (a quarter of a second at rest, five at most). Then its task is
+  hidden, moves, and is shown again as it is sent behind, in one transaction.
+  Moved while it ran, the app was started on the phone's screen for an instant,
+  and one that restarts itself for a new size was stopped halfway through it.
+  Chrome does, between a tablet's width and a phone's. On a Galaxy A13 (Android
+  12) its next window was then black: Chrome put off every drawing for a start
+  that had never ended, and did so on the phone's own screen too, until Chrome was
+  closed. Hiding the task alone was not enough for a Chrome still starting: it
+  hears that it is hidden only when it has started.
+- Android 11 and older cannot send a task behind. There what the phone showed is
+  brought back over the app once that has landed; a Redmi 9A kept the closed
+  window's app in front before.
+- The display keeps the window's shape, whichever way up its app asks to be
+  (`keepShape`: `setIgnoreOrientationRequest` from Android 12,
+  `setFixedToUserRotation` on 11). Android turned it otherwise, as it turns a
+  phone, and shrank what was drawn there to fit. On an A13 a portrait-only page in
+  a window of 1170×996 came out at 85 % of its size, soft, and each press reached
+  it 65 to 150 pixels from where it was made; so did Reddit, once it had started in
+  a phone's window and that was made wide. A landscape page in a window of 500×900
+  came out at 56 %, on the Redmi as well, with presses up to 190 pixels off or
+  lost. Now such an app gets the middle of the window at its own size, and presses
+  land where they are made. Android 16 (a DOOGEE N55) does not turn it
+  either way, and with the call a portrait-only page fills a wide window. Android
+  10's window manager has no such call for the shell.
 
 **The launch** is in this process, `IActivityTaskManager.startActivity` with
 the display and fullscreen windowing in the ActivityOptions: 39–62 ms. An app
@@ -214,7 +240,28 @@ whatever the answer.
 
 **Awake.** A display in its own power group (13+) has its own screen timeout,
 and a person reading a page moves nothing, so the server tells each display it
-is in use every four seconds (`userActivity`).
+is in use every four seconds (`userActivity`). With the phone's screen off its
+windows go on, and the phone stays dark.
+
+A display in the phone's own power group sleeps with the phone. Up to Android 12
+every display is in it. On a Galaxy S25 (Android 17) every display is as well,
+whatever is asked for: eleven sets of flags all came out in it. An app there gets
+no input while the phone sleeps, and nothing says why: with the screen off, a
+window on an A13 and on a Redmi 9A took no press and did not scroll. The Redmi
+(Android 11) still draws. The A13 (Android 12) and the S25 do not: a new window
+stayed black on the A13, and on the S25 waited on "Opening…" for good, or showed one
+picture that answered nothing. One already open goes black on both.
+
+So there the phone is woken: before a window opens (`awakeToOpen`), and by a
+press, the wheel, a key or a drop in one (`awakeForUse`, which asks once a second
+at most). A mouse that only passes over a window does not wake it. The phone's lock
+screen stays up, and the window works all the same. Which phones these are is read
+from the display itself, its group (`sleepsWithPhone`); with the phone asleep and
+no window made yet, from a small display that is let go at once. The phone is woken
+first, not after: a display made asleep can go dark again later with the phone
+awake (desktop-wake.patch). Its screen then gets half a second to finish coming on
+(`WAKE_SETTLE_MS`), except for a window opened up to Android 11: a sleeping phone
+draws there, and waiting only made the window later.
 
 ## The pace
 
@@ -235,8 +282,24 @@ the encoder when
   the last 32 round trips sizes it, between 2 and 12 frames,
 - and it is not faster than the window asked for (60).
 
-A slow link costs frames, never latency. A window the encoder says it cannot
-take at 60 frames a second goes this way too, on a cable as well.
+A link slower than the picture costs frames before it costs time, up to a point.
+The room on the way grows with the round trip, so near what a link carries, and
+under it, pictures queue. On an A13 with a page of text and pictures in Chrome at
+1170×996, each answer held back as a link of that rate would, the usual picture
+was more than 60 ms late in this many of the seconds of a scroll:
+
+| The link | Before | Now |
+| --- | --- | --- |
+| 9 Mb/s | 0 of 20 | 0 of 21 |
+| 6 Mb/s | 0 of 16 | 19 of 110, six runs: the first two to four of a scroll |
+| 3 Mb/s | 16 of 21 | 16 of 21 |
+
+At 3 Mb/s no bitrate helps: asked for 0.5 Mb/s, the A13's encoder still makes 2.8
+of a page of pictures. A stricter rule (three frames late is late, however little
+waited) was tried and left out: 9 of 82 at 6 Mb/s, and nothing on the others.
+
+A window the encoder says it cannot take at 60 frames a second goes this way too,
+on a cable as well.
 
 **The bitrate** has a ceiling that follows the window's size, set again by a
 resize. On a cable it is 0.4 bits for each pixel of each frame at 60 a second,
@@ -319,7 +382,9 @@ On the jammed one the pictures came 29–55 ms after the phone composed them
 instead of 25–30, at about 41 frames a second instead of 45: the price of a page
 that can be read. Reddit's came after 44 and 81 ms instead of 36. All the runs
 over Wi-Fi are from before a jam lowered the bitrate: while one lasts there is
-less detail now, and less delay (the table of bitrates).
+less detail now, and less delay (the table of bitrates). On Windows, with the rule
+as it is, a page over the A13's Wi-Fi kept 79 to 97 % where it had kept 62 to 83 %
+("Verified, and not yet").
 
 A slow link pays for going down a step first. On one made to carry 3 Mb/s, one
 run each, the start of a scroll was late for seven seconds, by up to 1.6 s,
@@ -1912,6 +1977,68 @@ the recording starts; before, Android refused it), and each hold's line is
 read from that hold's own start (before, "no capture began" passed for
 "capture began", and the next step took the line of the one before).
 
+The picture over a cable and over Wi-Fi, a window closed and opened again, a
+sleeping phone, an app that wants another shape (2026-12-23): on Windows 11 with a
+Galaxy A13 (Android 12), a Redmi 9A (Android 11) and a DOOGEE N55 (Android 16).
+"Before" is v0.3.39's phone server, or 46eb99c's where it says so. In the app
+itself, a test build, the icon was pressed through its page, and the wheel and
+the presses were messages posted to the window: no hand was on a mouse or a
+trackpad. The rest is the phone's half alone, from the probe:
+
+- the app, the A13 on a cable: lines one pixel wide came out whole in windows of
+  1170×860, 1171×861 and 1033×777; while a page scrolled, 40 of 40 pictures had
+  all its detail, at 60 frames a second. 30 wheel messages of 1, 4, 10, 28, 40, 120
+  and 240 moved the page by 13, 53, 134, 373, 533, 1599 and 3201 pixels: a
+  trackpad's small steps all count;
+- the app, the A13 over its own Wi-Fi (it carried 25 to 31 Mb/s), a page of text
+  going by at 1,100 pixels a second: 86, 91, 97 and 79 % of its detail left, where
+  v0.3.39 left 83, 77 and 62 %. v0.3.39 took the bitrate down to 1.8 and 2.6 Mb/s
+  in two of those, and to 0.5 in a run cut short. Now it reached 7.5 and stayed
+  there in three, and in the fourth a jam halved it to 3.6 and it went up again
+  five seconds later;
+- the delay on that Wi-Fi, from the probe, nine runs of each by turns: 15 of 119
+  seconds late now, 12 of 119 before. The link stood still for over 100 ms 84 and
+  64 times in them; apart from that a picture came after 14 ms now and 11 before,
+  at 6.5 and 3.1 Mb/s;
+- the N55 on a cable, the same page: 1170×996 whole at 57 to 70 frames a second
+  and 30 to 35 Mb/s, after 9 to 11 ms, in seven runs of eight. Before, 1022×870
+  at 69 frames, 5 Mb/s and 9 ms, with 80 % of the detail. One run, the first,
+  made 42 frames and was late in three seconds of nine; why is not known;
+- Chrome's window on the A13, closed and opened again: with the app quit and
+  started in between, three of three were black before and none of three is now;
+  0 to 600 ms after the one before closed, four of four were drawn. The N55 had no
+  black window with 46eb99c's either; its next one is there after 0.6 s, not 1.1;
+- the phone's screen off: with 46eb99c's, `test/apps-keys-test.mjs` failed 2 of its
+  5 on the A13 and the Redmi. It passes there now, the phone woken. On the N55 a
+  window opens and scrolls, and the phone's own screen stays off;
+- a Galaxy S25 (Android 17) over Wi-Fi, asleep and locked. With 46eb99c's, the
+  probe's window had no picture in 15 s, three of three, and in the app a window
+  came with one picture that the wheel did not move, two of two. Now the probe's
+  first picture was there after 0.7 s, two of two, and it went on after a resize.
+  In the app it was there 0.9, 0.8 and 2.9 s after the click (the phone had the
+  last one ready after 0.8 s as well: its Wi-Fi took the rest), and the wheel moved
+  it. Put to sleep under an open window, the phone left it black until the wheel
+  woke it, three of three; with 46eb99c's the probe got nothing for the wheel then.
+  The last of those runs had the final version (what changed after it is for
+  Android 11 and older), the others one that made the encoder before it woke the
+  phone;
+- in the app, the phone asleep, Settings opened from its icon: a first picture 0.8 s
+  after the click on the A13, 0.7 on the N55, and 3.6 on the Redmi, where Settings
+  itself had to start (one run each; the last two with a version that does the same
+  on those phones). The wheel moved it, and again after the phone was put to sleep
+  under it. The N55's own screen stayed off all along. 46eb99c's window on the
+  sleeping A13 stayed black (one run);
+- the same from the probe, by when the app itself is in the picture (the A13's first
+  few are empty): after 1.0 to 1.1 s on the A13 (six runs), where 46eb99c's never
+  drew it (two of two), and after 0.9 to 1.3 on the Redmi (seven), where 46eb99c's
+  took 0.6 to 0.7 and then did not scroll. The half second for the screen cost the
+  A13 nothing and the Redmi some 0.3 s;
+- `test/apps-reconnect-test.mjs`: 17 of 17 on all three with the screen off. Before
+  it followed its own window's task it gave 13 to 14 on an A13 that had another
+  Settings page open;
+- `test/game-test.mjs`: 36 of 36 on the A13. On the Redmi 28 of 30, as with
+  46eb99c's, with a clock where it wants a calculator.
+
 Not yet:
 
 - **A window that gave up, clicked**: the phone never went for the 30 s that
@@ -2026,7 +2153,8 @@ Not yet:
   rather than after 30 s. Nor measured: what the rest gains while the sound is
   not carried, over the cable or over Wi‑Fi. The device test's putting back a
   phone whose media was muted before it ran is written, not run.
-- **The picture's size, place and bitrate as of December 2026**: Windows has
-  only been type-checked. An N55 has run the size but not the bitrates. Half the
-  bits in a jam has run on the A13's server alone, not in the app. Every scroll
-  measured was input made for the test, no hand on a trackpad.
+- **The picture and the closing of a window as of December 2026**: every scroll
+  measured was input made for the test, no hand on a wheel or a trackpad. What
+  was changed on 2026-12-23 (an app stopped before its display goes, a sleeping
+  phone, the window's shape) has not run with the Mac's app, nor on Android 13 to
+  15. On Android 17 only the sleeping phone was tried.
