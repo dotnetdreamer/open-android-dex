@@ -39,6 +39,36 @@ void_viewer() {
     rm -f novnc.tar.gz websockify.tar.gz'
 }
 
+# LinuxRemote expects the OpenSSH helper under lib/openssh/, Void has it in
+# libexec. A relative link, so that it leads there from outside proot as well.
+void_sftp_link() {
+  run_guest 'mkdir -p /usr/lib/openssh &&
+    ln -sf ../../libexec/sftp-server /usr/lib/openssh/sftp-server &&
+    test -x /usr/lib/openssh/sftp-server && test -x /usr/sbin/sshd'
+}
+
+# Remote access's server, for a Linux without a desktop (bare_ssh). All three
+# images come with OpenSSH, so there is nothing to fetch.
+void_ssh() {
+  void_sftp_link
+}
+
+# Without a desktop, Void is its own image brought up to date. That step cannot
+# be left out: XBPS installs nothing before it has updated itself, and on a
+# rolling release a package of today expects the libraries of today.
+void_base() {
+  if [ ! -f .stamp-base ]; then
+    state apt-update 32 apt-update
+    run_guest "$_void_sync" || return 1
+    void_install base 40 -u || return 1
+    touch .stamp-base || return 1
+    step_end
+  elif [ "$(cat apps.done 2>/dev/null)" != "$APPS_SEL" ]; then
+    # Add apps may run months after the original install.
+    run_guest "$_void_sync" || note "Void: the package lists could not be refreshed - carrying on with the ones here"
+  fi
+}
+
 setup_void() {
   # Feed the shared ticker package counts from XBPS while keeping its full
   # transcript in setup.log. Download, unpack and configure each count once.
@@ -79,7 +109,9 @@ XBPS
     grep -q "^root:[^:]*:0:0:[^:]*:[^:]*:/bin/sh\$" /etc/passwd || exit 0
     sed -i "s#^\(root:[^:]*:0:0:[^:]*:[^:]*\):/bin/sh\$#\1:/bin/bash#" /etc/passwd &&
     chmod 644 /etc/passwd' || return 1
-  if [ ! -f .stamp-desktop ]; then
+  if [ "$DESKTOP" = 0 ]; then
+    void_base || return 1
+  elif [ ! -f .stamp-desktop ]; then
     # A rolling release. The image's XBPS must update itself separately
     # before it accepts the transaction to bring the base system current.
     state apt-update 32 apt-update
@@ -97,12 +129,8 @@ XBPS
       pulseaudio-utils pavucontrol xfce4-pulseaudio-plugin curl mesa-dri || return 1
     step_begin desktop 85 installing:noVNC
     void_viewer || return 1
-    # All three images include OpenSSH, with sftp-server in libexec.
-    # A relative link lets LinuxRemote see it from outside proot as well.
+    void_sftp_link || return 1
     run_guest 'xbps-reconfigure -a && dbus-uuidgen --ensure &&
-      mkdir -p /usr/lib/openssh &&
-      ln -sf ../../libexec/sftp-server /usr/lib/openssh/sftp-server &&
-      test -x /usr/lib/openssh/sftp-server && test -x /usr/sbin/sshd &&
       test -x /usr/bin/Xvnc && test -x /usr/bin/vncpasswd &&
       test -x /usr/bin/startxfce4' || return 1
     touch .stamp-ssh .stamp-desktop || return 1
@@ -123,7 +151,7 @@ XBPS
   # that list runs once: .stamp-desktop keeps it shut from then on, so a guest
   # built before had no GL however many passes ran (audit, 2026-12-13). Asked
   # on every pass instead, after a sync, since Void is a rolling release.
-  if ! void_has mesa-dri; then
+  if [ "$DESKTOP" = 1 ] && ! void_has mesa-dri; then
     void_install desktop 88 mesa-dri || note "Void: mesa-dri not installed this time - the next setup pass asks again"
     step_end
   fi

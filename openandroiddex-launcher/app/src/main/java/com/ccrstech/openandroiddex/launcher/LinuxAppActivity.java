@@ -121,12 +121,16 @@ public class LinuxAppActivity extends Activity {
             return false;
         }
 
+        // A Linux without a desktop is used in its terminal. Setting it up, or
+        // something in it, and a setup that failed, are still the window's below.
+        boolean terminal = Linux.headless(from) && Linux.builtWithoutDesktop(from)
+                && "ready".equals(Linux.readStatus(from).phase) && LinuxTerminalActivity.possible(from);
         // No launch bounds and no display: this is the phone's own screen, where
         // a window is the whole panel. FLAG_ACTIVITY_NEW_TASK because the window
         // belongs in ITS task (its own taskAffinity), never in the caller's —
         // and, from the trampoline, because that is finishing out from under it.
-        Intent intent = new Intent(from, LinuxActivity.class)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        Intent intent = terminal ? LinuxTerminalActivity.intent(from)
+                : new Intent(from, LinuxActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         if (extras != null) intent.putExtras(extras);
         try {
             from.startActivity(intent, options);

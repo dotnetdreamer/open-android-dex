@@ -39,11 +39,11 @@
 ROOT=${LINUX_ROOT:-/data/local/tmp/linux}
 
 # `setsid sh "$0"`, not `setsid "$0"`: the script lives in app storage, which
-# may not be executed (W^X). See linux-rt.sh.
+# may not be executed (W^X), and -w for Android 11. See linux-rt.sh.
 if [ -z "$LINUX_WIN_SETSID" ] && [ -x /system/bin/setsid ]; then
   LINUX_WIN_SETSID=1
   export LINUX_WIN_SETSID
-  exec /system/bin/setsid /system/bin/sh "$0" "$@"
+  exec /system/bin/setsid $LINUX_SETSID_WAIT /system/bin/sh "$0" "$@"
 fi
 
 echo $$ > "$ROOT/win.pid"

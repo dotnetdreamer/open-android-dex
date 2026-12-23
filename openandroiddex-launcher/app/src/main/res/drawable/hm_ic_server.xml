@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The program that is kept running: two machines, one on the other. Drawn for LinuxOnDroid's home screen: white, tinted in code. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:pathData="M5,4 h14 a1.5,1.5 0 0,1 1.5,1.5 v4 a1.5,1.5 0 0,1 -1.5,1.5 h-14 a1.5,1.5 0 0,1 -1.5,-1.5 v-4 a1.5,1.5 0 0,1 1.5,-1.5 z M5,13 h14 a1.5,1.5 0 0,1 1.5,1.5 v4 a1.5,1.5 0 0,1 -1.5,1.5 h-14 a1.5,1.5 0 0,1 -1.5,-1.5 v-4 a1.5,1.5 0 0,1 1.5,-1.5 z"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M7.25,7.5 h0.01 M7.25,16.5 h0.01 M11,7.5 h5.75 M11,16.5 h5.75"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

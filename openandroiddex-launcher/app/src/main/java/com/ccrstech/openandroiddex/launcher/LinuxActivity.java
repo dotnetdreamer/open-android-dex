@@ -197,6 +197,13 @@ public class LinuxActivity extends Activity {
     /** The ticks, held across polls so a rebuild cannot lose them. */
     private java.util.LinkedHashSet<String> appPicks;
     private LinuxDistro pickedDistro;
+    /** The box at the top of a first install: Linux without a desktop (Linux.headless). */
+    private boolean pickedBare;
+    /** The distribution was picked by hand, so that box no longer picks one with it. */
+    private boolean distroPicked;
+    /** The ticks of each choice made so far, so that going back and forth loses none. */
+    private final java.util.Map<String, java.util.LinkedHashSet<String>> picksByChoice =
+            new java.util.HashMap<>();
     /** The chooser's line on the room its ticks need, under the list. */
     private TextView chooserSpace;
 
@@ -520,7 +527,22 @@ public class LinuxActivity extends Activity {
         }
 
         if ("error".equals(st.phase) && !retryPending) {
-            showError(s(R.string.ln_error), msgText(this, st), st.step);
+            showError(s(R.string.ln_error), msgText(this, st), failedAt(st));
+            return;
+        }
+
+        // Installed without a desktop, there is no picture for this window to
+        // show: it was here for the chooser and the install, and what follows
+        // is the terminal's. Once a desktop has been asked for ("Add a
+        // desktop"), this is the wait for that install to say something.
+        if ("ready".equals(st.phase) && Linux.builtWithoutDesktop(this)) {
+            if (Linux.headless(this)) {
+                toTerminal();
+                return;
+            }
+            Linux.Status none = new Linux.Status();
+            trackNone(none);
+            showInstalling(none);
             return;
         }
 
@@ -984,6 +1006,9 @@ public class LinuxActivity extends Activity {
      *
      * Shut down goes through the service, which kills the runtime's whole
      * process group; finishing the activity alone would only close the viewer.
+     * What runs beside a desktop that was added later (LinuxHeadless: a server,
+     * a terminal) is none of that group and goes on, and then the question is
+     * about the desktop alone.
      */
     private void confirmShutdown() {
         if (isFinishing()) return;
@@ -1000,8 +1025,10 @@ public class LinuxActivity extends Activity {
         panel.setBackground(plainFill(theme.windowBg(), 16));
         panel.setPadding(dp(22), dp(20), dp(22), dp(14));
 
+        final boolean alone = !UI_INSTALL.equals(uiState) && LinuxHeadless.now(this).on;
+
         TextView head = new TextView(this);
-        head.setText(s(R.string.ln_close_title));
+        head.setText(s(alone ? R.string.te_desktop_title : R.string.ln_close_title));
         head.setTextColor(theme.text);
         head.setTextSize(TypedValue.COMPLEX_UNIT_PX, sp(16));
         head.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
@@ -1010,7 +1037,8 @@ public class LinuxActivity extends Activity {
         final boolean phone = onPhone();
 
         TextView body = new TextView(this);
-        body.setText(s(phone ? R.string.ln_close_body_phone : R.string.ln_close_body));
+        body.setText(s(alone ? R.string.te_desktop_body
+                : phone ? R.string.ln_close_body_phone : R.string.ln_close_body));
         body.setTextColor(theme.textDim);
         body.setTextSize(TypedValue.COMPLEX_UNIT_PX, sp(12.5f));
         LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(
@@ -1119,14 +1147,21 @@ public class LinuxActivity extends Activity {
     /**
      * What to install, asked once, before a single byte is downloaded.
      *
-     * Ubuntu, XFCE and the VNC stack are not on it: they ARE the container,
-     * and a tick box that could switch off the desktop would be a tick box for
-     * an empty window. What is on it is the optional apps, with the original
-     * four ticked — so the plain Install button builds exactly the container
-     * this app built before the screen existed, and the screen only ever costs
-     * someone a tap unless they want it to cost them a download. The later
-     * arrivals — Node.js, GIMP, IntelliJ — start unticked for the same
-     * reason: a default must never buy a download nobody asked for.
+     * In LinuxOnDroid the first thing asked is whether there is to be a
+     * desktop at all, and the box starts ticked for none: a distribution as its
+     * makers ship it, in seconds and a few MB, used from this app's terminal
+     * (LinuxHeadless). While it is ticked the smallest distribution is picked
+     * with it, and only the apps that need no window are on the list.
+     *
+     * With a desktop, Ubuntu, XFCE and the VNC stack are not on the list: they
+     * ARE the container. So it is on the Open Android DeX desktop always, whose
+     * Linux is a window with a desktop in it. What is on the list is the
+     * optional apps, with the original four ticked — so the plain Install
+     * button builds exactly the container this app built before the screen
+     * existed, and the screen only ever costs someone a tap unless they want it
+     * to cost them a download. The later arrivals — Node.js, GIMP, IntelliJ —
+     * start unticked for the same reason: a default must never buy a download
+     * nobody asked for.
      *
      * Nothing here uninstalls. Unticking means "do not fetch it", which is why
      * the body text changes once there is a container: over a guest that
@@ -1145,11 +1180,12 @@ public class LinuxActivity extends Activity {
         // out unless it is ticked again here.
         Linux.forgetRemovedApps(this);
         // Seeded from what is stored, which is everything until it is not.
-        pickedDistro = LinuxDistro.selected(this);
-        appPicks = new java.util.LinkedHashSet<>();
-        for (String id : Linux.OPTIONAL_APPS) {
-            if (pickedDistro.offers(id) && Linux.wantsApp(this, id)) appPicks.add(id);
-        }
+        boolean first = Linux.hasHomeScreen(this) && Linux.needsAppChoice(this);
+        pickedBare = first || Linux.headless(this);
+        distroPicked = false;
+        pickedDistro = first ? LinuxDistro.usual(pickedBare) : LinuxDistro.selected(this);
+        picksByChoice.clear();
+        appPicks = picksNow();
 
         LinearLayout column = centeredColumn();
         glyph(column);
@@ -1157,8 +1193,8 @@ public class LinuxActivity extends Activity {
         // "already installed" is keyed off the container, not off the forced
         // flag: a reinstall asked for before the first container exists lands
         // on this screen too, and there the first-run wording is the true one.
-        TextView body = subtext(column, s(Linux.isInstalled(this)
-                ? R.string.ln_apps_body_again : R.string.ln_apps_body));
+        TextView body = subtext(column, s(Linux.isInstalled(this) ? R.string.ln_apps_body_again
+                : pickedBare ? R.string.ln_bare_body : R.string.ln_apps_body));
         // The only multi-line subtext in this window. Left to WRAP_CONTENT it
         // is one line as wide as the desktop window happens to be.
         body.getLayoutParams().width = dp(300);
@@ -1171,12 +1207,16 @@ public class LinuxActivity extends Activity {
         listLp.topMargin = dp(16);
         listLp.gravity = Gravity.CENTER_HORIZONTAL;
         column.addView(list, listLp);
+        // On a first install the space line and the button stand below the list,
+        // always in sight, and not at its end: with the box at the top unticked
+        // the list is longer than the screen of many a phone.
+        LinearLayout foot = first ? centeredColumn() : null;
         // The room the ticks need, against what the phone has, kept up with
         // every tick and every change of distribution (updateChooserSpace).
-        chooserSpace = subtext(column, "");
+        chooserSpace = subtext(first ? foot : column, "");
         chooserSpace.getLayoutParams().width = dp(300);
 
-        if (Linux.hasHomeScreen(this) && Linux.needsAppChoice(this)) {
+        if (first) {
             TextView choice = new TextView(this);
             choice.setTextColor(theme.accent);
             choice.setTextSize(16);
@@ -1185,25 +1225,33 @@ public class LinuxActivity extends Activity {
             choice.setPaddingRelative(dp(14), 0, dp(14), 0);
             choice.setBackground(tapBackground(theme.hover, theme.divider, 12));
             setDistroLabel(choice);
-            java.util.Map<LinuxDistro, java.util.LinkedHashSet<String>> picksByDistro =
-                    new java.util.EnumMap<>(LinuxDistro.class);
             choice.setOnClickListener(v -> {
-                LinuxDistro[] options = LinuxDistro.options();
-                String[] labels = new String[options.length];
-                for (int i = 0; i < options.length; i++) labels[i] = options[i].label;
+                LinuxDistro[] options = LinuxDistro.options(pickedBare);
+                CharSequence[] labels = new CharSequence[options.length];
+                int now = 0;
+                for (int i = 0; i < options.length; i++) {
+                    if (options[i] == pickedDistro) now = i;
+                    labels[i] = options[i].label;
+                    // Without a desktop their sizes are what tells them apart:
+                    // each under its name, since most do not fit beside it.
+                    if (pickedBare) {
+                        android.text.SpannableString both = new android.text.SpannableString(labels[i] + "\n"
+                                + android.text.format.Formatter.formatShortFileSize(
+                                        this, Linux.bareMb(options[i]) * 1_000_000L));
+                        both.setSpan(new android.text.style.RelativeSizeSpan(0.8f), labels[i].length(),
+                                both.length(), 0);
+                        labels[i] = both;
+                    }
+                }
                 new android.app.AlertDialog.Builder(this)
                         .setTitle(R.string.ln_distro)
-                        .setSingleChoiceItems(labels, pickedDistro.ordinal(), (dialog, index) -> {
+                        .setSingleChoiceItems(labels, now, (dialog, index) -> {
                             dialog.dismiss();
+                            distroPicked = true;
                             if (pickedDistro == options[index]) return;
-                            picksByDistro.put(pickedDistro, appPicks);
                             pickedDistro = options[index];
                             setDistroLabel(choice);
-                            appPicks = picksByDistro.get(pickedDistro);
-                            if (appPicks == null) {
-                                appPicks = new java.util.LinkedHashSet<>();
-                                if (Linux.wantsApp(this, "git")) appPicks.add("git");
-                            }
+                            appPicks = picksNow();
                             populateApps(list, go);
                         }).show();
             });
@@ -1211,10 +1259,32 @@ public class LinuxActivity extends Activity {
             choiceLp.topMargin = dp(12);
             choiceLp.gravity = Gravity.CENTER_HORIZONTAL;
             column.addView(choice, column.indexOfChild(list), choiceLp);
+
+            // Ahead of everything else on the screen, since what follows
+            // depends on it: which distribution is the sensible one, and which
+            // apps there can be.
+            LinearLayout top = new LinearLayout(this);
+            top.setOrientation(LinearLayout.VERTICAL);
+            android.view.View bare = optionRow(top, R.string.ln_bare, R.string.ln_bare_sub, pickedBare, on -> {
+                holdTop(column);
+                pickedBare = on;
+                if (!distroPicked) pickedDistro = LinuxDistro.usual(on);
+                body.setText(s(on ? R.string.ln_bare_body : R.string.ln_apps_body));
+                setDistroLabel(choice);
+                appPicks = picksNow();
+                populateApps(list, go);
+                return on;
+            });
+            bare.setBackground(tapBackground(theme.hover, theme.divider, 12));
+            LinearLayout.LayoutParams topLp = new LinearLayout.LayoutParams(
+                    dp(300), ViewGroup.LayoutParams.WRAP_CONTENT);
+            topLp.topMargin = dp(14);
+            topLp.gravity = Gravity.CENTER_HORIZONTAL;
+            column.addView(top, column.indexOfChild(body), topLp);
         }
         populateApps(list, go);
         go.setOnClickListener(v -> {
-            if (!Linux.select(this, pickedDistro, appPicks)) {
+            if (!Linux.select(this, pickedDistro, pickedBare, appPicks)) {
                 android.widget.Toast.makeText(this, R.string.ln_step_setup_failed,
                         android.widget.Toast.LENGTH_LONG).show();
                 return;
@@ -1242,11 +1312,11 @@ public class LinuxActivity extends Activity {
         });
         LinearLayout.LayoutParams goLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        goLp.topMargin = dp(22);
+        goLp.topMargin = dp(first ? 14 : 22);
         goLp.gravity = Gravity.CENTER_HORIZONTAL;
-        column.addView(go, goLp);
+        (first ? foot : column).addView(go, goLp);
 
-        presentScrolling(column);
+        presentScrolling(column, foot);
     }
 
     /**
@@ -1262,6 +1332,26 @@ public class LinuxActivity extends Activity {
         if (getIntent() != null) getIntent().removeExtra(EXTRA_CHOOSE_APPS);
     }
 
+    /**
+     * The ticks for the distribution and the box as they stand: as left when
+     * they were last chosen, or else the ones to begin with. Without a desktop
+     * nothing is ticked for anyone: what is small should start small. Two
+     * distributions without one offer the same apps, so there the ticks stay.
+     */
+    private java.util.LinkedHashSet<String> picksNow() {
+        return picksByChoice.computeIfAbsent(pickedBare ? "bare" : pickedDistro.id, k -> {
+            java.util.LinkedHashSet<String> ticks = new java.util.LinkedHashSet<>();
+            boolean stored = !Linux.needsAppChoice(this);
+            if (pickedBare && !stored) return ticks;
+            for (String id : Linux.OPTIONAL_APPS) {
+                // Changing to another distribution starts from Git alone.
+                boolean usual = stored || pickedDistro == LinuxDistro.UBUNTU || "git".equals(id);
+                if (usual && pickedDistro.offers(id, pickedBare) && Linux.wantsApp(this, id)) ticks.add(id);
+            }
+            return ticks;
+        });
+    }
+
     private void setDistroLabel(TextView choice) {
         choice.setText(pickedDistro.label + "  ▾");
         choice.setContentDescription(s(R.string.ln_distro) + ", " + pickedDistro.label);
@@ -1270,7 +1360,7 @@ public class LinuxActivity extends Activity {
     private void populateApps(LinearLayout list, TextView go) {
         list.removeAllViews();
         for (String id : Linux.OPTIONAL_APPS) {
-            if (pickedDistro.offers(id) && appNameRes(id) != 0) {
+            if (pickedDistro.offers(id, pickedBare) && appNameRes(id) != 0) {
                 // The guest's own app that the last setup run finished
                 // without says so, as Add apps does on the home screen.
                 boolean failed = pickedDistro == LinuxDistro.selected(this)
@@ -1293,9 +1383,10 @@ public class LinuxActivity extends Activity {
         boolean built = Linux.isInstalled(this) && pickedDistro == LinuxDistro.selected(this);
         java.util.List<String> toFetch = new java.util.ArrayList<>();
         for (String id : appPicks) {
+            if (!pickedDistro.offers(id, pickedBare)) continue;
             if (!built || !Linux.hasApp(this, id)) toFetch.add(id);
         }
-        long need = Linux.spaceNeeded(pickedDistro, toFetch, !built);
+        long need = Linux.spaceNeeded(pickedDistro, pickedBare, toFetch, !built);
         long free = getFilesDir().getUsableSpace();
         chooserSpace.setText(Linux.spaceWords(this, need, free));
         chooserSpace.setTextColor(free < need ? theme.danger : theme.textFaint);
@@ -1305,7 +1396,19 @@ public class LinuxActivity extends Activity {
 
     /** "Install", or the plainer truth when every box is empty. */
     private String goLabel() {
-        return s(appPicks.isEmpty() ? R.string.ln_apps_go_none : R.string.ln_apps_go);
+        return s(appPicks.isEmpty() && !pickedBare ? R.string.ln_apps_go_none : R.string.ln_apps_go);
+    }
+
+    /** The row of one app, which goes on and off the tick list. */
+    private void appOption(LinearLayout list, String id, int nameRes, int subRes,
+                           TextView go) {
+        optionRow(list, nameRes, subRes, appPicks.contains(id), on -> {
+            if (on) appPicks.add(id);
+            else appPicks.remove(id);
+            go.setText(goLabel());
+            updateChooserSpace();
+            return appPicks.contains(id);
+        });
     }
 
     /**
@@ -1315,9 +1418,11 @@ public class LinuxActivity extends Activity {
      * right. Two independently clickable things stacked on one another is how
      * a tap on the label toggles nothing on a phone and a tap on the box
      * toggles twice on the desktop, where the row also has a hover state.
+     *
+     * @param tapped told what the box would become, answers what it is now
      */
-    private void appOption(LinearLayout list, String id, int nameRes, int subRes,
-                           TextView go) {
+    private LinearLayout optionRow(LinearLayout list, int nameRes, int subRes, boolean on,
+                                   java.util.function.UnaryOperator<Boolean> tapped) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -1327,7 +1432,7 @@ public class LinuxActivity extends Activity {
         row.setBackground(tapBackground(0x00000000, theme.hover, 10));
 
         final android.widget.CheckBox box = new android.widget.CheckBox(this);
-        box.setChecked(appPicks.contains(id));
+        box.setChecked(on);
         box.setClickable(false);
         box.setFocusable(false);
         box.setButtonTintList(ColorStateList.valueOf(theme.accent));
@@ -1359,14 +1464,10 @@ public class LinuxActivity extends Activity {
         labelsLp.setMarginStart(dp(6));
         row.addView(labels, labelsLp);
 
-        row.setOnClickListener(v -> {
-            if (!appPicks.remove(id)) appPicks.add(id);
-            box.setChecked(appPicks.contains(id));
-            go.setText(goLabel());
-            updateChooserSpace();
-        });
+        row.setOnClickListener(v -> box.setChecked(tapped.apply(!box.isChecked())));
         list.addView(row, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return row;
     }
 
     private void showInstalling(Linux.Status st) {
@@ -1426,7 +1527,7 @@ public class LinuxActivity extends Activity {
         if (!step.equals(shownStep)) {
             shownStep = step;
             stepRow.removeAllViews();
-            if (Linux.isSkippableStep(step)) {
+            if (skippable(step)) {
                 stepRow.addView(dialogButton(getString(R.string.ln_step_skip, stepName(step)),
                         theme.hover, theme.text, () -> askSkip(step, false)));
             }
@@ -1471,13 +1572,34 @@ public class LinuxActivity extends Activity {
         if (stepRow != null) stepRow.setVisibility(android.view.View.GONE);
     }
 
+    /**
+     * One of the chooser's apps, or the desktop itself while it is being added
+     * to a Linux that has worked without one: that Linux must not end up
+     * behind a desktop that will not install.
+     */
+    private boolean skippable(String step) {
+        return Linux.isSkippableStep(step)
+                || ("desktop".equals(step) && Linux.builtWithoutDesktop(this));
+    }
+
+    /**
+     * The step a run failed at. One that was to add a desktop is about that
+     * desktop wherever it stopped: with no network, Alpine and Void never get
+     * as far as the step of that name.
+     */
+    private String failedAt(Linux.Status st) {
+        boolean adding = !Linux.headless(this) && Linux.builtWithoutDesktop(this);
+        return adding && (st.step == null || st.step.isEmpty()) ? "desktop" : st.step;
+    }
+
     /** Skip, asked first: the step's app comes off the list, and the install goes on without it. */
     private void askSkip(String step, boolean fromError) {
         final String name = stepName(step);
         // Where an app skipped now is added back later: the Linux tile's menu
         // on the desktop, the home screen's Add apps in LinuxOnDroid, which
         // has no tile and nothing to right-click.
-        String later = Linux.hasHomeScreen(this)
+        String later = "desktop".equals(step) ? s(R.string.ln_step_skip_desktop)
+                : Linux.hasHomeScreen(this)
                 ? getString(R.string.ln_step_skip_body_app, s(R.string.hm_inside_add))
                 : getString(R.string.ln_step_skip_body, s(R.string.ln_apps_menu));
         confirmStep(getString(R.string.ln_step_skip_title, name), later,
@@ -1503,6 +1625,7 @@ public class LinuxActivity extends Activity {
 
     /** The name the chooser gives a step's app, for the buttons and the questions. */
     private String stepName(String step) {
+        if ("desktop".equals(step)) return s(R.string.ln_step_skip_desktop_name);
         int res = appNameRes(step);
         return res != 0 ? s(res) : step;
     }
@@ -1889,7 +2012,7 @@ public class LinuxActivity extends Activity {
                 });
     }
 
-    /** Closing for LinuxOnDroid's home screen after the session ended (backToHome). */
+    /** Closing for LinuxOnDroid's home screen after the session ended (backToHome), or for the terminal. */
     private boolean leavingForHome;
     // Tell Android that the visible standalone window depends on :linux.
     // On a 2 GB Redmi a foreground service alone was repeatedly reclaimed
@@ -1968,6 +2091,28 @@ public class LinuxActivity extends Activity {
         finish();
     }
 
+    /**
+     * A Linux without a desktop is ready: close for its terminal. Without the
+     * STOP that closing this window sends (onDestroy): something of that Linux
+     * may be running already, and this window has nothing to do with it. From
+     * behind another app it only goes, like {@link #backToHome}: the terminal
+     * must not open over whatever is in front.
+     */
+    private void toTerminal() {
+        if (leavingForHome) return;
+        leavingForHome = true;
+        DexLog.step("linux", "ready, without a desktop" + (resumedNow ? "; to the terminal" : ""));
+        if (resumedNow) {
+            try {
+                startActivity(LinuxTerminalActivity.intent(this));
+            } catch (Exception e) {
+                DexLog.warn("linux", "cannot open the terminal", e);
+            }
+        }
+        // With its card in the recent apps, which would go on saying "Installing".
+        finishAndRemoveTask();
+    }
+
     /** Try again on a removal that stopped: until then, as long as its run has not yet begun. */
     private long removeAgainAt;
     /** How long Try again shows Removing before the new run has cleared the failure. */
@@ -2032,7 +2177,7 @@ public class LinuxActivity extends Activity {
      */
     private void showError(String titleText, String detail, String failedStep) {
         showAction(titleText, detail, s(R.string.ln_retry),
-                Linux.isSkippableStep(failedStep) ? failedStep : null);
+                skippable(failedStep) ? failedStep : null);
     }
 
     /**
@@ -2172,8 +2317,10 @@ public class LinuxActivity extends Activity {
      * for it — where {@link #present} would simply centre it and clip both
      * ends, taking the Install button with them. fillViewport plus a centring
      * holder keeps it centred while it fits and scrolls it when it does not.
+     *
+     * @param foot what stays at the bottom while the rest scrolls, or null
      */
-    private void presentScrolling(LinearLayout column) {
+    private void presentScrolling(LinearLayout column, LinearLayout foot) {
         dropWebView();
         startCard = null;
         startMsg = null;
@@ -2187,13 +2334,57 @@ public class LinuxActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         android.widget.ScrollView scroller = new android.widget.ScrollView(this);
+        scroller.setDefaultFocusHighlightEnabled(false); // see LinuxHomeProgram.scroll
         scroller.setFillViewport(true);
         scroller.addView(holder, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        root.addView(scroller, new FrameLayout.LayoutParams(
+        android.view.View page = scroller;
+        if (foot != null) {
+            // With the button in sight nobody has to scroll to reach it, so the
+            // rest of a long list has to show that it is there: it fades out
+            // above the foot, and its scroll bar does not hide.
+            scroller.setVerticalFadingEdgeEnabled(true);
+            scroller.setFadingEdgeLength(dp(28));
+            scroller.setScrollbarFadingEnabled(false);
+            foot.setPadding(dp(20), 0, dp(20), dp(20));
+            LinearLayout both = new LinearLayout(this);
+            both.setOrientation(LinearLayout.VERTICAL);
+            both.addView(scroller, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+            both.addView(foot, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            page = both;
+        }
+        root.addView(page, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        DexFonts.applyTo(this, scroller);
-        DexCursors.decorate(scroller);
+        DexFonts.applyTo(this, page);
+        DexCursors.decorate(page);
+    }
+
+    /**
+     * Keep the top of a {@link #presentScrolling} page where it is, whatever
+     * the rest of it grows or shrinks to: centred anew, a box that changes what
+     * follows it would slide away from the finger on it. Until the window gets
+     * another width, as from a turned phone, which centres the page again.
+     */
+    private void holdTop(LinearLayout column) {
+        LinearLayout holder = (LinearLayout) column.getParent();
+        int edge = dp(20);
+        if (holder.getGravity() == Gravity.CENTER) {
+            holder.addOnLayoutChangeListener(new android.view.View.OnLayoutChangeListener() {
+                @Override
+                public void onLayoutChange(android.view.View v, int l, int t, int r, int b,
+                                           int ol, int ot, int or, int ob) {
+                    if (r - l == or - ol) return;
+                    v.removeOnLayoutChangeListener(this);
+                    v.post(() -> {
+                        holder.setGravity(Gravity.CENTER);
+                        holder.setPadding(edge, edge, edge, edge);
+                    });
+                }
+            });
+        }
+        holder.setPadding(edge, column.getTop(), edge, edge);
+        holder.setGravity(Gravity.CENTER_HORIZONTAL);
     }
 
     /** The WebView holds a websocket and a decoder — never leave one behind. */

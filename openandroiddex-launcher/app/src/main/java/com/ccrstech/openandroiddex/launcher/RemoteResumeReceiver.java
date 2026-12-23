@@ -104,6 +104,15 @@ public class RemoteResumeReceiver extends BroadcastReceiver {
         // meant to end; LinuxBoot also tells a real boot from the
         // BOOT_COMPLETED Android 15 sends to an app opened after a force-stop.
         if (Intent.ACTION_BOOT_COMPLETED.equals(action)) LinuxBoot.onBoot(ctx);
+        // The program kept running in a Linux without a desktop: up again when
+        // an update or the desktop app ended it. It was started in this boot
+        // and never stopped; a new boot is LinuxBoot's, above.
+        if (LinuxHeadless.wanted(ctx)) {
+            boolean back = LinuxService.programResume(ctx);
+            DexLog.step("linux", (back ? "starting the program again after " : "Android refused to start the program after ")
+                    + action);
+            if (!back) LinuxBoot.offerStart(ctx);
+        }
         // "Open in a browser" left on: listening again, on all three, as remote
         // access is below. A refused start is not lost: LinuxOnDroid opening
         // starts the service, and every start brings the listener back.
@@ -119,7 +128,8 @@ public class RemoteResumeReceiver extends BroadcastReceiver {
         // that is. This is what finishes switching it back on when remote access
         // went off without the permission to: the desktop app keeps it in place
         // until the switch is back, and sends this right after its exit.
-        SamsungSlowdown.sync(ctx, LinuxRemote.tunnelOn(ctx) && LinuxRemote.available(ctx));
+        SamsungSlowdown.sync(ctx, LinuxRemote.tunnelOn(ctx) && LinuxRemote.available(ctx)
+                || LinuxHeadless.wanted(ctx));
         if (!LinuxRemote.tunnelOn(ctx) || !LinuxRemote.available(ctx)) return;
         DexLog.step("remote", "resuming remote access after " + action);
         if (!LinuxService.remoteResume(ctx)) offerResume(ctx);

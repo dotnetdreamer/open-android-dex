@@ -38,11 +38,11 @@ DIR=$ROOT/tmp/.oadx-apps
 [ -f "$DIR/$ID.run" ] || { echo "linux-app.sh: no request $ID"; exit 2; }
 
 # `setsid sh "$0"`, not `setsid "$0"`: the script lives in app storage, which
-# may not be executed (W^X). See linux-rt.sh.
+# may not be executed (W^X), and -w for Android 11. See linux-rt.sh.
 if [ -z "$LINUX_APP_SETSID" ] && [ -x /system/bin/setsid ]; then
   LINUX_APP_SETSID=1
   export LINUX_APP_SETSID
-  exec /system/bin/setsid /system/bin/sh "$0" "$@"
+  exec /system/bin/setsid $LINUX_SETSID_WAIT /system/bin/sh "$0" "$@"
 fi
 
 echo $$ > "$DIR/$ID.pid"

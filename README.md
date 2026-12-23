@@ -370,14 +370,50 @@ How it works: [doc/linux-windows.md](doc/linux-windows.md).
 
 **You can also get just the Linux part on its own.** On the
 [releases page](https://github.com/dotnetdreamer/open-android-dex/releases/latest)
-there is a separate download called **LinuxOnDroid**. Install it on the phone,
-tap **Install Linux**, then tap the distribution name above the app list.
-Choose **Ubuntu 24.04 LTS** (the default), **Debian 13**, **Debian 12**,
-**Alpine Linux 3.23** or **Void Linux**. Each runs XFCE. The optional apps
-depend on the distribution and processor. Below the app list LinuxOnDroid
-says how much free space the ticked apps need: about 3.7 GB with Ubuntu and
-the four apps ticked at first, and about 7.2 GB more for IntelliJ IDEA. Tap
-**Start Linux** after installation.
+there is a separate download called **LinuxOnDroid**. Install it on the phone
+and tap **Install Linux**. The first line on that page decides what you get:
+
+- **Without a desktop** is ticked at first. You get a terminal and nothing else:
+  the smallest and fastest Linux, and all a web server needs. Alpine Linux asks
+  for about 65 MB of free space
+- **Untick that line for a desktop.** You get Linux with the XFCE desktop. Ubuntu
+  with the four apps ticked at first asks for about 3.7 GB, and IntelliJ IDEA
+  for about 7.2 GB more
+
+Tap the distribution name to pick another one: **Alpine Linux 3.23**,
+**Debian 13**, **Debian 12**, **Ubuntu 24.04 LTS** or **Void Linux**. The
+optional apps depend on the distribution and processor, and a line under the
+list says how much free space your choice needs. After the install, tap
+**Open terminal**, or **Start Linux** if you chose a desktop.
+
+Changed your mind? **Add a desktop** on the home screen brings the desktop to a
+Linux without one, and your files and programs stay. How Linux without a
+desktop works: [doc/linux-without-a-desktop.md](doc/linux-without-a-desktop.md).
+
+#### Run a web server on your phone
+
+An old phone in a drawer can serve a website day and night.
+
+1. In LinuxOnDroid, tap **Install Linux**. Leave **Without a desktop** ticked,
+   tick **Git** or **Node.js** if your site needs one, and tap **Install**
+2. Tap **Open terminal** and get your site, for example with `git clone`. Or send
+   the files from [your computer's browser](#open-it-in-a-browser-on-your-computer)
+3. On the home screen, under **Always on**, tap **Set up**. Type the commands
+   that start your server, one per line, and tap **Save and start**
+
+The home screen then shows the address to open on your other devices, such as
+`192.168.1.20:3000`. Linux starts your server again after a crash and after the
+phone restarts, and your server answers while the screen is off. If the phone has
+a screen lock, unlock the phone once after a restart. Most ports below 1024 are
+closed to apps, so pick a higher one, such as 3000 or 8080. Newer phones open 80
+and 443 too.
+
+Is your site made with Node.js? Under **Set up**, type
+`export NODE_ENV=production` as the first line. A site made with Express then
+answers up to three times as fast, and `npm install` leaves out the packages that
+only developers need.
+
+#### Change or remove Linux
 
 LinuxOnDroid keeps one distribution at a time. **Add apps** keeps your files.
 **Reinstall Linux** deletes the guest and rebuilds the same distribution.
@@ -407,6 +443,7 @@ data in your bag. Nothing to open on a router, no account, no server to run.
    a window. The desktop takes the window's size and follows it when you
    resize it; F11 makes it fullscreen. It is started for you if it is not
    running, and its password is handed over, so there is nothing to type.
+   This step needs a Linux with a desktop. The others work without one too.
 
 Only computers you pair can get in, each with a key of its own, and the
 connection is end-to-end encrypted. It goes straight between the two devices
@@ -430,7 +467,8 @@ tried it yet.
    should work too, but nobody has tried it yet). The first time, the browser
    warns that the connection is not private, because the phone made its own
    certificate. Choose Advanced, then Continue (Firefox calls it Proceed)
-3. Type the code. Linux fills the window, and follows it when you resize it
+3. Type the code. Linux fills the window, and follows it when you resize it.
+   A Linux without a desktop shows its files here
 
 At the top of the page you pick the picture: **Low** when the Wi-Fi is slow,
 **High** for the sharpest text, **Medium** for everything in between. The
@@ -752,8 +790,9 @@ for Wi-Fi connections, and Accessibility, which is only used for full screen
 
 Yes. That is what the separate **LinuxOnDroid** download on the
 [releases page](https://github.com/dotnetdreamer/open-android-dex/releases/latest)
-is for. Tap **Install Linux** to choose a distribution. Once it is ready,
-**Start Linux** opens your desktop on the phone.
+is for. Tap **Install Linux** to choose a distribution, and untick **Without a
+desktop** if you want a desktop. Once Linux is ready, **Start Linux** opens your
+desktop on the phone, and **Open terminal** opens a Linux without one.
 
 If you install both apps, each keeps its own Linux files in private storage.
 That means two downloads.

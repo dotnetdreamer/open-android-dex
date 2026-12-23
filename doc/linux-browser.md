@@ -354,6 +354,9 @@ moves changes too. No reconnect, no gap in the picture.
   screen to the small ones about 12 s after its last window goes, a desktop
   started there stays there, and LinuxOnDroid has no WRITE_SECURE_SETTINGS to
   turn that off (remote-access.md, "Samsung's background slowdown").
+- **A Linux without a desktop** answers `none`, and the page offers Linux's
+  files in place of the desktop (`doc/linux-without-a-desktop.md`, which also
+  has the bug of 0.3.38 and 0.3.39 with Remote access off).
 - **One viewer at a time**, as before: a new one takes the desktop. A browser
   that loses it is told, and waits to be asked; a computer's window is closed
   as it always was. So a browser and the desktop app never take it back and

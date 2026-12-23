@@ -227,6 +227,29 @@
             android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode" />
 
+        <!-- The terminal of a Linux without a desktop, opened by the home
+             screen's Open terminal (doc/linux-without-a-desktop.md).
+
+             In LinuxService's process: that one owns the guest and starts its
+             shells, so what is typed and printed crosses no process on its way,
+             and a shell belongs to the process Android keeps for Linux. A task
+             and an affinity of its own, for the reason given at the window.
+
+             configChanges: a change handled in place keeps the screen and what
+             is on it. Everything in this window is made in code and measured
+             again on every resize. -->
+        <activity
+            android:name=".LinuxTerminalActivity"
+            android:exported="false"
+            android:process=":linux"
+            android:icon="@mipmap/ic_linux"
+            android:label="@string/te_label"
+            android:launchMode="singleTask"
+            android:taskAffinity="${applicationId}.terminal"
+            android:resizeableActivity="true"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|keyboard|keyboardHidden|navigation|uiMode|fontScale|locale|layoutDirection" />
+
         <!-- Settings: Start Linux with the phone, and Use the GPU. Reached from
              the home screen's menu, in the home screen's own task (no
              affinity of its own), so Back returns there. -->

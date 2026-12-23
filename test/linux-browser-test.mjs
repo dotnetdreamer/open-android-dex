@@ -2586,6 +2586,20 @@ console.log('every way it ends');
   await until(isUp, 6000);
   check('Show the desktop here: the desktop is back', await isUp());
 
+  // Linux without a desktop (doc/linux-without-a-desktop.md): nothing to see,
+  // and its files are a press away.
+  say('state none');
+  await until(() => visible('ended'), 3000);
+  check('Linux without a desktop: said, with its files first and Try again',
+    (await js(`['ended-title', 'ended-go', 'ended-alt'].map((id) => document.getElementById(id).textContent).join(' / ')`))
+      === 'This Linux has no desktop / Open Linux\u2019s files / Try again');
+  await shot('06b-no-desktop');
+  await js(`document.getElementById('ended-go').click()`);
+  check('…pressed: Files', !!(await until(() => js(`document.body.classList.contains('files-on')`), 4000)));
+  await js(`document.querySelector('#files .fx-desk').click()`);
+  await until(isUp, 6000);
+  check('…and Desktop asks the phone again', await isUp());
+
   t = Date.now();
   say('drop');
   await until(() => visible('wait'), 3000);

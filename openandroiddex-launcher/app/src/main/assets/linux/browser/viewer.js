@@ -87,6 +87,8 @@ const TEXT = {
   missingText: 'Open LinuxOnDroid on the phone to install Linux, then try again.',
   installingTitle: 'Linux is still being set up',
   installingText: 'LinuxOnDroid is installing Linux on the phone. Try again when the install is done.',
+  noneTitle: 'This Linux has no desktop',
+  noneText: 'Linux was installed without a desktop. You can still send files to Linux and download files from Linux here. To see a desktop, tap Add a desktop in LinuxOnDroid on the phone.',
   unfinishedTitle: 'Linux did not finish setting up',
   unfinishedText: 'Open LinuxOnDroid on the phone to finish setting up Linux, then try again.',
   failedTitle: 'Linux could not be shown',
@@ -2188,6 +2190,9 @@ function onText(m) {
           ended(TEXT.missingTitle, TEXT.missingText, TEXT.tryAgain, again);
         } else if (state === 'installing') {
           ended(TEXT.installingTitle, TEXT.installingText, TEXT.tryAgain, again);
+        } else if (state === 'none') {
+          // Installed without a desktop: its files are what there is to see.
+          ended(TEXT.noneTitle, TEXT.noneText, TEXT.openFiles, () => openFiles(), TEXT.tryAgain, again);
         } else if (state === 'unfinished') {
           ended(TEXT.unfinishedTitle, TEXT.unfinishedText, TEXT.tryAgain, again);
         } else {

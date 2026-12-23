@@ -45,15 +45,13 @@ ROOT=${LINUX_ROOT:-/data/local/tmp/linux}
 # the app is unchanged: a force-stop takes the app's processes whatever session
 # they are in, which is how linux-rt.sh, a session leader too, goes down with
 # the desktop.
+#
+# LINUX_SETSID_WAIT is -w on Android 11, whose setsid forks, and empty on every
+# other (Linux.scriptEnv): there the app waits on a setsid that waits on this.
 if [ -z "$LINUX_SETUP_SETSID" ] && [ -x /system/bin/setsid ]; then
   LINUX_SETUP_SETSID=1
   export LINUX_SETUP_SETSID
-  # Some Android 11 builds put the child in its own process group.
-  # setsid then forks. Keep the Java Process alive until the real child exits.
-  if [ -n "$LINUX_KERNEL" ]; then
-    exec /system/bin/setsid -w /system/bin/sh "$0" "$@"
-  fi
-  exec /system/bin/setsid /system/bin/sh "$0" "$@"
+  exec /system/bin/setsid $LINUX_SETSID_WAIT /system/bin/sh "$0" "$@"
 fi
 
 DISTRO=${LINUX_DISTRO:-ubuntu}
@@ -83,6 +81,34 @@ FEAT=$2
 # is never normalised, reordered or rewritten here.
 APPS_SEL=${LINUX_APPS:-"firefox chromium code git"}
 wants() { case " $APPS_SEL " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
+
+# 0: Linux without a desktop, the first line of LinuxOnDroid's chooser. The
+# distribution's own small image, the ticked apps that need no window, and
+# nothing else: no X server, no XFCE, no noVNC, no sound, no browser wrappers,
+# no theme. What is left runs under linux-run.sh, one proot per terminal and
+# one for the command that is kept running, so the phone carries only what the
+# user started.
+#
+# Every phase below that belongs to the desktop asks this first. Unset is 1,
+# so a bare shell run and every guest there already is build what they always
+# have. `.no-desktop`, written at the end, is how the app knows which of the two
+# this guest is; the desktop can still be added to it later by a run with 1.
+DESKTOP=${LINUX_DESKTOP:-1}
+# What a failed package step says went wrong (LinuxActivity.msgText).
+PACKAGES=installing-desktop
+[ "$DESKTOP" = 1 ] || PACKAGES=apt-install
+
+# Without a desktop all of this runs on the phone's fast cores, where it has
+# some (a mask from the app, LinuxCores.fast): PRoot stops a program at every
+# file it touches, installing is little else, and of the two one always waits
+# for the other. Left to Android they do so on small cores. Side by side on the
+# fast ones a compiler went into Alpine in 10 s instead of 19 (DOOGEE N55), and
+# there is next to nothing in it that more cores would do at the same time.
+# A desktop's setup is left where Android puts it: it goes on for many minutes,
+# and not every phone keeps its fast cores fast for that long.
+if [ "$DESKTOP" = 0 ] && [ -n "$LINUX_FAST_CORES" ]; then
+  taskset -p "$LINUX_FAST_CORES" $$ > /dev/null 2>&1
+fi
 
 # ── state.env / failure plumbing ──────────────────────────────────────────
 
@@ -808,20 +834,29 @@ extract_rootfs() {
   fi
   [ -x rootfs/bin/bash ] || [ -e rootfs/bin/sh ] || [ -x rootfs/bin/busybox ] || return 1
   # tar: can't link 'usr/bin/perl5.38.2' -> 'usr/bin/perl': Permission denied
+  # Eight at a time, for each ln is a program to start: Void's 535 links took
+  # 42 s one after the other and take 3 s like this (DOOGEE N55). In a shell of
+  # their own, where "wait" waits for them and for nothing else.
   q=\'
-  while IFS= read -r line; do
-    case "$line" in
-      *"link ${q}"*"-> ${q}"*)
-        rest=${line#*link ${q}}
-        new=${rest%%${q}*}
-        rest=${rest#*-> ${q}}
-        tgt=${rest%%${q}*}
-        [ -n "$new" ] && [ -n "$tgt" ] || continue
-        rm -f "rootfs/$new"
-        ln -s "/$tgt" "rootfs/$new" 2>/dev/null
-        ;;
-    esac
-  done < "$ROOT/tar.err"
+  (
+    n=0
+    while IFS= read -r line; do
+      case "$line" in
+        *"link ${q}"*"-> ${q}"*)
+          rest=${line#*link ${q}}
+          new=${rest%%${q}*}
+          rest=${rest#*-> ${q}}
+          tgt=${rest%%${q}*}
+          [ -n "$new" ] && [ -n "$tgt" ] || continue
+          if [ -e "rootfs/$new" ] || [ -L "rootfs/$new" ]; then rm -f "rootfs/$new"; fi
+          ln -s "/$tgt" "rootfs/$new" 2>/dev/null &
+          n=$((n + 1))
+          [ $((n % 8)) != 0 ] || wait
+          ;;
+      esac
+    done < "$ROOT/tar.err"
+    wait
+  )
   rm -f "$ROOT/tar.err"
 }
 
@@ -832,6 +867,10 @@ if [ ! -f .stamp-rootfs ]; then
   EXTRACTED_NOW=1
   touch .stamp-rootfs
 fi
+# Without a desktop the image it came from is a quarter of the whole Debian, and
+# it would be there for every step below. The app fetches it again, should it
+# ever have to be unpacked once more (LinuxService.provision).
+[ "$DESKTOP" = 1 ] || rm -f linux-rootfs.tar.gz linux-rootfs.tar.xz
 
 # ── phase: configure the guest ────────────────────────────────────────────
 # Plain file writes into the extracted tree — no proot needed yet.
@@ -895,13 +934,29 @@ fi
 [ "$APT" = 0 ] || grep -q '^Acquire::Languages' rootfs/etc/apt/apt.conf.d/99dex 2>/dev/null \
   || echo 'Acquire::Languages "none";' >> rootfs/etc/apt/apt.conf.d/99dex
 
+# Without a desktop, small comes first. apt keeps its lists compressed, which
+# is how Debian's own images have it: Ubuntu's take 55 MB that way and 137 MB
+# plain, and finding a package takes as long (both measured, 2026-12-22). And
+# it keeps no package it has installed. And dpkg does not wait for the phone's
+# storage after each file it unpacks: Debian's images have it that way too, and
+# Ubuntu's does not. Node.js there, a package of 4,800 files, took 82 and 89 s
+# with the waiting and 60 and 65 s without (DOOGEE N55).
+if [ "$APT" = 1 ] && [ "$DESKTOP" = 0 ] && [ ! -f rootfs/etc/apt/apt.conf.d/98small ]; then
+  if ! grep -q '^force-unsafe-io' rootfs/etc/dpkg/dpkg.cfg.d/* 2>/dev/null; then
+    mkdir -p rootfs/etc/dpkg/dpkg.cfg.d
+    echo force-unsafe-io > rootfs/etc/dpkg/dpkg.cfg.d/oadx-speed || fail configure
+  fi
+  printf 'Acquire::GzipIndexes "true";\nAPT::Keep-Downloaded-Packages "false";\n' \
+    > rootfs/etc/apt/apt.conf.d/98small || fail configure
+fi
+
 # Decide proot's seccomp mode now that a guest binary exists — every run_guest
 # below (and linux-rt.sh) depends on it.
 pick_seccomp
 
 case "$DISTRO" in
-  alpine) . "$ROOT/linux-alpine.sh" && setup_alpine || fail installing-desktop ;;
-  void) . "$ROOT/linux-void.sh" && setup_void || fail installing-desktop ;;
+  alpine) . "$ROOT/linux-alpine.sh" && setup_alpine || fail "$PACKAGES" ;;
+  void) . "$ROOT/linux-void.sh" && setup_void || fail "$PACKAGES" ;;
 esac
 
 # ── phase: apt-get update ─────────────────────────────────────────────────
@@ -914,6 +969,58 @@ if [ "$APT" = 1 ] && [ ! -f .stamp-apt-update ]; then
   LISTS_FRESH=1
 fi
 
+# A Linux that began without a desktop gets the rest when its user asks for it:
+# Git, Node.js, the whole desktop, and then any app that runs in one. Its lists
+# may be months old by then, and they name versions the mirrors no longer have:
+# on a Debian of March, "Add a desktop" ended in December with "404 Not Found"
+# for 44 packages, and so did every Retry, and neither Git nor Node.js went in
+# (2026-12-23). So a run that has something to get fetches them again. Not
+# fatal, like every update below: one repository that does not answer fails the
+# whole command, and the install is the judge. Alpine's apk sees to this by
+# itself, and linux-void.sh for its own.
+bare_has_more_to_get() {
+  if [ "$DESKTOP" = 0 ]; then
+    [ -f .stamp-base ] || return 0
+  else
+    # One that had its desktop from the start goes through this as it always has.
+    [ -f .stamp-base ] || return 1
+    [ -f .stamp-desktop ] || return 0
+    wants firefox && [ ! -x rootfs/usr/bin/firefox ] && return 0
+    wants chromium && [ ! -x rootfs/usr/bin/chromium ] && return 0
+    wants code && [ ! -x rootfs/opt/vscode/bin/code ] && return 0
+    wants gimp && [ ! -x rootfs/usr/bin/gimp ] && return 0
+    wants intellij && [ ! -x rootfs/opt/intellij/bin/idea.sh ] && return 0
+  fi
+  wants git && [ ! -x rootfs/usr/bin/git ] && return 0
+  wants nodejs && [ ! -x rootfs/usr/bin/node ] && return 0
+  return 1
+}
+if [ "$APT" = 1 ] && [ "$LISTS_FRESH" != 1 ] && bare_has_more_to_get; then
+  state apt-update 32 apt-update
+  run_guest "apt-get update" && LISTS_FRESH=1
+fi
+
+# ── phase: the base, without a desktop ────────────────────────────────────
+# Ubuntu and Debian as their own images have them, plus the two things every
+# server soon asks for and neither image has: the certificates, without which
+# nothing answers over https, and policy-rc.d's word that there is no init here,
+# so that a package that brings a service (nginx, a database) installs instead
+# of ending in "failed to start". A guest with a desktop gets both on the way:
+# see the phase below and setup_ssh.
+no_init_here() {
+  [ -e rootfs/usr/sbin/policy-rc.d ] && return 0
+  printf '#!/bin/sh\nexit 101\n' > rootfs/usr/sbin/policy-rc.d || return 1
+  chmod 755 rootfs/usr/sbin/policy-rc.d
+}
+
+if [ "$APT" = 1 ] && [ "$DESKTOP" = 0 ] && [ ! -f .stamp-base ]; then
+  state installing-desktop 60 installing:ca-certificates
+  no_init_here || fail apt-install
+  repair_install
+  run_guest "$(apt_in ca-certificates)" || fail apt-install
+  touch .stamp-base
+fi
+
 # ── phase: install the desktop ────────────────────────────────────────────
 # The long pole (~1.5GB unpacked over the network). The BAR is the rootfs
 # growing: a background ticker maps `du -sm rootfs` growth of 0→1500MB onto PCT
@@ -921,7 +1028,7 @@ fi
 # apt_msg — this phase runs for many minutes and naming the package it is on is
 # the difference between "installing desktop" for ten minutes and something a
 # person can watch.
-if [ "$APT" = 1 ] && [ ! -f .stamp-desktop ]; then
+if [ "$APT" = 1 ] && [ "$DESKTOP" = 1 ] && [ ! -f .stamp-desktop ]; then
   redo_clean desktop
   # Restart can be had here, Skip never: this step IS the desktop. Its ticker
   # stays its own (the bar is the rootfs growing), with STEP beside it.
@@ -1039,7 +1146,7 @@ setup_vnc() {
   run_guest "printf '#!/bin/sh\nexec dbus-launch --exit-with-session startxfce4\n' > /root/.vnc/xstartup && chmod 755 /root/.vnc/xstartup" || return 1
 }
 
-if [ ! -f .stamp-vnc ]; then
+if [ "$DESKTOP" = 1 ] && [ ! -f .stamp-vnc ]; then
   state installing-desktop 90 vnc-setup
   setup_vnc || fail vnc-setup
   touch .stamp-vnc
@@ -1757,8 +1864,10 @@ EOF
 # they are hundreds. It also has to land before them for a reason of its own --
 # a browser that starts while there is no server to talk to gets no sound until
 # it is restarted.
-state installing-desktop 93 sound
-setup_audio || note "sound: phase failed, continuing"
+if [ "$DESKTOP" = 1 ]; then
+  state installing-desktop 93 sound
+  setup_audio || note "sound: phase failed, continuing"
+fi
 
 # -- phase: the SSH server -------------------------------------------------
 # Remote access (LinuxRemote.java, and openandroiddex-remote/ for the tunnel)
@@ -1840,10 +1949,7 @@ setup_ssh() {
       note "ssh: not retrying openssh-server at this level"
       return 1
     fi
-    if [ ! -e rootfs/usr/sbin/policy-rc.d ]; then
-      printf '#!/bin/sh\nexit 101\n' > rootfs/usr/sbin/policy-rc.d || return 1
-      chmod 755 rootfs/usr/sbin/policy-rc.d || return 1
-    fi
+    no_init_here || return 1
     # An install cut short leaves dpkg mid-transaction, and every apt-get
     # after it refuses until that is finished — the same repair the desktop
     # phase runs, and a no-op when there is nothing to finish.
@@ -1874,9 +1980,35 @@ setup_ssh() {
   return 0
 }
 
-if [ "$APT" = 1 ]; then
+# The same for Alpine and Void without a desktop, whose own script knows how to
+# get the server. With a desktop they have had it since the desktop's step.
+bare_ssh() {
+  [ -f .stamp-ssh ] && [ -x rootfs/usr/sbin/sshd ] && return 0
+  rm -f .stamp-ssh
+  if ssh_gave_up; then
+    note "ssh: not retrying the SSH server at this level"
+    return 1
+  fi
+  if ! "${DISTRO}_ssh"; then
+    ssh_attempt_failed
+    return 1
+  fi
+  rm -f .ssh-attempts .stamp-ssh-gaveup
+  mkdir -p rootfs/run/sshd rootfs/etc/oadx-ssh || return 1
+  [ -L rootfs/run/sshd ] || chmod 755 rootfs/run/sshd
+  touch .stamp-ssh
+  note "ssh: the SSH server is ready"
+}
+
+# With a desktop always, so switching Remote access on there is instant.
+# Without one, only for someone who has it on: that Linux is meant to be small,
+# and Linux.needsProvision asks for this run when the switch goes on.
+if [ "$APT" = 1 ] && { [ "$DESKTOP" = 1 ] || [ "$LINUX_SSH" = 1 ]; }; then
   state installing-desktop 93 ssh
   setup_ssh || note "ssh: phase failed, continuing"
+elif [ "$DESKTOP" = 0 ] && [ "$LINUX_SSH" = 1 ]; then
+  state installing-desktop 93 ssh
+  bare_ssh || note "ssh: phase failed, continuing"
 fi
 
 # Guarded on the selection AND the binaries, not on a stamp: the chooser can
@@ -1898,12 +2030,15 @@ if [ "$APT" = 1 ] && browsers_pending; then
 fi
 
 # The wrappers on every pass, ahead of the tune -- see browser_wrappers.
-browser_wrappers || fail configure-browsers
+if [ "$DESKTOP" = 1 ]; then
+  browser_wrappers || fail configure-browsers
+fi
 
 # Re-tuned whenever an install pass just ran, not only on the first pass: the
 # tuning is per-browser (Firefox's AutoConfig only lands when Firefox exists)
 # and the default-browser pick depends on what is installed NOW.
-if [ ! -f .stamp-browser-tune ] || [ -n "$BROWSERS_RAN" ] || [ "$APT" = 0 ]; then
+if [ "$DESKTOP" = 1 ] \
+    && { [ ! -f .stamp-browser-tune ] || [ -n "$BROWSERS_RAN" ] || [ "$APT" = 0 ]; }; then
   state installing-desktop 96 configure-browsers
   tune_browsers || fail configure-browsers
   touch .stamp-browser-tune
@@ -2016,8 +2151,10 @@ EOF
   return 0
 }
 
-state installing-desktop 97 share
-setup_share || true
+if [ "$DESKTOP" = 1 ]; then
+  state installing-desktop 97 share
+  setup_share || true
+fi
 
 # -- phase: dock + desktop launchers ---------------------------------------
 # Installing an app is not the same as being able to FIND it, and a menu three
@@ -2596,8 +2733,10 @@ EOF
   return 0
 }
 
-state installing-desktop 98 vscode-url-handler
-setup_vscode_urls || note "vscode-url-handler: phase failed, continuing"
+if [ "$DESKTOP" = 1 ]; then
+  state installing-desktop 98 vscode-url-handler
+  setup_vscode_urls || note "vscode-url-handler: phase failed, continuing"
+fi
 
 # -- phase: IntelliJ IDEA --------------------------------------------------
 # From JetBrains' official tarball — the same shape as the VS Code phase, for
@@ -2772,10 +2911,12 @@ PYEOF
 # phase is retried until it succeeds, and a stamped dock would have missed it
 # forever. Everything it does is idempotent: dock.py skips launchers that are
 # already on the panel, and an icon is only created for an app that exists.
-state installing-desktop 99 dock
-setup_dock || true
-# After setup_dock, which is what installs python3.
-tune_vscode || true
+if [ "$DESKTOP" = 1 ]; then
+  state installing-desktop 99 dock
+  setup_dock || true
+  # After setup_dock, which is what installs python3.
+  tune_vscode || true
+fi
 
 # -- phase: the look -------------------------------------------------------
 # Stock XFCE on stock Ubuntu is Greybird over Adwaita icons over DejaVu, and on
@@ -3253,8 +3394,10 @@ PYEOF
   return 0
 }
 
-state installing-desktop 99 theme
-setup_theme || true
+if [ "$DESKTOP" = 1 ]; then
+  state installing-desktop 99 theme
+  setup_theme || true
+fi
 
 # apk and XBPS have no APT post-install hook. Refresh an already-running
 # desktop's menu after Add apps so new entries also use the apps process.
@@ -3302,6 +3445,11 @@ done
 # changes. Written just before `ready`, so a run that died mid-way never
 # records a selection it did not build.
 printf '%s\n' "$APPS_SEL" > apps.done
+
+# Which of the two this guest is now, for Linux.builtWithoutDesktop. Ahead of
+# `ready` for the same reason: a run that died adding the desktop leaves the
+# marker, and the app knows the desktop is still to come.
+if [ "$DESKTOP" = 1 ]; then rm -f .no-desktop; else : > .no-desktop; fi
 
 state ready 100 ready
 echo "provisioned OK (payload version $VER, features $FEAT)"

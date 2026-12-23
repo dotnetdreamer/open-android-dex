@@ -444,6 +444,148 @@ check "XFCE offers Firefox and Chromium by name only while each is in" \
 cd "$T" || exit 1
 rm -rf "$T"/browser-*
 
+# -- a whole run, without a desktop and with one (LINUX_DESKTOP) --------------
+# The real script from its first line to its last, over a guest of a few empty
+# files. Its proot is a stand-in that writes down what it is asked to run in the
+# guest and puts the program an install brings where it would be. What is
+# checked is which steps a run takes, and what it leaves for the app to read.
+# That the packages install is on device.
+# 32-bit phones are told their kernel, as the app tells them. And Android 11's
+# setsid, which leaves the script to a child and is over at once, is told to
+# wait for it (Linux.scriptEnv): without that nothing below comes to an end
+# there, as no install did.
+case "$(getprop ro.product.cpu.abi)" in
+  armeabi-v7a) LINUX_KERNEL=$(uname -r); export LINUX_KERNEL ;;
+esac
+if [ "$(getprop ro.build.version.sdk)" = 30 ]; then LINUX_SETSID_WAIT=-w; export LINUX_SETSID_WAIT; fi
+mkdir -p "$T/bin" "$T/image/bin" "$T/image/etc/apt/apt.conf.d" "$T/image/usr/bin" "$T/image/usr/sbin" "$T/image/root"
+: > "$T/image/bin/sh"; : > "$T/image/usr/bin/true"; chmod 755 "$T/image/bin/sh" "$T/image/usr/bin/true"
+echo 'root:x:0:0:root:/root:/bin/sh' > "$T/image/etc/passwd"
+echo 'root:x:0:' > "$T/image/etc/group"
+mkdir -p "$T/image/var/lib/dpkg/updates"
+printf 'Package: a\nStatus: install ok installed\n' > "$T/image/var/lib/dpkg/status"
+(cd "$T/image" && tar -czf "$T/image.tar.gz" .)
+cat > "$T/bin/proot" <<'EOF'
+#!/system/bin/sh
+r= was=
+for a; do [ "$was" = -r ] && r=$a; was=$a; done
+put() { mkdir -p "$r/$(dirname "$1")"; : > "$r/$1"; chmod 755 "$r/$1"; }
+case "$a" in
+  /usr/bin/true) exit 0 ;;
+  *"apk add"*) c=$(printf '%s\n' "$a" | sed -n 's/.*\(apk add\) --progress-fd 3 \(.*\) 3>&1.*/\1 \2/p') ;;
+  *"apt-get "*" install "*) c="apt install $(printf '%s\n' "$a" | sed -n 's/.*--no-install-recommends \(.*\) 3>.*/\1/p')" ;;
+  *) c=$(printf '%s\n' "$a" | head -1) ;;
+esac
+echo "$c" >> "$r/../calls"
+case "$c" in "$OADX_FAIL"*) [ -n "$OADX_FAIL" ] && exit 1 ;; esac
+case " $c " in *" git "*) put usr/bin/git ;; esac
+case " $c " in *" nodejs "*) put usr/bin/node; put usr/bin/npm ;; esac
+case " $c " in *" openssh-server "*) put usr/sbin/sshd; put usr/lib/openssh/sftp-server ;; esac
+exit 0
+EOF
+chmod 755 "$T/bin/proot"
+whole() { # dir distro desktop(0, 1 or unset) apps [what the guest fails at] [ssh]
+  _d=$T/whole-$1
+  mkdir -p "$_d"
+  rm -f "$_d/calls"
+  cp "$S" "$T"/linux-alpine.sh "$_d/" 2>/dev/null
+  [ -f "$_d/.stamp-rootfs" ] || cp "$T/${IMAGE:-image.tar.gz}" "$_d/linux-rootfs.tar.gz"
+  (
+    unset LINUX_SETUP_SETSID LINUX_DESKTOP
+    [ "$3" = unset ] || { LINUX_DESKTOP=$3; export LINUX_DESKTOP; }
+    LINUX_ROOT=$_d LINUX_PROOT=$T/bin/proot LINUX_DISTRO=$2 LINUX_APPS=$4 OADX_FAIL=$5 LINUX_SSH=${6:-0} LINUX_STORAGE= \
+      /system/bin/sh "$_d/linux-setup.sh" 1 18 > "$_d/setup.log" 2>&1
+  )
+  echo "$?|$(sed -n 's/^PHASE=//p' "$_d/state.env")|$(tr '\n' ';' 2>/dev/null < "$_d/calls")"
+}
+left() { (cd "$T/whole-$1" && shift && ls -d "$@" 2>/dev/null | tr '\n' ' '); }
+
+check "no desktop, Alpine: its lists, the two apps, and nothing else runs in the guest" \
+  "$(whole a alpine 0 "git nodejs")" "0|ready|apk update;apk add git;apk add nodejs npm;"
+check "...the marker the app reads, the selection, and no desktop's stamps" \
+  "$(left a .no-desktop .stamp-base .stamp-desktop .stamp-vnc .stamp-browser-tune)|$(cat "$T/whole-a/apps.done")" \
+  ".no-desktop .stamp-base |git nodejs"
+check "...none of the desktop's files in the guest, and the image gone" \
+  "$(left a rootfs/root/.vnc rootfs/root/.config rootfs/root/Desktop rootfs/usr/share rootfs/usr/local linux-rootfs.tar.gz)" ""
+check "...and a second run has nothing to do" "$(whole a alpine 0 "git nodejs")" "0|ready|"
+check "Remote access on brings the SSH server, and only that" \
+  "$(whole a alpine 0 "git nodejs" "" 1)|$(left a .stamp-ssh)" \
+  "0|ready|apk add openssh-server openssh-sftp-server;mkdir -p /usr/lib/openssh &&;|.stamp-ssh "
+check "a desktop added to it: the desktop is what is asked for" \
+  "$(whole a alpine 1 "git nodejs" "apk add xfce4" | cut -d' ' -f1-4)" "1|error|apk update;apk add xfce4"
+check "...and one that did not install leaves the marker" "$(left a .no-desktop .stamp-desktop)" ".no-desktop "
+check "no desktop, Ubuntu: its lists and the certificates" \
+  "$(whole u ubuntu 0 none)" "0|ready|apt-get update;apt install ca-certificates;"
+check "...lists kept compressed, no package kept, and no init for a service to ask" \
+  "$(cat "$T/whole-u/rootfs/etc/apt/apt.conf.d/98small" | tr '\n' ' ')|$(sed -n 2p "$T/whole-u/rootfs/usr/sbin/policy-rc.d")" \
+  'Acquire::GzipIndexes "true"; APT::Keep-Downloaded-Packages "false"; |exit 101'
+check "...and dpkg does not wait for the storage after each file" \
+  "$(cat "$T/whole-u/rootfs/etc/dpkg/dpkg.cfg.d/oadx-speed")" force-unsafe-io
+check "...and a second run has nothing to do, and asks no server" "$(whole u ubuntu 0 none)" "0|ready|"
+check "an app ticked later: its lists may be old by then, so they come first" \
+  "$(whole u ubuntu 0 git | cut -d' ' -f1-4)" "0|ready|apt-get update;apt install git"
+check "a desktop added to it: the same" \
+  "$(whole u ubuntu 1 git "apt install" | cut -d' ' -f1-3)" "1|error|apt-get update;apt install"
+check "a desktop on Ubuntu has none of the three" \
+  "$(whole e ubuntu 1 none "apt install" | cut -d'|' -f1-2)|$(left e rootfs/etc/apt/apt.conf.d/98small \
+    rootfs/etc/dpkg/dpkg.cfg.d/oadx-speed rootfs/usr/sbin/policy-rc.d)" "1|error|"
+# With the desktop in as well, any app may be the one that is asked for next.
+{
+  sed -n '/^bare_has_more_to_get() {/,/^}/p; /^app_path() {/,/^}/p' "$S"
+  echo 'wants() { [ "$1" = "$app" ]; }'
+  echo 'DESKTOP=1; cd "$1" || exit 1; mkdir rootfs; : > .stamp-desktop; [ "$2" = later ] && : > .stamp-base'
+  echo 'for app in firefox chromium code git nodejs gimp intellij; do'
+  echo '  bare_has_more_to_get && printf "%s " "$app"'
+  echo '  f=rootfs/$(app_path "$app"); mkdir -p "${f%/*}"; : > "$f"; chmod 755 "$f"'
+  echo '  bare_has_more_to_get && printf "still "'
+  echo 'done'
+} > more.sh
+more() { rm -rf "$T/more"; mkdir "$T/more"; /system/bin/sh "$T/more.sh" "$T/more" "$1"; }
+check "with the desktop in, for every app that is still to come, and for none that is there" \
+  "$(more later)" "firefox chromium code git nodejs gimp intellij "
+check "...and for none where the desktop was there from the start, as it always was" "$(more first)" ""
+# Debian's image has dpkg's setting in a file of its own.
+mkdir -p "$T/image/etc/dpkg/dpkg.cfg.d"
+echo force-unsafe-io > "$T/image/etc/dpkg/dpkg.cfg.d/docker-apt-speedup"
+(cd "$T/image" && tar -czf "$T/image.tar.gz" .)
+check "no desktop, Debian: the same, and dpkg's setting is there already" \
+  "$(whole t trixie 0 none)|$(cd "$T/whole-t/rootfs" && ls etc/dpkg/dpkg.cfg.d etc/apt/apt.conf.d | tr '\n' ' ')" \
+  "0|ready|apt-get update;apt install ca-certificates;|etc/apt/apt.conf.d: 98small 99dex  etc/dpkg/dpkg.cfg.d: docker-apt-speedup "
+# The desktop that was added to it is in by now, and Firefox is what comes next.
+: > "$T/whole-t/.stamp-desktop"
+check "...a browser asked for once it has a desktop: the lists come first there too" \
+  "$(whole t trixie 1 firefox "apt install firefox-esr" | tr ';' '\n' | grep -E '^0|^1|^apt-get update|firefox' | tr '\n' ' ')" \
+  "1|error|apt-get update apt install firefox-esr "
+check "no word about a desktop is a desktop, as it always was" \
+  "$(whole d alpine unset none "apk add xfce4" | cut -d' ' -f1-4)|$(left d .no-desktop linux-rootfs.tar.gz)" \
+  "1|error|apk update;apk add xfce4|linux-rootfs.tar.gz "
+# Android makes no hard link for anyone but itself, so each one in an image
+# becomes a symbolic one. Eight are made at a time: 21 are two rounds and a rest.
+IMAGE=links.tar.gz
+whole l alpine 0 none > /dev/null
+IMAGE=
+linked=0
+for i in "$T"/whole-l/rootfs/usr/share/z/link*; do
+  if [ "$(readlink "$i")" = /usr/share/z/real ] || [ "$i" -ef "$T/whole-l/rootfs/usr/share/z/real" ]; then
+    linked=$((linked + 1))
+  fi
+done
+check "an image with 21 hard links: every one leads to its file" "$linked" 21
+cd "$T" || exit 1
+rm -rf "$T"/whole-* "$T/image" "$T/image.tar.gz" "$T/links.tar.gz" "$T/bin"
+
+# -- a setup without a desktop runs on the fast cores (the real block) -------
+{
+  echo 'DESKTOP=$1'
+  sed -n '/^if \[ "\$DESKTOP" = 0 \] && \[ -n "\$LINUX_FAST_CORES" \]/,/^fi/p' "$S"
+  echo '/system/bin/sh -c "sed -n \"s/^Cpus_allowed:[^0-9a-f]*[0,]*//p\" /proc/self/status"'
+} > cores.sh
+check "the block for the fast cores is in the script" "$(grep -c LINUX_FAST_CORES cores.sh)" 2
+cores=$(LINUX_FAST_CORES= /system/bin/sh cores.sh 0)
+check "none named: what it starts has the cores Android gives" "$([ -n "$cores" ] && [ "$cores" != 1 ] && echo yes || echo "no ($cores)")" yes
+check "no desktop: what it starts is on those that are named" "$(LINUX_FAST_CORES=1 /system/bin/sh cores.sh 0)" 1
+check "a desktop: as if none were" "$(LINUX_FAST_CORES=1 /system/bin/sh cores.sh 1)" "$cores"
+
 # -- one run is one process group (the real re-exec block) ------------------
 cd "$T" || exit 1
 {
@@ -453,14 +595,12 @@ cd "$T" || exit 1
   echo 'sleep 300'
 } > t2.sh
 check "the re-exec block is in the script" "$(grep -c LINUX_SETUP_SETSID t2.sh)" 3
-case "$(getprop ro.product.cpu.abi)" in
-  armeabi-v7a) LINUX_KERNEL=$(uname -r); export LINUX_KERNEL ;;
-esac
 /system/bin/sh t2.sh & bg=$!
 sleep 1
 me=$(cat t2.pid 2>/dev/null)
-if [ -n "$LINUX_KERNEL" ] && [ "$bg" != "$me" ]; then
-  check "setsid -w waits on its session leader" "$(ps -o PPID= -p "$me" | tr -d '[:space:]')" "$bg"
+if [ -n "$LINUX_SETSID_WAIT" ]; then
+  check "Android 11: the setsid that the app waits on waits on the script" \
+    "$(ps -o PPID= -p "$me" 2>/dev/null | tr -d '[:space:]')" "$bg"
 else
   check "setsid execs in place: the pid the app waits on is the script's" "$me" "$bg"
 fi
@@ -472,6 +612,25 @@ wait "$bg" 2>/dev/null
 sleep 1
 after=$(ps -A -o PGID=,PID= | while read g p; do [ "$g" = "$me" ] && echo "$p"; done | lines)
 check "one kill -9 -<pid> takes the whole group" "$after" 0
+
+# Every script the app starts and then waits on does this, and each has the
+# block itself: the process the app has is there for as long as the script is,
+# and ends as the script does. (Android 11 without -w: over at once, with 0.)
+for s in setup rt win app ssh; do
+  [ -f "$T/linux-$s.sh" ] || continue
+  { sed -n '/^if \[ -z "\$LINUX_[A-Z]*_SETSID" \]/,/^fi/p' "$T/linux-$s.sh"; echo 'sleep 1; exit 7'; } > t3.sh
+  /system/bin/sh t3.sh; rc=$?
+  check "linux-$s.sh: the app sees it end when it ends, and how" "$(grep -c '/system/bin/setsid' t3.sh)|$rc" "2|7"
+done
+if [ -f "$T/linux-run.sh" ]; then
+  {
+    echo 'MODE=$1 TOLD=$2 LINUX_LOG=/dev/null'
+    sed -n '/^if \[ "\$MODE" = keep \]/,/^fi/p; /^\[ "\$TOLD" = told \]/p' "$T/linux-run.sh"
+    echo 'sleep 1; exit 7'
+  } > t3.sh
+  check "linux-run.sh: a kept program has a pid first, and ends when it ends, and how" \
+    "$(echo go | /system/bin/sh t3.sh keep | sed 's/^pid [0-9][0-9]*$/pid/' | tr '\n' ' ')" "pid end 7 "
+fi
 
 # -- a step's end must not stop the run: the real traps, under setsid --------
 # A ticker stopped with a catchable signal made mksh run the SCRIPT's own TERM

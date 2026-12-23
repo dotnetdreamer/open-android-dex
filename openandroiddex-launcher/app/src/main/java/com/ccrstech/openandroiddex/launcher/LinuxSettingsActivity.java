@@ -340,6 +340,14 @@ public class LinuxSettingsActivity extends Activity {
         content.addView(boot, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
+        if (!Linux.builtWithoutDesktop(this)) graphics();
+
+        DexFonts.applyTo(this, content);
+        DexCursors.decorate(content);
+    }
+
+    /** Nothing in a Linux without a desktop draws, so there it is left out. */
+    private void graphics() {
         // The graphics chip for Linux apps, and every state says so: Remote
         // desktop uses the chip whatever this says. On a phone where Linux
         // cannot run, or where neither our drivers nor VirGL work, the switch
@@ -356,9 +364,6 @@ public class LinuxSettingsActivity extends Activity {
                 getString(sub), gpu && LinuxGpu.enabled(this), gpu, this::toggleGpu));
         content.addView(graphics, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        DexFonts.applyTo(this, content);
-        DexCursors.decorate(content);
     }
 
     /** @return the setting's new value */
@@ -1304,8 +1309,10 @@ public class LinuxSettingsActivity extends Activity {
         browserDrawn = drawn;
 
         browserCard.removeAllViews();
+        // A Linux without a desktop has its files to show, and nothing to see.
         browserCard.addView(switchRow(R.drawable.hm_ic_browser, sky, getString(R.string.bw_set_title),
-                getString(R.string.bw_set_sub), on, true, this::toggleBrowser));
+                getString(Linux.builtWithoutDesktop(this) ? R.string.bw_set_sub_bare : R.string.bw_set_sub),
+                on, true, this::toggleBrowser));
         if (on) {
             View rule = new View(this);
             rule.setBackgroundColor(ruleColor);
@@ -1402,9 +1409,11 @@ public class LinuxSettingsActivity extends Activity {
         TextView plain = text(getString(R.string.bw_set_plain), 13, theme.textFaint, 400);
         plain.setLineSpacing(0, 1.15f);
         panel.addView(plain, boxParams(dp(8)));
-        TextView quality = text(getString(R.string.bw_set_quality), 13, theme.textFaint, 400);
-        quality.setLineSpacing(0, 1.15f);
-        panel.addView(quality, boxParams(dp(8)));
+        if (!Linux.builtWithoutDesktop(this)) {
+            TextView quality = text(getString(R.string.bw_set_quality), 13, theme.textFaint, 400);
+            quality.setLineSpacing(0, 1.15f);
+            panel.addView(quality, boxParams(dp(8)));
+        }
         addRemembered(panel, remembered);
         return panel;
     }

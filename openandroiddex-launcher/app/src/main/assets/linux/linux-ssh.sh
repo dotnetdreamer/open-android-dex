@@ -39,11 +39,12 @@ PORT=${LINUX_SSH_PORT:-7022}
 
 # Same re-exec as linux-rt.sh, for the same reasons: setsid refuses a caller
 # that already leads its group, and must be handed the INTERPRETER because this
-# script lives in app storage, which can never be exec'd (W^X).
+# script lives in app storage, which can never be exec'd (W^X). And Android 11's
+# is told to wait, or the app takes sshd for ended as soon as it has started.
 if [ -z "$LINUX_SSH_SETSID" ] && [ -x /system/bin/setsid ]; then
   LINUX_SSH_SETSID=1
   export LINUX_SSH_SETSID
-  exec /system/bin/setsid /system/bin/sh "$0" "$@"
+  exec /system/bin/setsid $LINUX_SETSID_WAIT /system/bin/sh "$0" "$@"
 fi
 
 rm -f "$ROOT/ssh.exit"

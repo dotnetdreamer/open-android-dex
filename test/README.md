@@ -167,8 +167,9 @@ arithmetic is 32-bit:
 node test/linux-setup-test.mjs [serial]
 ```
 
-It pushes the script and `test/linux-setup/checks.sh` to a directory of its own
-in `/data/local/tmp` and runs, as the shell user, the functions cut out of the
+It pushes the script, those beside it and `test/linux-setup/checks.sh` to a
+directory of its own in `/data/local/tmp` and runs, as the shell user, for a
+minute or so, the functions cut out of the
 real script by name, every guest command handed to a stand-in — no rootfs, and
 nothing of the app touched: a step's line (apt's status lines read from the
 end, a tarball's percent with no 32-bit overflow, the ticker publishing within
@@ -179,10 +180,18 @@ begins with is not that one), Restart's clean-up, what an app no longer
 wanted leaves behind, a half-extracted VS Code or IntelliJ never taken for an
 install, an extract that lands whole or leaves the old tree, a download kept
 through a timeout and started over only for curl 33 or HTTP 416, and the setsid
-re-exec keeping the pid while one group kill takes the whole run, and the
+re-exec of each script, which the app sees end when it ends and as it ends, on
+Android 11 too, while one group kill takes the whole run, and the
 desktop's Web Browser button opening Chromium, else Firefox, else a window
-that says no browser is installed and to tap Add apps. It removes what it
-pushed. What needs a guest is listed as unverified in the design record.
+that says no browser is installed and to tap Add apps. Last come whole runs of
+the script over a guest of a few empty files, with a stand-in for PRoot that
+writes down what it is asked: which steps a Linux without a desktop takes, what
+each run leaves for the app to read, that a run told nothing about a desktop
+still brings one, that the hard links in an image, which Android refuses, come
+out as links to their files, that only a Linux without a desktop is set up on
+the fast cores the app names, and that such a one has its package lists fetched
+again before something is added, and asks no server when nothing is. It removes
+what it pushed. What needs a guest is listed as unverified in the design record.
 
 The Linux window's viewer page (`doc/linux-viewer.md`, "Every pointer action is
 a synthetic DOM event") on every noVNC a guest can bring, 1.3.0, 1.6.0 and

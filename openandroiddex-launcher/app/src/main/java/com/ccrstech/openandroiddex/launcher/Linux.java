@@ -227,6 +227,53 @@ final class Linux {
         }
     }
 
+    /**
+     * MB a Linux without a desktop takes once it is there: the distribution's
+     * own image, brought up to date, with its package lists. Measured the same
+     * way, 2026-12-22: Alpine 12, Debian 13 112, Debian 12 114, Ubuntu 258,
+     * Void 316. What the chooser says beside each name.
+     */
+    static long bareMb(LinuxDistro distro) {
+        switch (distro) {
+            case ALPINE: return 12;
+            case TRIXIE:
+            case BOOKWORM: return 115;
+            case VOID: return 320;
+            default: return 260;
+        }
+    }
+
+    /**
+     * ...and while it installs, at its largest: Alpine 13, Debian 13 122,
+     * Debian 12 117, Ubuntu 265, Void 538. Void is an xz archive, which
+     * Android's tar cannot read, so for a moment the archive, the plain one
+     * made of it and the tree that comes out are all there.
+     */
+    static long barePeakMb(LinuxDistro distro) {
+        switch (distro) {
+            case ALPINE: return 15;
+            case TRIXIE:
+            case BOOKWORM: return 125;
+            case VOID: return 540;
+            default: return 270;
+        }
+    }
+
+    /**
+     * MB one app adds to a Linux without a desktop, at its peak. More than
+     * {@link #appMb} for Git, which brings all of Perl along where no desktop
+     * has. Measured one at a time: Debian and Ubuntu 102 to 137 for Git and
+     * 306 to 313 for Node.js, Void 251 and 214, Alpine 13 and 82.
+     */
+    static long bareAppMb(LinuxDistro distro, String id) {
+        boolean git = "git".equals(id);
+        switch (distro) {
+            case ALPINE: return git ? 15 : 90;
+            case VOID: return git ? 260 : 220;
+            default: return git ? 140 : 320;
+        }
+    }
+
     static final long BASE_UBUNTU_MB = 1150;
     static final long BASE_TRIXIE_MB = 850;
     static final long BASE_BOOKWORM_MB = 800;
@@ -275,6 +322,8 @@ final class Linux {
 
     /** Room left over for Android itself, on top of the install's own. */
     static final long HEADROOM_MB = 200;
+    /** ...and beside an install that is itself smaller than that. */
+    static final long BARE_HEADROOM_MB = 50;
 
     /**
      * About how much free space an install needs, in bytes: the apps given,
@@ -285,8 +334,17 @@ final class Linux {
      * 7 GB while it installs (audit, 2026-12-13).
      */
     static long spaceNeeded(LinuxDistro distro, java.util.Collection<String> apps, boolean withBase) {
-        long mb = HEADROOM_MB + (withBase ? baseMb(distro) : 0);
-        for (String id : apps) mb += appMb(id);
+        return spaceNeeded(distro, false, apps, withBase);
+    }
+
+    /** ...or, for a Linux without a desktop, what that one takes. */
+    static long spaceNeeded(LinuxDistro distro, boolean headless, java.util.Collection<String> apps,
+                            boolean withBase) {
+        long mb = 0;
+        for (String id : apps) mb += headless ? bareAppMb(distro, id) : appMb(id);
+        if (!headless) mb += HEADROOM_MB + (withBase ? baseMb(distro) : 0);
+        // What the base needs at its largest is given back before the first app.
+        else mb = BARE_HEADROOM_MB + (withBase ? Math.max(barePeakMb(distro), bareMb(distro) + mb) : mb);
         return mb * 1_000_000L;
     }
 
@@ -440,7 +498,7 @@ final class Linux {
      * phone is not offered, which no run could ever install.
      */
     static boolean appMissing(Context ctx, String id) {
-        return wantsApp(ctx, id) && LinuxDistro.selected(ctx).offers(id) && !hasApp(ctx, id);
+        return wantsApp(ctx, id) && LinuxDistro.selected(ctx).offers(id, headless(ctx)) && !hasApp(ctx, id);
     }
 
     /**
@@ -620,6 +678,55 @@ final class Linux {
         return readText(appsFile(ctx)).trim();
     }
 
+    /** Line 3 of the stored selection, when Linux goes without a desktop. */
+    private static final String NO_DESKTOP = "nodesktop";
+
+    /**
+     * Linux without a desktop, as chosen: the distribution's own small image
+     * and a terminal, with no X server, no XFCE and no sound, so nothing runs
+     * in it but what the user starts ({@link LinuxHeadless}).
+     *
+     * <p>The choice, not what is on disk: "Add a desktop" takes it back, and
+     * from then until setup has brought the desktop in, this says a desktop
+     * is wanted while {@link #builtWithoutDesktop} says there is none.
+     *
+     * <p>Only LinuxOnDroid ever stores it. Every selection written before the
+     * choice existed has no third line, and stays a desktop.
+     */
+    static boolean headless(Context ctx) {
+        String[] lines = selection(ctx).split("\n");
+        return lines.length > 2 && NO_DESKTOP.equals(lines[2]);
+    }
+
+    /**
+     * The last setup run that finished left no desktop: linux-setup.sh writes
+     * this marker at the end of such a run, and removes it at the end of one
+     * that brought the desktop in.
+     */
+    static boolean builtWithoutDesktop(Context ctx) {
+        return new File(root(ctx), ".no-desktop").exists();
+    }
+
+    /** It was first set up without a desktop, whatever has been added since (.stamp-base, linux-setup.sh). */
+    static boolean startedWithoutDesktop(Context ctx) {
+        return new File(root(ctx), ".stamp-base").exists();
+    }
+
+    /**
+     * It has terminals of the phone's own ({@link LinuxTerminalActivity}): one
+     * that was finished without a desktop, whatever is being added to it now or
+     * could not be, and whether it has a desktop since.
+     */
+    static boolean hasTerminals(Context ctx) {
+        return builtWithoutDesktop(ctx)
+                || startedWithoutDesktop(ctx) && new File(root(ctx), ".stamp-desktop").exists();
+    }
+
+    /** The optional apps that need no window: all a Linux without a desktop offers. */
+    static boolean worksWithoutDesktop(String id) {
+        return "git".equals(id) || "nodejs".equals(id);
+    }
+
     static boolean clearSelection(Context ctx) {
         File file = appsFile(ctx);
         return !file.exists() || file.delete();
@@ -635,26 +742,41 @@ final class Linux {
      * string is compared against the script's echo of it — see
      * {@link #needsProvision}.
      *
-     * One atomic rename publishes both decisions to the service. A one-line
-     * selection still means Ubuntu. An add-apps request cannot change distro.
+     * One atomic rename publishes every decision to the service. A one-line
+     * selection still means Ubuntu. An add-apps request cannot change distro,
+     * nor whether there is a desktop.
      */
     static boolean setApps(Context ctx, java.util.Collection<String> picked) {
         return select(ctx, LinuxDistro.selected(ctx), picked);
     }
 
     static boolean select(Context ctx, LinuxDistro distro, java.util.Collection<String> picked) {
+        return select(ctx, distro, headless(ctx), picked);
+    }
+
+    /**
+     * @param headless without a desktop. Like the distribution, that is chosen
+     *     before anything is installed. Taking it back later is allowed ("Add a
+     *     desktop"); a desktop that is there never goes this way, since setup
+     *     removes nothing.
+     */
+    static boolean select(Context ctx, LinuxDistro distro, boolean headless,
+                          java.util.Collection<String> picked) {
         if (distro == LinuxDistro.UNKNOWN || isRemoving(ctx) || isUninstalled(ctx)) return false;
-        if (distro != LinuxDistro.selected(ctx) && (!hasHomeScreen(ctx) || !needsAppChoice(ctx))) {
-            return false;
-        }
+        boolean fresh = hasHomeScreen(ctx) && needsAppChoice(ctx);
+        if (distro != LinuxDistro.selected(ctx) && !fresh) return false;
+        if (headless && !headless(ctx) && !fresh && !builtWithoutDesktop(ctx)) return false;
         StringBuilder sb = new StringBuilder();
         for (String id : OPTIONAL_APPS) {
-            if (!picked.contains(id) || !distro.offers(id)) continue;
+            if (!picked.contains(id) || !distro.offers(id, headless)) continue;
             if (sb.length() > 0) sb.append(' ');
             sb.append(id);
         }
         if (sb.length() == 0) sb.append(NO_APPS);
-        if (distro != LinuxDistro.UBUNTU) sb.append('\n').append(distro.id);
+        // Ubuntu with a desktop keeps the one line it has always had, which is
+        // also what a build older than the distributions reads.
+        if (distro != LinuxDistro.UBUNTU || headless) sb.append('\n').append(distro.id);
+        if (headless) sb.append('\n').append(NO_DESKTOP);
         File dest = appsFile(ctx);
         try {
             File tmp = File.createTempFile("linux-apps-", ".tmp", ctx.getFilesDir());
@@ -673,8 +795,33 @@ final class Linux {
             DexLog.warn("linux", "could not store the install selection", e);
             return false;
         }
-        DexLog.step("linux", "selected " + distro.id + " apps: " + apps(ctx));
+        DexLog.step("linux", "selected " + distro.id + (headless ? " without a desktop" : "")
+                + " apps: " + apps(ctx));
         return true;
+    }
+
+    /**
+     * "Add a desktop", on a Linux installed without one: the same apps, with
+     * the desktop wanted from now on. {@link #needsProvision} then has a run
+     * to do, which installs it into the guest that is there.
+     */
+    static boolean addDesktop(Context ctx) {
+        return select(ctx, LinuxDistro.selected(ctx), false, tickedApps(ctx));
+    }
+
+    /**
+     * Skip, on that desktop's install: back to none. What was already fetched
+     * of it stays in the guest, as with any skipped app.
+     */
+    static boolean leaveDesktopOut(Context ctx) {
+        return builtWithoutDesktop(ctx)
+                && select(ctx, LinuxDistro.selected(ctx), true, tickedApps(ctx));
+    }
+
+    private static java.util.List<String> tickedApps(Context ctx) {
+        java.util.List<String> ticked = new java.util.ArrayList<>();
+        for (String id : OPTIONAL_APPS) if (wantsApp(ctx, id)) ticked.add(id);
+        return ticked;
     }
 
     /**
@@ -1226,6 +1373,25 @@ final class Linux {
         // That is what NO_APPS is for.
         env.put("LINUX_APPS", apps(ctx));
         env.put("LINUX_DISTRO", LinuxDistro.selected(ctx).id);
+        // Always set, like the tick list: unset means a bare shell run, which
+        // builds the desktop as it always has.
+        env.put("LINUX_DESKTOP", headless(ctx) ? "0" : "1");
+        // Every script makes itself the leader of a session (setsid), so that all
+        // of it can be ended at once, and the app waits for the process it has
+        // started. Android 11's setsid puts itself in a group of its own first.
+        // Its setsid() then fails, so it leaves the script to a child and is over
+        // at once, with success: an install was taken for killed at its first
+        // step, and a session, SSH or a server for ended while it ran. With -w it
+        // stays until the child ends, and ends as that did. No other Android gets
+        // it: up to 10 setsid does not know the word, and from 12 on it becomes
+        // the script (toybox's setsid.c in 8, 10, 11, 12 and 16).
+        if (Build.VERSION.SDK_INT == Build.VERSION_CODES.R) env.put("LINUX_SETSID_WAIT", "-w");
+        // The phone's fast cores, for that setup alone; not set where all are alike.
+        long fast = LinuxCores.fast();
+        if (fast != 0) env.put("LINUX_FAST_CORES", Long.toHexString(fast));
+        // Without a desktop, the SSH server goes in only for someone who has
+        // Remote access on. Read by linux-setup.sh there and nowhere else.
+        env.put("LINUX_SSH", LinuxRemote.isEnabled(ctx) ? "1" : "0");
         return env;
     }
 
@@ -1327,6 +1493,10 @@ final class Linux {
         // back, not against a flag we set ourselves, so a run that died before
         // finishing is not mistaken for one that did.
         if (!apps(ctx).equals(appsBuilt(ctx))) return true;
+        // Built without a desktop, and one has been asked for since. The
+        // script's own word again (builtWithoutDesktop), so a run that died
+        // part way through the desktop is not taken for one that finished.
+        if (!headless(ctx) && builtWithoutDesktop(ctx)) return true;
         // A ticked app the last runs finished without. The selection above
         // matches, since the script echoes what was ASKED for, so without this
         // a failed IntelliJ, GIMP or Node.js was never tried again. Up to

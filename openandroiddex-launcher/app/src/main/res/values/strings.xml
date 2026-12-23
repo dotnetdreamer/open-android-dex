@@ -1135,7 +1135,7 @@ If you switch this off again later, Android force-closes Linux and the desktop r
     <string name="hm_pill_unsupported">Not supported</string>
     <!-- Not installed yet. hm_new_space and hm_new_space_low: %1$s is the space the install needs for the apps ticked, %2$s the free space on the phone, both as Android writes a size, e.g. "6.9 GB" and "45 GB". The chooser and Add apps say the same. -->
     <string name="hm_new_title">Linux in your pocket</string>
-    <string name="hm_new_sub">Choose a Linux distribution and run its desktop on your phone. No root or computer needed.</string>
+    <string name="hm_new_sub">Choose a Linux distribution for your phone, with or without a desktop. No root or computer needed.</string>
     <string name="hm_new_go">Install Linux</string>
     <string name="hm_new_space">Needs about %1$s of free space. You have %2$s.</string>
     <string name="hm_new_space_low">Needs about %1$s of free space, and this phone has %2$s. Free up some space first.</string>
@@ -1236,7 +1236,6 @@ If you switch this off again later, Android force-closes Linux and the desktop r
     <string name="hm_removing_sub">Deleting Linux and everything in it. Your shared folder stays where it is.</string>
     <string name="hm_removing_sub_noshare">Deleting Linux and everything in it.</string>
     <!-- The home screen's little terminal. Commands (apt install xfce4, uname, startxfce4) stay as they are in every language; these are what Linux says back, as apt and the shell would say it in that language. hm_term_continue keeps apt's own [Y/n], with the yes letter apt uses in that language. -->
-    <string name="hm_term_need">Need to get about 1 GB of archives.</string>
     <string name="hm_term_continue">Do you want to continue? [Y/n]</string>
     <string name="hm_term_progress">Progress:</string>
     <string name="hm_term_up">desktop up %1$s</string>
@@ -1667,4 +1666,69 @@ If you switch this off again later, Android force-closes Linux and the desktop r
     <string name="pr_easy_title">Turn on Easy access?</string>
     <string name="pr_easy_body">A computer you have allowed can then see this phone\'s screen at any time, with nobody at this phone, even while this phone is locked. Android shows no question on this phone first, and still shows a sign while the screen is shared. With control on, the computer can also tap and type on this phone. Only computers allowed with the code on this phone can connect. Easy access can be turned off here at any time.</string>
     <string name="pr_easy_yes">Turn on</string>
+    <!-- ── LinuxOnDroid: Linux without a desktop (doc/linux-without-a-desktop.md) ── -->
+    <!-- The chooser's first row, ticked at a first install (LinuxActivity). ln_bare_body stands over the list while the row is ticked, ln_apps_body while it is not. ln_bare_body_again: over Add apps, once Linux is there. -->
+    <string name="ln_bare">Without a desktop</string>
+    <string name="ln_bare_sub">A terminal and nothing else. The smallest and fastest, and good for running a web server.</string>
+    <string name="ln_bare_body">Only the distribution itself is installed. You add programs from the terminal, and you can add a desktop later.</string>
+    <string name="ln_bare_body_again">Linux is already installed. Tick anything you want added. Unticking does not remove what is already there.</string>
+    <string name="ln_reinstall_body_bare">This deletes Linux completely, with every program and file inside, and installs a fresh one. Nothing outside Linux is affected.</string>
+    <!-- While a desktop is being added to such a Linux. ln_step_skip_desktop_name goes into ln_step_skip and ln_step_skip_title: "Skip the desktop?" -->
+    <string name="ln_step_skip_desktop_name">the desktop</string>
+    <string name="ln_step_skip_desktop">Linux stays without a desktop. You can add a desktop later in LinuxOnDroid.</string>
+    <!-- The home screen. hm_ready_sub_bare: %1$s is the distribution's name, "Alpine Linux without a desktop". hm_get_server: a line of What you get, under "A real Linux desktop". hm_inside_desktop: a button beside Add apps, and the title of the question behind it, which hm_desktop_body asks. -->
+    <string name="hm_ready_sub_bare">%1$s without a desktop</string>
+    <string name="hm_get_server">Or without a desktop</string>
+    <string name="hm_get_server_sub">The lightest Linux, for a web server that keeps running</string>
+    <string name="hm_inside_desktop">Add a desktop</string>
+    <string name="hm_desktop_body">This installs the XFCE desktop. Your files and programs in Linux are kept.</string>
+    <!-- The program such a Linux keeps running, a web server for example (LinuxHomeProgram): a card on the home screen under the title pg_header. pg_running: %1$s is a clock, "1:23:45". pg_waiting: %1$d is the number the program ended with, %2$d seconds. pg_open: %1$s is an address, "http://192.168.1.20:3000", read out by a screen reader. -->
+    <string name="pg_header">Always on</string>
+    <string name="pg_none">Keep a program running</string>
+    <string name="pg_none_sub">A web server, for example. Linux starts the program again after a crash, and after this phone restarts.</string>
+    <string name="pg_set_up">Set up</string>
+    <string name="pg_running">Running for %1$s</string>
+    <string name="pg_waiting">Stopped with exit status %1$d. Starts again in %2$d s</string>
+    <string name="pg_done">Finished without an error</string>
+    <string name="pg_off">Not running</string>
+    <string name="pg_edit">Edit</string>
+    <string name="pg_no_network">Connect this phone to Wi-Fi to open the server from other devices.</string>
+    <string name="pg_only_here">The server only answers on this phone. To open the server from other devices, make the server listen on 0.0.0.0 instead of 127.0.0.1.</string>
+    <string name="pg_refused">Android does not allow this port. Choose a port from 1024 up, 8080 for example.</string>
+    <string name="pg_battery">Android may stop Linux to save battery.</string>
+    <!-- Beside each other on the card, like pg_battery and its button. %1$d is how many of the phone's %2$d processor cores the program may use. -->
+    <string name="pg_cores">Android limits the program to %1$d of %2$d cores. Restart the program here for full speed.</string>
+    <string name="pg_restart">Restart</string>
+    <string name="pg_open">Open %1$s in the browser</string>
+    <!-- The sheet behind Set up and Edit. pg_commands is the text box, read out by a screen reader. pg_boot_sub stands under hm_set_boot, "Start Linux after a restart". -->
+    <string name="pg_edit_body">Type the commands as in the terminal, one per line. The last command is the server.</string>
+    <string name="pg_commands">Commands</string>
+    <string name="pg_boot_sub">The program starts too, the first time you unlock this phone.</string>
+    <string name="pg_awake">Keep working with the screen off</string>
+    <string name="pg_awake_sub">The server answers at any time. Uses more battery.</string>
+    <string name="pg_save">Save and start</string>
+    <string name="pg_not_saved">The commands could not be saved</string>
+    <string name="pg_log">Logs</string>
+    <string name="pg_log_empty">Nothing printed yet</string>
+    <!-- Settings, Open in a browser: in place of bw_set_sub for such a Linux, whose files are all there is to open. -->
+    <string name="bw_set_sub_bare">Send files to Linux and download files from Linux in your computer\'s browser. Both devices need the same Wi-Fi.</string>
+    <!-- The terminal (LinuxTerminalActivity). te_label: its card in recent apps, beside "Linux desktop" (hm_window_label). te_welcome: %1$s is the distribution's name, %2$s the start of a command that stays as it is, "Alpine Linux 3.23. To install a program: apk add <name>". The command has a line of its own, or a narrow screen breaks it in two. te_ended: %1$d is the number the shell ended with. te_note_*: the notification. te_welcome and te_ended are drawn by the terminal, a cell for each character, so the languages whose letters join (ar, hi, gu) leave both in English. -->
+    <string name="te_label">Linux terminal</string>
+    <string name="te_open">Open terminal</string>
+    <string name="te_new">New terminal</string>
+    <string name="te_tab">Terminal %1$d</string>
+    <string name="te_close">Close terminal %1$d</string>
+    <string name="te_failed">The terminal did not open: %1$s</string>
+    <string name="te_larger">Larger text</string>
+    <string name="te_smaller">Smaller text</string>
+    <string name="te_reset">Reset the terminal</string>
+    <string name="te_stop_body">This closes every terminal and stops every program in Linux, the one kept running too. Anything unsaved is lost.</string>
+    <!-- Shut down, with a desktop that was added later and something else of Linux
+         running beside it: only the desktop ends. -->
+    <string name="te_desktop_title">Shut down the desktop?</string>
+    <string name="te_desktop_body">Unsaved work in the desktop is lost. Everything else in Linux keeps running.</string>
+    <string name="te_welcome">%1$s. To install a program:\n%2$s &lt;name&gt;</string>
+    <string name="te_ended">Ended with exit status %1$d. Press Enter to close this terminal.</string>
+    <string name="te_note_program">Your program is running</string>
+    <string name="te_note_retry">Your program stopped and starts again soon</string>
 </resources>

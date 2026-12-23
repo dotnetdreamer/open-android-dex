@@ -937,6 +937,17 @@ final class RemoteHost {
     /** Tell the daemon about the desktop when anything about it changed. */
     private void reportDesktop(Linux.Status st) {
         String state = desktopState(st);
+        if (!LinuxRemote.isEnabled(ctx)) {
+            // The tunnel is up for Remote desktop alone: Linux's desktop is not
+            // offered. Here and not in desktopState, which also answers the
+            // cable and a browser on the same Wi-Fi: neither needs the tunnel.
+            state = "off";
+        } else if ("none".equals(state)) {
+            // Of the words the daemon has, the one that sends a person to Linux
+            // on the phone, where it says that there is no desktop and has the
+            // button to add one.
+            state = "failed";
+        }
         String pass = st.pass.isEmpty() ? "-" : st.pass;
         String size = "-";
         if ("running".equals(state)) {
@@ -959,8 +970,6 @@ final class RemoteHost {
      * ptrace, every three seconds.
      */
     private String desktopState(Linux.Status st) {
-        // The tunnel is up for Remote desktop alone: Linux's desktop is not offered.
-        if (!LinuxRemote.isEnabled(ctx)) return "off";
         if (!Linux.isInstalled(ctx) || "none".equals(st.phase)) return "missing";
         // A reset is deleting the container under it.
         if (sshHeld) return "installing";
@@ -975,6 +984,8 @@ final class RemoteHost {
         }
         if ("error".equals(st.phase)) return "unfinished";
         if (!"ready".equals(st.phase)) return "installing";
+        // Installed without one (doc/linux-without-a-desktop.md): nothing to start.
+        if (Linux.builtWithoutDesktop(ctx)) return "none";
         long asked = desktopAskedAt;
         if (asked > 0) {
             // The start clears the marker before it spawns, so a marker newer

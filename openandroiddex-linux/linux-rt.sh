@@ -50,15 +50,14 @@ ROOT=${LINUX_ROOT:-/data/local/tmp/linux}
 # nor allowed to be (W^X for a target-SDK-35 app). Handing setsid the
 # INTERPRETER means nothing ever has to exec the script itself. Measured on
 # device: `setsid /path/to/script` fails with "exec: Permission denied".
+#
+# LINUX_SETSID_WAIT is -w on Android 11 and empty on every other. That one's
+# setsid forks, and without -w the process the app started, and waits on, is
+# over at once with the session still coming up (Linux.scriptEnv).
 if [ -z "$LINUX_RT_SETSID" ] && [ -x /system/bin/setsid ]; then
   LINUX_RT_SETSID=1
   export LINUX_RT_SETSID
-  # Some Android 11 builds put the child in its own process group.
-  # setsid then forks. Keep the Java Process alive until the real child exits.
-  if [ -n "$LINUX_KERNEL" ]; then
-    exec /system/bin/setsid -w /system/bin/sh "$0" "$@"
-  fi
-  exec /system/bin/setsid /system/bin/sh "$0" "$@"
+  exec /system/bin/setsid $LINUX_SETSID_WAIT /system/bin/sh "$0" "$@"
 fi
 
 # Clear the previous session's verdict BEFORE announcing this one, so the app

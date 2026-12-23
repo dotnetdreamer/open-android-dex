@@ -5,11 +5,15 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.ServiceConnection;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -89,6 +93,20 @@ public class LinuxService extends Service {
     static final String ACTION_BROWSER_OFF = "com.ccrstech.openandroiddex.launcher.linux.BROWSER_OFF";
     /** Every browser was signed out on the phone: one watching now is ended, and told. */
     static final String ACTION_BROWSER_SIGNOUT = "com.ccrstech.openandroiddex.launcher.linux.BROWSER_SIGNOUT";
+    /**
+     * Something of a Linux without a desktop is about to run, or should be
+     * running again: be up for as long as it does. See {@link LinuxHeadless}.
+     */
+    static final String ACTION_GUEST = "com.ccrstech.openandroiddex.launcher.linux.GUEST";
+    /** The program the user keeps running in it: Start, Stop, and Start again. */
+    static final String ACTION_PROGRAM_START = "com.ccrstech.openandroiddex.launcher.linux.PROGRAM_START";
+    static final String ACTION_PROGRAM_STOP = "com.ccrstech.openandroiddex.launcher.linux.PROGRAM_STOP";
+    static final String ACTION_PROGRAM_RESTART = "com.ccrstech.openandroiddex.launcher.linux.PROGRAM_RESTART";
+    /**
+     * All of Linux, ended: the desktop, the terminals and the program. STOP is
+     * the desktop alone, since closing its window must not take a server down.
+     */
+    static final String ACTION_SHUTDOWN = "com.ccrstech.openandroiddex.launcher.linux.SHUTDOWN";
     static final String EXTRA_W = "w";
     static final String EXTRA_H = "h";
     static final String EXTRA_CODE = "code";
@@ -130,6 +148,8 @@ public class LinuxService extends Service {
     private final LinuxAppsLink appsProcess = new LinuxAppsLink(this);
     /** Remote access, while it is on. Never null after onCreate. */
     private RemoteHost remote;
+    /** A Linux without a desktop, at work; null in the desktop's build, which has none. */
+    private LinuxHeadless headless;
     /** What the notification said last, so a remote change can repost it. */
     private String foregroundText;
     /** Kept only so the runtime process is not GC-reaped mid-life. */
@@ -180,6 +200,8 @@ public class LinuxService extends Service {
             new java.util.concurrent.atomic.AtomicInteger();
     /** Newest start we have seen, so idleStop cannot cancel a start in flight. */
     private volatile int lastStartId;
+    /** No start has come yet. Main thread. */
+    private boolean untouched = true;
     /**
      * onStartCommand calls running on the main thread. One is counted from
      * before it moves lastStartId until the work it sends to io is queued, so
@@ -283,6 +305,84 @@ public class LinuxService extends Service {
         send(ctx, ACTION_STOP, 0, 0);
     }
 
+    /** Everything Linux runs, ended ({@link #ACTION_SHUTDOWN}). */
+    static void shutDown(Context ctx) {
+        // Here and not only there: a restart of the service that overtakes the
+        // intent must not bring the program back.
+        LinuxHeadless.setWanted(ctx, false);
+        send(ctx, ACTION_SHUTDOWN, 0, 0);
+    }
+
+    /**
+     * A terminal or the program is about to start, or its switch changed: have
+     * the service up, which keeps the process, and what runs in it, alive.
+     *
+     * @return false when Android refused the start from where we are
+     */
+    static boolean guestStarts(Context ctx) {
+        return send(ctx, ACTION_GUEST, 0, 0);
+    }
+
+    /** Start the program, and keep it running until {@link #programStop}. */
+    static void programStart(Context ctx) {
+        LinuxHeadless.setWanted(ctx, true);
+        lift(ctx);
+        send(ctx, ACTION_PROGRAM_START, 0, 0);
+    }
+
+    static void programStop(Context ctx) {
+        LinuxHeadless.setWanted(ctx, false);
+        send(ctx, ACTION_PROGRAM_STOP, 0, 0);
+    }
+
+    /** Stop it and start it, with the text it has now. */
+    static void programRestart(Context ctx) {
+        LinuxHeadless.setWanted(ctx, true);
+        lift(ctx);
+        send(ctx, ACTION_PROGRAM_RESTART, 0, 0);
+    }
+
+    /**
+     * Have this process where the caller's window is, for the moment in which
+     * the program is started: what is started stays for good on the cores this
+     * process has then ({@link LinuxCores}). It has a phone's small ones at that
+     * moment on a Samsung, whenever Android was the one to start the service,
+     * with the home screen open or not. A window that depends on the service
+     * brings it up; nothing depends on it for longer than it takes.
+     */
+    private static void lift(Context from) {
+        Context app = from.getApplicationContext();
+        ServiceConnection c = new ServiceConnection() {
+            @Override
+            public void onServiceConnected(ComponentName name, IBinder binder) {
+            }
+
+            @Override
+            public void onServiceDisconnected(ComponentName name) {
+            }
+        };
+        try {
+            app.bindService(new Intent(app, LinuxService.class), c, Context.BIND_IMPORTANT);
+        } catch (RuntimeException e) {
+            DexLog.warn("linux", "the start is not helped along", e);
+            return;
+        }
+        new Handler(Looper.getMainLooper()).postDelayed(() -> app.unbindService(c), LIFT_MS);
+    }
+
+    private static final long LIFT_MS = 5000;
+
+    /**
+     * The program again, if it was running when something ended this app in the
+     * same boot: an update, say. Nothing at all otherwise. Synchronous, from
+     * inside a broadcast.
+     *
+     * @return false when Android refused the start from where we are
+     */
+    static boolean programResume(Context ctx) {
+        return !LinuxHeadless.wanted(ctx) || guestStarts(ctx);
+    }
+
     /** Throw the container away and install a clean one. Not reversible. */
     static void reset(Context ctx) {
         send(ctx, ACTION_RESET, 0, 0);
@@ -375,6 +475,14 @@ public class LinuxService extends Service {
      * drop_unwanted).
      */
     static boolean skipStep(Context ctx, String app) {
+        // Skipping the desktop is only offered where it is being added to a
+        // Linux that works without one (LinuxActivity.skippable).
+        if ("desktop".equals(app)) {
+            if (!Linux.leaveDesktopOut(ctx)) return false;
+            DexLog.step("linux", "leaving the desktop out — asked on the install screen");
+            send(ctx, ACTION_RERUN, 0, 0);
+            return true;
+        }
         java.util.LinkedHashSet<String> keep = new java.util.LinkedHashSet<>();
         for (String id : Linux.OPTIONAL_APPS) {
             if (!id.equals(app) && Linux.wantsApp(ctx, id)) keep.add(id);
@@ -527,6 +635,10 @@ public class LinuxService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        if (Linux.hasHomeScreen(this)) {
+            headless = LinuxHeadless.of(this);
+            headless.setService(this::guestChanged);
+        }
         remote = RemoteHost.of(this);
         remote.setListener(new RemoteHost.Listener() {
             @Override
@@ -537,7 +649,7 @@ public class LinuxService extends Service {
                     // off behind its back; with it gone this service may have
                     // nothing left to be foreground for.
                     if (!remote.running() && !LinuxRemote.tunnelOn(LinuxService.this)) {
-                        SamsungSlowdown.sync(LinuxService.this, false);
+                        syncSlowdown();
                         idleStopQueued();
                     }
                 });
@@ -657,7 +769,8 @@ public class LinuxService extends Service {
                 : getString(ACTION_BOOT_START.equals(action) ? R.string.ln_label : R.string.ln_installing));
         // A null intent is Android restarting us after killing the process —
         // which only happens because the return below said START_STICKY, which
-        // it only says while remote access is on. So: bring that back.
+        // it only says while remote access is on, or another of the things
+        // stickiness() names. So: bring that back.
         if (intent == null) action = ACTION_REMOTE_RESUME;
         // An uninstall that was asked for and is not done: the process died in
         // the middle of the wipe, or the start that asked for it never landed.
@@ -668,6 +781,13 @@ public class LinuxService extends Service {
             DexLog.step("linux", "an uninstall was left unfinished; finishing it");
             queueWipe(true);
         }
+        // An install that the last process took with it. Not for the four that
+        // see to one themselves.
+        if (untouched && !ACTION_PROVISION.equals(action) && !ACTION_RERUN.equals(action)
+                && !ACTION_RESET.equals(action) && !ACTION_UNINSTALL.equals(action)) {
+            resumeCutOff();
+        }
+        untouched = false;
         // Not only on the null intent, though: Android re-creates a sticky
         // service with whatever start was pending when it died, and only
         // falls back to null when there was none — closing the Linux window
@@ -677,7 +797,7 @@ public class LinuxService extends Service {
         boolean remoteWanted = LinuxRemote.tunnelOn(this) && LinuxRemote.available(this);
         // Ahead of remote.start(), so the sshd it starts is born on the big
         // cores too. Every switch of remote access comes through here.
-        SamsungSlowdown.sync(this, remoteWanted);
+        syncSlowdown();
         if (remoteWanted && !ACTION_REMOTE_OFF.equals(action) && !ACTION_UNINSTALL.equals(action)
                 && !Linux.isRemoving(this)) {
             remote.start();
@@ -687,6 +807,16 @@ public class LinuxService extends Service {
                 getSystemService(NotificationManager.class).cancel(0x1E);
             } catch (Exception ignored) {
             }
+        }
+        // The program the user keeps running, the same way: up after every
+        // start while it is wanted, whatever ended it. Nothing when it runs,
+        // and left to guestStart when this start is about the program itself:
+        // a Restart would find it just started, and start it twice.
+        if (headless != null && !ACTION_SHUTDOWN.equals(action) && !ACTION_RESET.equals(action)
+                && !ACTION_UNINSTALL.equals(action) && !ACTION_PROGRAM_START.equals(action)
+                && !ACTION_PROGRAM_STOP.equals(action) && !ACTION_PROGRAM_RESTART.equals(action)
+                && !Linux.isRemoving(this)) {
+            headless.resumeProgram();
         }
         // "Open in a browser", the same way: listening after every start while
         // the switch is on (a sticky restart, a boot, the window opening), and
@@ -738,7 +868,10 @@ public class LinuxService extends Service {
             if (intent.getBooleanExtra(EXTRA_PRESTART, false)) {
                 io.execute(() -> {
                     Linux.Status st = Linux.readStatus(this);
-                    if (!"ready".equals(st.phase) || st.running || Linux.needsProvision(this)) return;
+                    if (!"ready".equals(st.phase) || st.running || Linux.needsProvision(this)
+                            || Linux.builtWithoutDesktop(this)) {
+                        return;
+                    }
                     int[] size = lastGeometry();
                     DexLog.step("browser", "starting the desktop for a browser, at " + size[0] + "x" + size[1]);
                     startRuntimeForComputer(size[0], size[1]);
@@ -762,7 +895,9 @@ public class LinuxService extends Service {
             return stickiness();
         }
         if (ACTION_REMOTE_ON.equals(action) || ACTION_REMOTE_RESUME.equals(action)) {
-            if (remoteWanted) {
+            // A program to keep running is back by now as well (resumeProgram,
+            // above), and nothing is being installed for it either.
+            if (remoteWanted || LinuxHeadless.wanted(this) && !provisioning.get()) {
                 goForeground(getString(R.string.ln_label));
             } else {
                 idleStopQueued();
@@ -778,7 +913,7 @@ public class LinuxService extends Service {
             }
             // Again, now that the notification's Off has landed — unless an On
             // overtook it.
-            SamsungSlowdown.sync(this, LinuxRemote.tunnelOn(this) && LinuxRemote.available(this));
+            syncSlowdown();
             if (LinuxRemote.tunnelOn(this)) {
                 // Remote desktop still needs the tunnel: only Linux's part
                 // goes (sshd, the desktop), at the host's next tick.
@@ -811,6 +946,7 @@ public class LinuxService extends Service {
             mainHandler.postDelayed(this::idleStopQueued, 30_000);
             return stickiness();
         }
+        if (headless != null && guestStart(action)) return stickiness();
         if (ACTION_WIN_RUN.equals(action)) {
             final String cmd = intent.getStringExtra(EXTRA_CMD);
             final int w = intent.getIntExtra(EXTRA_W, 1920);
@@ -825,7 +961,22 @@ public class LinuxService extends Service {
             });
             return stickiness();
         }
-        if (ACTION_START.equals(action)) {
+        if (ACTION_SHUTDOWN.equals(action)) {
+            if (headless != null) {
+                // At once, and not on io: an install may hold that for minutes
+                // ("Add a desktop" beside a terminal), and by then this would
+                // end what the user has opened since. It waits for the guest to
+                // go, so it has a thread of its own.
+                LinuxHeadless.setWanted(this, false);
+                new Thread(headless::shutDown, "linux-shut-down").start();
+            }
+            io.execute(() -> {
+                boolean desktop = runtimeUp;
+                stopRuntime();
+                if (desktop) Linux.scanShared(this); // as STOP does, below; see guestChanged for the rest
+                idleStop();
+            });
+        } else if (ACTION_START.equals(action)) {
             final int w = intent.getIntExtra(EXTRA_W, 1280);
             final int h = intent.getIntExtra(EXTRA_H, 800);
             io.execute(() -> startRuntime(w, h, true));
@@ -836,10 +987,16 @@ public class LinuxService extends Service {
             // and has the guest take the window's size (the viewer asks).
             if (!provisioning.get()) goForeground(getString(R.string.ln_label));
             io.execute(() -> {
-                int[] size = lastGeometry();
-                DexLog.step("linux", "starting the desktop with the phone at "
-                        + size[0] + "x" + size[1]);
-                startRuntime(size[0], size[1], false);
+                // This start may have been for the program alone (LinuxBoot.whyNot).
+                String why = LinuxBoot.noDesktop(this);
+                if (why == null) {
+                    int[] size = lastGeometry();
+                    DexLog.step("linux", "starting the desktop with the phone at "
+                            + size[0] + "x" + size[1]);
+                    startRuntime(size[0], size[1], false);
+                } else {
+                    DexLog.step("linux", "no desktop with the phone: " + why);
+                }
                 // Nothing started (not ready after all, or the spawn failed):
                 // nothing else would take the service down.
                 idleStop();
@@ -922,13 +1079,149 @@ public class LinuxService extends Service {
     private final AtomicBoolean removalQueued = new AtomicBoolean(false);
 
     /**
+     * An install was on its way when this app's processes last went: Android took
+     * them for memory. A window that shows it asks for it again, but only while
+     * no {@code :linux} process is alive (InstallWatch), and one is now, for the
+     * program, a terminal or remote access. So whatever start brought it up goes
+     * on with the install as well.
+     *
+     * <p>As often in a row as a run that was killed by itself (SetupEnd), and
+     * after that it has failed, with Retry: one the phone has no memory for
+     * takes the program down with it every time. One that got further since is
+     * not such a one, and is counted anew. Never while Linux is being
+     * uninstalled, which this start finishes first.
+     */
+    private void resumeCutOff() {
+        if (provisioning.get() || Linux.isRemoving(this) || !Linux.installInterrupted(this)) return;
+        int times = 1;
+        int far = Linux.readStatus(this).pct;
+        try {
+            String[] last = Linux.readFile(cutOffs()).trim().split(" ");
+            int before = Integer.parseInt(last[1]);
+            if (far <= before) {
+                times += Integer.parseInt(last[0]);
+                far = before;
+            }
+        } catch (RuntimeException theFirst) {
+        }
+        if (times > SetupEnd.AGAIN_MAX) {
+            DexLog.step("linux", "the install was cut off " + times + " times at " + far + "%; showing Retry");
+            cutOffs().delete();
+            writeError("provision-failed");
+            return;
+        }
+        DexLog.step("linux", "the install was cut off; going on with it");
+        writeFile(cutOffs(), times + " " + far + "\n");
+        io.execute(this::provision);
+    }
+
+    /**
+     * How many runs in a row were taken with their process, and the percent
+     * none of them got past. Beside state.env, which says where the last one was.
+     */
+    private File cutOffs() {
+        return new File(Linux.root(this), ".cut-off");
+    }
+
+    /**
      * Sticky only while remote access is on. A container the user is looking
      * at is theirs to restart; one they asked to keep reachable has to come
      * back by itself if Android reclaims the process, or "reachable from
      * anywhere" would quietly stop being true the first time memory ran low.
+     * So does a program they asked to keep running, and "Open in a browser".
      */
     private int stickiness() {
-        return LinuxRemote.tunnelOn(this) || browser(this).isOn() ? START_STICKY : START_NOT_STICKY;
+        return LinuxRemote.tunnelOn(this) || browser(this).isOn() || LinuxHeadless.wanted(this)
+                ? START_STICKY : START_NOT_STICKY;
+    }
+
+    // ── a Linux without a desktop ──
+
+    /**
+     * The starts that are about {@link LinuxHeadless}, and the desktop's two
+     * where there is no desktop to start.
+     *
+     * @return false for every other action, and where the desktop is to start as well
+     */
+    private boolean guestStart(String action) {
+        boolean bare = Linux.builtWithoutDesktop(this);
+        if (ACTION_BOOT_START.equals(action)) {
+            if (LinuxHeadless.hasProgram(this)) headless.startProgram();
+            if (!bare) {
+                syncSlowdown();
+                return false; // the desktop that was added to it, or that it always had
+            }
+        } else if (ACTION_PROGRAM_START.equals(action)) {
+            headless.startProgram();
+        } else if (ACTION_PROGRAM_STOP.equals(action)) {
+            headless.stopProgram();
+        } else if (ACTION_PROGRAM_RESTART.equals(action)) {
+            headless.restartProgram();
+        } else if (ACTION_GUEST.equals(action)) {
+            headless.awakeChanged();
+        } else if (!(bare && ACTION_START.equals(action))) {
+            return false;
+        }
+        syncSlowdown();
+        if (!provisioning.get()) goForeground(getString(R.string.ln_label));
+        if (!headless.on()) idleStopQueued(); // nothing came of it
+        return true;
+    }
+
+    /** Something of the guest ran since the shared folder was last scanned. Main thread. */
+    private boolean guestRan;
+
+    /** Something of the guest started or ended. Main thread. */
+    private void guestChanged() {
+        if (destroyed) return;
+        syncSlowdown();
+        refreshForeground();
+        if (headless.on()) {
+            guestRan = true;
+            return;
+        }
+        if (guestRan) {
+            // Its last process is gone: what it left in the shared folder can be
+            // seen over a cable from now on, as after a desktop (ACTION_STOP).
+            guestRan = false;
+            io.execute(() -> Linux.scanShared(this));
+        }
+        idleStopQueued();
+    }
+
+    /** Samsung's slowdown of apps in the background: off while a computer may reach Linux, or a program is kept running. */
+    private void syncSlowdown() {
+        SamsungSlowdown.sync(this, LinuxRemote.tunnelOn(this) && LinuxRemote.available(this)
+                || LinuxHeadless.wanted(this));
+    }
+
+    /** What of the guest runs, for the notification; null when nothing does. */
+    private String guestLine() {
+        if (headless == null || provisioning.get() || !headless.on()) return null;
+        switch (LinuxHeadless.now(this).program) {
+            case LinuxKeeper.RUNNING: return getString(R.string.te_note_program);
+            case LinuxKeeper.WAITING: return getString(R.string.te_note_retry);
+            default: return getString(R.string.hm_running_title);
+        }
+    }
+
+    /**
+     * An install begins or ends in a guest whose terminals or program go on
+     * through it ("Add a desktop"), so the notification is up already and
+     * speaks of those: have it say what is new, and then go back. The same when
+     * a desktop ends beside them, for where a tap leads ({@link #openWindow}).
+     */
+    private void renote() {
+        if (headless == null || !headless.on()) return;
+        mainHandler.post(() -> {
+            if (!destroyed) goForeground(getString(provisioning.get() ? R.string.ln_installing : R.string.ln_label));
+        });
+    }
+
+    private PendingIntent shutDownIntent() {
+        return PendingIntent.getForegroundService(this, 9,
+                new Intent(this, LinuxService.class).setAction(ACTION_SHUTDOWN),
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }
 
     // ── "Open in a browser" ──
@@ -1265,6 +1558,7 @@ public class LinuxService extends Service {
         // reporting to a service that is gone.
         remote.stop();
         remote.setListener(null);
+        if (headless != null) headless.setService(null);
         // The pumps are daemon threads, so the process usually takes them with
         // it. This is for the case where the service goes and the process does not.
         LinuxAudio.stopAll();
@@ -1337,6 +1631,7 @@ public class LinuxService extends Service {
             DexLog.step("linux", "provisioning already in flight");
             return; // stay foreground; the in-flight run owns the lifecycle
         }
+        renote();
         try {
             File dir = Linux.root(this);
             dir.mkdirs();
@@ -1357,7 +1652,9 @@ public class LinuxService extends Service {
                 String script = "linux-" + distro.id + ".sh";
                 copyAsset("linux/" + script, new File(dir, script));
             }
-            if (!ensureRootfs()) {
+            // The image is only for unpacking. A Linux without a desktop does
+            // not keep it, and must not fetch it again to add an app.
+            if (Linux.needsExtraction(dir) && !ensureRootfs()) {
                 // Stopped for a wipe is not a failed download: the container
                 // this would describe is about to be deleted. Nor is one cut
                 // off because this service is going (onDestroy interrupts io):
@@ -1401,6 +1698,8 @@ public class LinuxService extends Service {
             if (wipesQueued.get() == 0) writeError("provision-failed");
         } finally {
             provisioning.set(false);
+            renote();
+            if (!Linux.isInstallPhase(Linux.readStatus(this).phase)) cutOffs().delete(); // its own end
             boolean again = rerun.getAndSet(false);
             if (wipesQueued.get() > 0) {
                 // A wipe stopped this run, or arrived during it. It is next on
@@ -1484,7 +1783,7 @@ public class LinuxService extends Service {
         // its tunnel stays up, and from now on offers nothing of Linux's
         // (RemoteHost#evaluate stops sshd and says "off").
         boolean tunnel = LinuxRemote.tunnelOn(this) && LinuxRemote.available(this);
-        SamsungSlowdown.sync(this, tunnel);
+        syncSlowdown();
         if (!tunnel) remote.stop();
         // "Open in a browser" likewise: a page answering "not installed" to
         // the network for ever is no use to anyone. The browsers let in stay
@@ -1543,6 +1842,8 @@ public class LinuxService extends Service {
      * @return what is left, in the container and in the trash; empty when nothing is
      */
     private TreeDelete.Result wipe(boolean leaveNothing) {
+        // The terminals and the program, which run in proots of their own.
+        if (headless != null) headless.shutDown();
         stopRuntime();
         // The window session's apps run in this same rootfs.
         stopWin();
@@ -2001,6 +2302,10 @@ public class LinuxService extends Service {
         try {
             Linux.Status st = Linux.readStatus(this);
             if (!"ready".equals(st.phase)) return; // nothing to start yet
+            if (Linux.builtWithoutDesktop(this)) {
+                DexLog.step("linux", "this Linux has no desktop to start");
+                return;
+            }
             // runtimeAlive() too, not the flag and the pid file alone: both
             // outlive a runtime that was killed rather than ended (see
             // watchRuntime), and with only them this answered "already up" to
@@ -2184,6 +2489,7 @@ public class LinuxService extends Service {
         // stop and the kill would have counted as newer.
         appsProcess.stopDisplay(LinuxAppsLink.DESKTOP);
         appsIdle();
+        renote();
         DexLog.step("linux", "runtime stopped");
         virglIfIdle();
     }
@@ -2250,6 +2556,7 @@ public class LinuxService extends Service {
         // And its apps, in the apps process: under one proot, they always went with it.
         appsProcess.stopDisplay(LinuxAppsLink.DESKTOP);
         appsIdle();
+        renote();
         File dir = Linux.root(this);
         File pidFile = new File(dir, "rt.pid");
         String pid = Linux.readFile(pidFile).trim();
@@ -2657,7 +2964,9 @@ public class LinuxService extends Service {
                         : url.isEmpty() ? getString(R.string.bw_note_no_network)
                         : getString(R.string.bw_note_listening, url);
             }
-            String line = remoteLine != null ? remoteLine : browserLine != null ? browserLine : text;
+            String guestLine = guestLine();
+            String line = remoteLine != null ? remoteLine : browserLine != null ? browserLine
+                    : guestLine != null ? guestLine : text;
             Notification.Builder b = new Notification.Builder(this, CHANNEL)
                     .setSmallIcon(android.R.drawable.ic_menu_manage)
                     .setContentTitle(getString(R.string.ln_label))
@@ -2682,6 +2991,9 @@ public class LinuxService extends Service {
                         getString(R.string.bw_note_code), openBrowserSettings()).build());
                 b.addAction(new Notification.Action.Builder(null,
                         getString(R.string.rm_note_turn_off), browserOffIntent()).build());
+            } else if (guestLine != null) {
+                b.addAction(new Notification.Action.Builder(null,
+                        getString(R.string.ln_close_shutdown), shutDownIntent()).build());
             }
             Notification n = b.build();
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -2710,6 +3022,16 @@ public class LinuxService extends Service {
      * this intent, and required from Android 12 in any case.
      */
     private PendingIntent openWindow() {
+        if (Linux.builtWithoutDesktop(this) || !runtimeUp && headless != null && headless.on()) {
+            // Its terminals, when any are open, or the home screen, which has
+            // the program and what it last said. The same where a desktop was
+            // added and is not running: the window below would start it.
+            boolean terminals = headless != null && !headless.sessions().isEmpty();
+            return PendingIntent.getActivity(this, 0,
+                    terminals ? LinuxTerminalActivity.intent(this)
+                            : new Intent(this, LinuxHomeActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        }
         return PendingIntent.getActivity(this, 0,
                 new Intent(this, LinuxAppActivity.class)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -2782,6 +3104,9 @@ public class LinuxService extends Service {
         if (Linux.readStatus(this).running) return;
         // Linux apps open as windows of their own: their session is a runtime too.
         if (winAlive()) return;
+        // A terminal, the program, or something one of them left running. And
+        // the program's marker, for the same reason as remote access's below.
+        if (headless != null && (headless.on() || LinuxHeadless.wanted(this))) return;
         // Remote access is a reason to be running all by itself: no window, no
         // desktop session, just a phone that can be reached. The marker, not
         // only running(): it is written before the intent that starts the host

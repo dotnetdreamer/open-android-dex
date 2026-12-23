@@ -110,7 +110,11 @@ final class LinuxStream {
 
     /** What the stream needs from the service it lives in. */
     interface Host {
-        /** As a computer would find the desktop: running, starting, stopped, failed, missing, installing, unfinished. */
+        /**
+         * As a computer would find the desktop: running, starting, stopped,
+         * failed, missing, installing, unfinished, or none in a Linux that was
+         * installed without one.
+         */
         String desktopState();
 
         /** A computer asked for it and it is not running: start it at w×h. Never a restart. */
@@ -792,7 +796,10 @@ final class LinuxStream {
                 }
                 if (!"starting".equals(state)) {
                     // Long settled by now, so no wait for the why.
-                    state(state, "stopped".equals(state) ? host.stoppedWhy(0) : null);
+                    // "none" comes with words of its own: a computer's window
+                    // shows them, whichever version it is.
+                    state(state, "stopped".equals(state) ? host.stoppedWhy(0) : "none".equals(state)
+                            ? "Linux on the phone has no desktop. Open Linux on the phone to add one." : null);
                     return false;
                 }
                 // Said again every couple of seconds: it is also how a window

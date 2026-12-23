@@ -1,8 +1,8 @@
 # LinuxOnDroid privacy policy
 
-Effective 22 November 2026
+Effective 23 December 2026
 
-LinuxOnDroid puts a Linux desktop on your Android phone. This page explains what the app does with your data. The short version: it collects nothing about you, and everything you do in Linux stays on your phone unless you send it somewhere yourself.
+LinuxOnDroid puts Linux on your Android phone, with or without a desktop. This page explains what the app does with your data. The short version: it collects nothing about you, and everything you do in Linux stays on your phone unless you send it somewhere yourself.
 
 ## What we collect
 
@@ -27,8 +27,9 @@ Your chosen distribution, the apps you add and everything you create in Linux ar
 LinuxOnDroid only goes online to do what you asked for. We don't add anything about you to these connections. Like any download, the servers involved see your phone's internet (IP) address, and their own privacy policies apply.
 
 - **Installing Linux.** Ubuntu comes from Canonical's servers (cdimage.ubuntu.com, ports.ubuntu.com and archive.ubuntu.com). Debian uses the official Debian container images on GitHub (raw.githubusercontent.com) and packages from deb.debian.org. Alpine uses dl-cdn.alpinelinux.org. Void uses repo-default.voidlinux.org and its package mirrors, plus the noVNC and websockify releases on codeload.github.com
-- **Apps you choose to add.** On Debian, Alpine and Void these come from the distribution’s repositories. On Ubuntu, apps come from their publishers. Firefox from Mozilla (packages.mozilla.org), Chromium from the xtradeb package archive on Launchpad (ppa.launchpadcontent.net, with its key from keyserver.ubuntu.com), Visual Studio Code from Microsoft (update.code.visualstudio.com), Node.js from NodeSource (deb.nodesource.com), IntelliJ IDEA from JetBrains (data.services.jetbrains.com), and GIMP and Git from Ubuntu
+- **Apps you choose to add.** On Debian, Alpine and Void these come from the distribution’s repositories, except Node.js on Debian, which comes from NodeSource (deb.nodesource.com). On Ubuntu, apps come from their publishers. Firefox from Mozilla (packages.mozilla.org), Chromium from the xtradeb package archive on Launchpad (ppa.launchpadcontent.net, with its key from keyserver.ubuntu.com), Visual Studio Code from Microsoft (update.code.visualstudio.com), Node.js from NodeSource (deb.nodesource.com), IntelliJ IDEA from JetBrains (data.services.jetbrains.com), and GIMP and Git from Ubuntu
 - **Inside Linux.** Programs you run in Linux, such as a web browser or a package update, connect wherever you point them. LinuxOnDroid does not watch, log or collect that traffic
+- **Servers you run in Linux.** Other devices on the same network can reach a server you run, such as a web server, and see what it offers. Nobody else can, unless you open a way in yourself
 
 ## Remote access (off unless you turn it on)
 
@@ -70,9 +71,9 @@ Remote desktop lets computers you allow see and use this phone: its screen, its 
 
 - **Internet and network state.** To download Linux and your apps, and for remote access
 - **Foreground service and notifications.** To keep Linux running while you use other apps, with a notification so you always know it's running and can get back to it
-- **Run at startup.** Only for things you switch on: to start Linux when your phone starts, if you turn on Start Linux after a restart in Settings, and to turn remote access back on after a restart if you had it on
-- **Stay awake.** While Linux is being installed, so the download and setup can finish with the screen off, and while a computer is connected, to keep its session alive
-- **Battery optimization.** When you turn on Remote desktop or Remote access, the app can ask Android not to pause it, so your computers can still reach the phone when its screen is off. You decide
+- **Run at startup.** Only for things you switch on: to start Linux when your phone starts, if you turn on Start Linux after a restart, in Settings or with a program you keep running, and to turn remote access back on after a restart if you had it on
+- **Stay awake.** While Linux is being installed, so the download and setup can finish with the screen off, while a computer is connected, to keep its session alive, and while a Linux without a desktop runs a program, so that a web server can answer with the screen off. You can switch the last one off beside the program
+- **Battery optimization.** When you turn on Remote desktop or Remote access, or keep a program running, the app can ask Android not to pause it, so your computers can still reach the phone when its screen is off. You decide
 - **Screen capture.** For Remote desktop's screen sharing, only after Android asks you, with a notification while it lasts
 - **Accessibility.** For Remote desktop's control, only if you turn it on in Android's settings
 - **Record audio.** Android requires it to capture the sound other apps play, for Remote desktop's sound. The microphone is never used

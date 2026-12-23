@@ -10,17 +10,20 @@
 // in /data/local/tmp and runs the checks there as the shell user. They cut the
 // functions out of the real script by name; guest commands go to stand-ins, so
 // no rootfs is needed and nothing of the app is touched. Removes what it pushed.
-// About fifteen seconds, most of it the ticker's five.
+// The scripts beside it go along for one thing: how each becomes a session.
+// About half a minute, most of it waiting to see that something stays.
 //
 // Uses the app's own adb (resources/bin) when there is one; ADB=… overrides it.
 // LINUX_SETUP=… checks another copy of the script (an older one, to see a
-// check fail) instead of openandroiddex-linux/linux-setup.sh.
+// check fail) instead of openandroiddex-linux/linux-setup.sh, with the
+// scripts beside it, as many as there are.
 
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import zlib from "node:zlib";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const exe = process.platform === "win32" ? "adb.exe" : "adb";
@@ -44,16 +47,48 @@ console.log(`phone: ${model}, ${(adb("shell", "echo $KSH_VERSION").stdout || "")
 // a carriage return as part of every line.
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oadx-setup-"));
 process.on("exit", () => fs.rmSync(tmp, { recursive: true, force: true }));
+const setup = process.env.LINUX_SETUP || path.join(here, "..", "openandroiddex-linux", "linux-setup.sh");
+const beside = ["alpine", "rt", "win", "app", "ssh", "run"].map((n) => `linux-${n}.sh`)
+  .filter((n) => fs.existsSync(path.join(path.dirname(setup), n)));
 for (const [from, name] of [
-  [process.env.LINUX_SETUP || path.join(here, "..", "openandroiddex-linux", "linux-setup.sh"), "linux-setup.sh"],
+  [setup, "linux-setup.sh"],
+  ...beside.map((n) => [path.join(path.dirname(setup), n), n]),
   [path.join(here, "linux-setup", "checks.sh"), "checks.sh"],
 ]) {
   fs.writeFileSync(path.join(tmp, name), fs.readFileSync(from, "utf8").replace(/\r\n/g, "\n"));
 }
 
+// An image with hard links in it. Android refuses to make one, so the phone
+// cannot pack such an image itself, the way checks.sh does the others.
+const entry = (name, mode, type = "0", link = "") => {
+  const head = Buffer.alloc(512);
+  const put = (text, at) => head.write(text, at, "latin1");
+  put(name, 0);
+  put(mode.toString(8).padStart(7, "0"), 100);
+  put("0000000", 108); // the owner and the group
+  put("0000000", 116);
+  put("00000000000", 124); // empty files, all of them
+  put("00000000000", 136);
+  put("        ", 148); // the sum below is made with blanks in its own place
+  put(type, 156);
+  put(link, 157);
+  put("ustar\u000000", 257);
+  put(`${head.reduce((sum, byte) => sum + byte, 0).toString(8).padStart(6, "0")}\0 `, 148);
+  return head;
+};
+fs.writeFileSync(path.join(tmp, "links.tar.gz"), zlib.gzipSync(Buffer.concat([
+  ...["bin/", "etc/", "root/", "usr/", "usr/bin/", "usr/share/", "usr/share/z/"].map((d) => entry(d, 0o755, "5")),
+  entry("bin/sh", 0o755),
+  entry("usr/bin/true", 0o755),
+  entry("etc/passwd", 0o644),
+  entry("etc/group", 0o644),
+  entry("usr/share/z/real", 0o644),
+  ...Array.from({ length: 21 }, (_, i) => entry(`usr/share/z/link${i}`, 0o644, "1", "usr/share/z/real")),
+  Buffer.alloc(1024),
+])));
+
 adb("shell", `rm -rf ${DIR} && mkdir -p ${DIR}`);
-adb("push", path.join(tmp, "linux-setup.sh"), `${DIR}/linux-setup.sh`);
-adb("push", path.join(tmp, "checks.sh"), `${DIR}/checks.sh`);
+for (const name of ["linux-setup.sh", ...beside, "checks.sh", "links.tar.gz"]) adb("push", path.join(tmp, name), `${DIR}/${name}`);
 // Into a file and read back afterwards, rather than streamed: the checks start
 // background processes of their own, and a stream through adb was seen to end
 // before the checks did.

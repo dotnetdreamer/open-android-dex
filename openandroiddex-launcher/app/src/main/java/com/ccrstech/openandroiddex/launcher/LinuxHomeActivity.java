@@ -121,19 +121,19 @@ public class LinuxHomeActivity extends Activity {
     private static final int ENDED_KILLED = 3;
 
     /** The product's colours: the icon's amber, and one hue per kind of thing. */
-    private static final int AMBER = LinuxHomeViews.AMBER;
-    private static final int INK_ON_AMBER = 0xFF1C1403;
-    private static final int GREEN = 0xFF4ADE80;
-    private static final int BLUE = 0xFF6EA8FF;
+    static final int AMBER = LinuxHomeViews.AMBER;
+    static final int INK_ON_AMBER = 0xFF1C1403;
+    static final int GREEN = 0xFF4ADE80;
+    static final int BLUE = 0xFF6EA8FF;
     private static final int TEAL = 0xFF4FD1C5;
     private static final int VIOLET = 0xFFB49CFF;
     private static final int RED = 0xFFFF7A7A;
     private static final int DANGER = 0xFFE5484D;
-    private static final int GREY = 0xFF7A8699;
-    private static final int TITLE = 0xFFF5F7FB;
-    private static final int BODY = 0xFFB4BFCF;
-    private static final int CARD = 0xFF141B27;
-    private static final int CARD_EDGE = 0x14FFFFFF;
+    static final int GREY = 0xFF7A8699;
+    static final int TITLE = 0xFFF5F7FB;
+    static final int BODY = 0xFFB4BFCF;
+    static final int CARD = 0xFF141B27;
+    static final int CARD_EDGE = 0x14FFFFFF;
 
     private DexTheme theme;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -182,6 +182,8 @@ public class LinuxHomeActivity extends Activity {
      * a phase of its own. retryAt's job, for a ready container.
      */
     private volatile long busyAt;
+    /** Reinstall was confirmed: nothing of the Linux it is about to delete is offered any more. */
+    private volatile long wipeAt;
     private long noneSince;
     private boolean noneKicked;
     /** An install on its way with no {@code :linux} left to do it (InstallWatch). */
@@ -196,11 +198,32 @@ public class LinuxHomeActivity extends Activity {
     /** The sheet's line on the room its ticks need, under the list. */
     private TextView pickerSpace;
 
+    /** The program a Linux without a desktop keeps running: its card and sheets. */
+    private LinuxHomeProgram program;
+
+    /**
+     * From the notification a boot leaves when Android did not let Linux start
+     * by itself (LinuxBoot.offerStart): start the program that is to be kept
+     * running. No more than its Start button does, so it is safe from anyone.
+     */
+    static final String EXTRA_PROGRAM = "program";
+
     /** Everything the screen shows, read off disk in one go. */
     private static final class Snapshot {
         int state;
         Linux.Status st;
         LinuxDistro distro;
+        /**
+         * Linux without a desktop (Linux.headless): what it is, once there is
+         * one, and what the chooser begins with while there is none.
+         */
+        boolean bare;
+        /** What it keeps running, and what else of it runs; read with a desktop too, for one that was added. */
+        LinuxHomeProgram.State program;
+        /** That card is on the page. */
+        boolean programCard;
+        /** "Open terminal" is there beside a main button that is something else's: setup's, or a desktop's. */
+        boolean terminalToo;
         boolean installed;
         boolean uninstalled;
         boolean removing;
@@ -253,6 +276,7 @@ public class LinuxHomeActivity extends Activity {
             getWindow().setBackgroundDrawable(new ColorDrawable(theme.windowBg()));
         }
         buildFrame();
+        program = new LinuxHomeProgram(this);
 
         // What the Linux window does as it opens, for the same reasons: an
         // install something cut off picks itself up, a build that carries
@@ -262,6 +286,9 @@ public class LinuxHomeActivity extends Activity {
         // for the app choice, which only the Linux window asks.
         LinuxService.provision(this);
         LinuxService.remoteResume(this);
+        // And so does the program that is to be kept running.
+        LinuxService.programResume(this);
+        if (savedInstanceState == null) takeProgram(getIntent());
 
         // Read once here, on the main thread (a few small files and one binder
         // call), so the first frame is the real screen and not an empty hero.
@@ -273,6 +300,22 @@ public class LinuxHomeActivity extends Activity {
         pollThread = new HandlerThread("linux-home");
         pollThread.start();
         pollHandler = new Handler(pollThread.getLooper());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        takeProgram(intent);
+    }
+
+    private void takeProgram(Intent intent) {
+        if (intent == null || !intent.getBooleanExtra(EXTRA_PROGRAM, false)) return;
+        intent.removeExtra(EXTRA_PROGRAM);
+        // From the recent apps comes what the task was first opened with, which
+        // may be long ago, and the program stopped since.
+        if ((intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return;
+        LinuxService.programStart(this);
+        pollSoon();
     }
 
     @Override
@@ -303,6 +346,7 @@ public class LinuxHomeActivity extends Activity {
             picker.dismiss();
             picker = null;
         }
+        if (program != null) program.closeSheet();
         for (Animator a : drift) a.cancel();
         drift.clear();
         if (pollThread != null) pollThread.quitSafely();
@@ -321,6 +365,7 @@ public class LinuxHomeActivity extends Activity {
         // An open sheet or question keeps its place, at the new width.
         if (dialog != null && dialog.isShowing()) sizeDialog(dialog, 420);
         if (picker != null && picker.isShowing()) sizeDialog(picker, 520);
+        program.resized();
         boolean w = c.screenWidthDp >= 600;
         if (w == wide || shown == null) return;
         wide = w;
@@ -353,6 +398,13 @@ public class LinuxHomeActivity extends Activity {
         if (pollHandler == null) return;
         pollHandler.removeCallbacks(poll);
         pollHandler.post(poll);
+    }
+
+    /** Just asked the service for something: look once it has had the time for it. */
+    void pollSoon() {
+        main.postDelayed(() -> {
+            if (!destroyed) pollNow();
+        }, 300);
     }
 
     private Snapshot read() {
@@ -393,14 +445,34 @@ public class LinuxHomeActivity extends Activity {
         s.allFiles = Linux.hasAllFiles();
         if (s.st.running) s.runningSince = new File(Linux.root(this), "rt.pid").lastModified();
         s.freeBytes = getFilesDir().getUsableSpace();
+        boolean needsChoice = Linux.needsAppChoice(this);
+        s.bare = needsChoice || s.uninstalled || Linux.headless(this);
         List<String> ticked = new ArrayList<>();
         for (String id : Linux.OPTIONAL_APPS) {
-            if (s.distro.offers(id) && Linux.wantsApp(this, id)) ticked.add(id);
+            if (!s.bare && s.distro.offers(id) && Linux.wantsApp(this, id)) ticked.add(id);
         }
-        s.spaceNeeded = Linux.spaceNeeded(s.distro, ticked, true);
+        s.spaceNeeded = Linux.spaceNeeded(needsChoice ? LinuxDistro.usual(s.bare) : s.distro,
+                s.bare, ticked, true);
+        s.program = program.read();
         s.limit = ChildProcessLimit.state(this);
         s.limitHidden = homePrefs().getBoolean(PREF_LIMIT_HIDDEN, false);
-        s.state = stateOf(s, Linux.needsAppChoice(this));
+        s.state = stateOf(s, needsChoice);
+        // A desktop added later takes away neither the program and its card nor
+        // the terminals, which may be open.
+        boolean started = Linux.startedWithoutDesktop(this);
+        s.programCard = started && !s.program.text.isEmpty();
+        s.terminalToo = Linux.hasTerminals(this);
+        if (!started) wipeAt = 0; // the one that was to go is gone
+        if (s.state == S_INSTALLING || s.state == S_FAILED) {
+            // Such a Linux works on while something is added to it, and after
+            // that did not work out.
+            boolean going = wipeAt != 0 && SystemClock.uptimeMillis() - wipeAt < RETRY_GRACE_MS;
+            s.programCard &= !going;
+            s.terminalToo &= !going;
+        } else {
+            s.programCard |= s.bare; // with nothing to keep running yet, it says what it is for
+            s.terminalToo &= !s.bare; // there the main button opens it
+        }
         return s;
     }
 
@@ -422,7 +494,8 @@ public class LinuxHomeActivity extends Activity {
             // Apps just added, or Reinstall just confirmed: the service has
             // yet to write the phase that says so.
             if (busyAt != 0 && now - busyAt < RETRY_GRACE_MS) return S_INSTALLING;
-            boolean up = s.runtimeUp && !(stopAt != 0 && now - stopAt < STOP_GRACE_MS);
+            boolean up = (s.bare ? s.program.now.on : s.runtimeUp)
+                    && !(stopAt != 0 && now - stopAt < STOP_GRACE_MS);
             return up ? S_RUNNING : S_READY;
         }
         // A phase on the way to ready, or none yet: the choice is made, so an
@@ -473,7 +546,7 @@ public class LinuxHomeActivity extends Activity {
     private void apply(Snapshot s, boolean entering, boolean quiet) {
         if (!"error".equals(s.st.phase)) retryAt = 0;
         if (!"ready".equals(s.st.phase)) busyAt = 0;
-        if (!s.st.running) stopAt = 0;
+        if (!(s.bare ? s.program.now.on : s.st.running)) stopAt = 0;
         trackNone(s);
         trackInstall(s);
         trackRemoval(s);
@@ -483,13 +556,14 @@ public class LinuxHomeActivity extends Activity {
         String hs = s.state + "|" + wide + "|"
                 + (s.state == S_NEW && s.freeBytes < s.spaceNeeded) + "|"
                 + (s.state == S_READY ? s.ended : ENDED_NO) + "|"
-                + (s.state == S_REMOVING && s.removeFailed != null);
+                + (s.state == S_REMOVING && s.removeFailed != null) + "|"
+                + s.bare + (s.state == S_RUNNING && s.bare && programUp(s)) + s.terminalToo;
         if (!hs.equals(heroShape)) {
             heroShape = hs;
             fillHero(s, motion && (entering || stateChanged), motion && stateChanged);
         }
         String ss = s.state + "|" + wide + "|" + s.apps + "|" + s.failed + "|" + s.remoteAvailable + s.remoteOn
-                + "|" + s.allFiles;
+                + "|" + s.allFiles + "|" + s.bare + (s.programCard ? s.program.shape() : "");
         if (!ss.equals(sectionShape)) {
             sectionShape = ss;
             fillSections(s, motion && !entering && shown != null);
@@ -498,8 +572,10 @@ public class LinuxHomeActivity extends Activity {
         // reachable from inside the app before anything is installed too.
         // showMore offers Reinstall and Uninstall only when this used to show.
         moreButton.setVisibility(View.VISIBLE);
+        // "Linux runs dozens" of programs with a desktop. Without one it runs a
+        // handful, and the limit has nothing to close.
         limitCard.setVisibility(s.state != S_UNSUPPORTED && s.limit != ChildProcessLimit.State.OFF
-                && !s.limitHidden ? View.VISIBLE : View.GONE);
+                && !s.limitHidden && (!s.bare || s.state == S_NEW) ? View.VISIBLE : View.GONE);
         // The uninstall finished while this screen watched: now, and not when
         // it was asked for, is when the storage really is free.
         if (shown != null && shown.state == S_REMOVING && s.state != S_REMOVING
@@ -559,10 +635,11 @@ public class LinuxHomeActivity extends Activity {
             if (s.state == S_INSTALLING) {
                 terminal.setText(1, installLine(s.st));
                 terminal.setText(2, aptProgress(s.st.pct));
-            } else if (s.state == S_RUNNING) {
+            } else if (s.state == S_RUNNING && (!s.bare || programUp(s))) {
                 terminal.setText(1, uptimeLine(s));
             }
         }
+        if (s.programCard) program.live(s.program);
         if (spaceNote != null) spaceNote.setText(spaceWords(s));
         footer.setText(footerWords(s));
     }
@@ -861,6 +938,7 @@ public class LinuxHomeActivity extends Activity {
     private void addActions(LinearLayout words, Snapshot s) {
         View cta = null;
         View second = null;
+        View third = null;
         switch (s.state) {
             case S_NEW:
                 cta = primary(getString(R.string.hm_new_go), R.drawable.hm_ic_download,
@@ -875,6 +953,7 @@ public class LinuxHomeActivity extends Activity {
                 // Restart for a step that sticks. This screen only summarises.
                 cta = primary(getString(R.string.hm_installing_go), R.drawable.hm_ic_arrow,
                         () -> openLinux(null, true));
+                if (s.terminalToo) second = terminalButton();
                 break;
             case S_FAILED:
                 cta = primary(getString(R.string.hm_failed_go), 0, this::retry);
@@ -882,8 +961,14 @@ public class LinuxHomeActivity extends Activity {
                 // install, and says which step it was.
                 second = ghost(getString(R.string.hm_failed_more), theme.textDim,
                         () -> openLinux(null, false));
+                if (s.terminalToo) third = terminalButton();
                 break;
             case S_READY:
+                if (s.bare) {
+                    cta = primary(getString(R.string.te_open), R.drawable.hm_ic_terminal,
+                            () -> openLinux(null, true));
+                    break;
+                }
                 // EXTRA_START: if the last session ended by itself, the window
                 // would otherwise stop on a screen saying so, with a Start of
                 // its own, and this button would be the first of two taps.
@@ -899,11 +984,18 @@ public class LinuxHomeActivity extends Activity {
                     second = ghost(getString(R.string.hm_limit_fix), theme.textDim,
                             this::showLimitHelp);
                 }
+                if (s.terminalToo && second == null) second = terminalButton();
+                else if (s.terminalToo) third = terminalButton();
                 break;
             case S_RUNNING:
-                cta = primary(getString(R.string.hm_running_go), R.drawable.hm_ic_arrow,
+                cta = primary(getString(s.bare ? R.string.te_open : R.string.hm_running_go),
+                        s.bare ? R.drawable.hm_ic_terminal : R.drawable.hm_ic_arrow,
                         () -> openLinux(null, true));
                 second = ghost(getString(R.string.ln_close_shutdown), RED, this::confirmStop);
+                if (s.terminalToo) {
+                    third = second;
+                    second = terminalButton();
+                }
                 break;
             case S_REMOVING:
                 // Under way: nothing to press. Stopped with files left: again.
@@ -927,6 +1019,21 @@ public class LinuxHomeActivity extends Activity {
             lp.topMargin = dp(second == spaceNote ? 12 : 6);
             words.addView(second, lp);
         }
+        if (third != null) {
+            words.addView(third, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+    }
+
+    /**
+     * A terminal where the main button is setup's or the desktop's. Straight to
+     * its window: openLinux leads to theirs.
+     */
+    private View terminalButton() {
+        return ghost(getString(R.string.te_open), theme.textDim, () -> {
+            DexLog.step("linux", "home: open a terminal");
+            startActivity(LinuxTerminalActivity.intent(this));
+        });
     }
 
     /**
@@ -959,7 +1066,7 @@ public class LinuxHomeActivity extends Activity {
             case S_READY:
                 if (s.ended == ENDED_KILLED) return ChildProcessLimit.explain(this, false);
                 if (s.ended == ENDED_FAILED) return getString(R.string.ln_session_failed_sub);
-                return getString(R.string.hm_ready_sub, s.distro.label);
+                return getString(s.bare ? R.string.hm_ready_sub_bare : R.string.hm_ready_sub, s.distro.label);
             case S_RUNNING: return getString(R.string.hm_running_sub);
             case S_REMOVING:
                 // "Your shared folder stays" only where there is one to stay
@@ -1013,7 +1120,7 @@ public class LinuxHomeActivity extends Activity {
 
     private String footerWords(Snapshot s) {
         StringBuilder sb = new StringBuilder();
-        if (s.state != S_UNSUPPORTED) sb.append(s.state == S_NEW ? "XFCE" : s.distro.label);
+        if (s.state != S_UNSUPPORTED && s.state != S_NEW) sb.append(s.distro.label);
         long used = storageBytes;
         if (s.installed && used > 0) {
             if (sb.length() > 0) sb.append("  ·  ");
@@ -1038,20 +1145,21 @@ public class LinuxHomeActivity extends Activity {
         List<LinuxHomeViews.Terminal.Line> out = new ArrayList<>();
         switch (s.state) {
             case S_NEW:
-                // apt's own question, and the button under it is the answer.
-                out.add(line(LinuxHomeViews.Terminal.CMD, s.distro.command));
-                out.add(line(LinuxHomeViews.Terminal.OUT, getString(R.string.hm_term_need)));
+                // The choice there is, apt's own question, and the button
+                // under it is the answer.
+                out.add(line(LinuxHomeViews.Terminal.CMD, "linux --install"));
+                out.add(line(LinuxHomeViews.Terminal.OUT, "Alpine, Debian, Ubuntu, Void"));
                 out.add(line(LinuxHomeViews.Terminal.OUT, getString(R.string.hm_term_continue)));
                 break;
             case S_INSTALLING:
-                out.add(line(LinuxHomeViews.Terminal.CMD, s.distro.command));
+                out.add(line(LinuxHomeViews.Terminal.CMD, s.distro.command(s.bare)));
                 out.add(moving(LinuxHomeViews.Terminal.OUT, installLine(s.st)));
                 // Built to fill the line at whatever size the type is (cellsAfter).
                 out.add(new LinuxHomeViews.Terminal.Line(LinuxHomeViews.Terminal.OUT,
                         aptProgress(s.st.pct), LinuxHomeViews.Terminal.FIT_FILLS));
                 break;
             case S_FAILED:
-                out.add(line(LinuxHomeViews.Terminal.CMD, s.distro.command));
+                out.add(line(LinuxHomeViews.Terminal.CMD, s.distro.command(s.bare)));
                 out.add(line(LinuxHomeViews.Terminal.ERR,
                         "E: " + LinuxActivity.msgText(this, s.st)));
                 out.add(line(LinuxHomeViews.Terminal.CMD, ""));
@@ -1070,10 +1178,16 @@ public class LinuxHomeActivity extends Activity {
                 // The command typed and waiting for its Enter: Start is the Enter.
                 out.add(line(LinuxHomeViews.Terminal.CMD, "uname -sm"));
                 out.add(line(LinuxHomeViews.Terminal.OUT, "Linux " + machine()));
-                out.add(line(LinuxHomeViews.Terminal.CMD, "startxfce4"));
+                out.add(line(LinuxHomeViews.Terminal.CMD, s.bare ? "" : "startxfce4"));
                 break;
             case S_RUNNING:
-                out.add(line(LinuxHomeViews.Terminal.CMD, "startxfce4"));
+                if (s.bare && !programUp(s)) {
+                    out.add(line(LinuxHomeViews.Terminal.CMD, "uname -sm"));
+                    out.add(line(LinuxHomeViews.Terminal.OUT, "Linux " + machine()));
+                    out.add(line(LinuxHomeViews.Terminal.CMD, ""));
+                    break;
+                }
+                out.add(line(LinuxHomeViews.Terminal.CMD, s.bare ? "./start.sh" : "startxfce4"));
                 out.add(moving(LinuxHomeViews.Terminal.GOOD, uptimeLine(s)));
                 out.add(line(LinuxHomeViews.Terminal.CMD, ""));
                 break;
@@ -1140,7 +1254,15 @@ public class LinuxHomeActivity extends Activity {
         return sb.append(']').toString();
     }
 
+    private static boolean programUp(Snapshot s) {
+        return s.program.now.program == LinuxKeeper.RUNNING;
+    }
+
     private String uptimeLine(Snapshot s) {
+        if (s.bare) {
+            return getString(R.string.pg_running,
+                    LinuxHomeProgram.clock((System.currentTimeMillis() - s.program.now.at) / 1000));
+        }
         if (s.runningSince <= 0) return getString(R.string.hm_term_running);
         long secs = Math.max(0, (System.currentTimeMillis() - s.runningSince) / 1000);
         return getString(R.string.hm_term_up, String.format(Locale.US, "%d:%02d:%02d",
@@ -1174,11 +1296,13 @@ public class LinuxHomeActivity extends Activity {
                 break;
             case S_READY:
             case S_RUNNING:
+                if (s.programCard) addProgram(s);
                 addInside(s);
                 addTools(s);
                 break;
             case S_INSTALLING:
             case S_FAILED:
+                if (s.programCard) addProgram(s);
                 addTools(s);
                 break;
             default:
@@ -1193,6 +1317,13 @@ public class LinuxHomeActivity extends Activity {
             sections.animate().alpha(1f).setStartDelay(0).setDuration(280)
                     .setInterpolator(new AccelerateDecelerateInterpolator()).start();
         }
+    }
+
+    /** What a Linux without a desktop keeps running. */
+    private void addProgram(Snapshot s) {
+        header(getString(R.string.pg_header));
+        sections.addView(program.card(s.program), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
 
     private void header(String words) {
@@ -1217,6 +1348,8 @@ public class LinuxHomeActivity extends Activity {
         card.setBackground(fill(CARD, dp(24), CARD_EDGE));
         feature(card, R.drawable.hm_ic_desktop, BLUE,
                 R.string.hm_get_desktop, R.string.hm_get_desktop_sub);
+        feature(card, R.drawable.hm_ic_server, GREEN,
+                R.string.hm_get_server, R.string.hm_get_server_sub);
         feature(card, R.drawable.hm_ic_apps, AMBER,
                 R.string.hm_get_apps, R.string.hm_get_apps_sub);
         // Not a promise the Play build can keep: it ships without the
@@ -1259,7 +1392,7 @@ public class LinuxHomeActivity extends Activity {
         header(getString(R.string.hm_inside_title));
         LinuxHomeViews.Flow flow = new LinuxHomeViews.Flow(this, dp(8), dp(8));
         flow.addView(chip(s.distro.label));
-        flow.addView(chip("XFCE"));
+        if (!s.bare) flow.addView(chip("XFCE"));
         for (String id : s.apps) {
             int res = LinuxActivity.appNameRes(id);
             if (res != 0) flow.addView(chip(getString(res)));
@@ -1268,7 +1401,8 @@ public class LinuxHomeActivity extends Activity {
             int res = LinuxActivity.appNameRes(id);
             if (res != 0) flow.addView(failedChip(getString(res)));
         }
-        flow.addView(addAppsChip());
+        flow.addView(addChip(R.string.hm_inside_add, this::showAppPicker));
+        if (s.bare) flow.addView(addChip(R.string.hm_inside_desktop, this::confirmDesktop));
         sections.addView(flow, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
@@ -1300,8 +1434,8 @@ public class LinuxHomeActivity extends Activity {
         return c;
     }
 
-    /** The chip that is a button: dashed, in the accent, opening the Add apps sheet. */
-    private View addAppsChip() {
+    /** A chip that is a button: dashed, in the accent. */
+    private View addChip(int nameRes, Runnable onTap) {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.HORIZONTAL);
         c.setGravity(Gravity.CENTER_VERTICAL);
@@ -1320,15 +1454,37 @@ public class LinuxHomeActivity extends Activity {
         plus.setScaleType(ImageView.ScaleType.FIT_CENTER);
         plus.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         c.addView(plus, new LinearLayout.LayoutParams(dp(16), dp(16)));
-        TextView t = text(getString(R.string.hm_inside_add), 13.5f, AMBER, 600);
+        TextView t = text(getString(nameRes), 13.5f, AMBER, 600);
         t.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.setMarginStart(dp(6));
         c.addView(t, lp);
-        asButton(c, getString(R.string.hm_inside_add));
-        c.setOnClickListener(v -> showAppPicker());
+        asButton(c, getString(nameRes));
+        c.setOnClickListener(v -> onTap.run());
         return c;
+    }
+
+    /**
+     * Add a desktop, to a Linux that was installed without one. What is in it
+     * stays as it is; what runs goes on running, and the new desktop is what
+     * this screen starts from then on.
+     */
+    private void confirmDesktop() {
+        LinuxDistro distro = LinuxDistro.selected(this);
+        long need = Linux.spaceNeeded(distro, new ArrayList<>(), true) - Linux.bareMb(distro) * 1_000_000L;
+        confirm(getString(R.string.hm_inside_desktop), getString(R.string.hm_desktop_body) + "\n\n"
+                        + Linux.spaceWords(this, need, getFilesDir().getUsableSpace()),
+                getString(R.string.ln_apps_go), AMBER, INK_ON_AMBER, () -> {
+                    DexLog.step("linux", "home: add a desktop");
+                    if (!Linux.addDesktop(this)) {
+                        Toast.makeText(this, R.string.ln_step_setup_failed, Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    busyAt = SystemClock.uptimeMillis();
+                    LinuxService.provision(this);
+                    pollNow();
+                });
     }
 
     /**
@@ -1471,11 +1627,12 @@ public class LinuxHomeActivity extends Activity {
         // out unless it is ticked again here.
         Linux.forgetRemovedApps(this);
         LinuxDistro distro = LinuxDistro.selected(this);
+        final boolean bare = Linux.headless(this);
         final java.util.Set<String> before = new java.util.LinkedHashSet<>();
         final java.util.Set<String> inGuest = new java.util.HashSet<>();
         final java.util.Set<String> failed = new java.util.HashSet<>();
         for (String id : Linux.OPTIONAL_APPS) {
-            if (!distro.offers(id) || LinuxActivity.appNameRes(id) == 0) continue;
+            if (!distro.offers(id, bare) || LinuxActivity.appNameRes(id) == 0) continue;
             if (Linux.wantsApp(this, id)) before.add(id);
             if (Linux.hasApp(this, id)) inGuest.add(id);
             else if (Linux.appFailed(this, id)) failed.add(id);
@@ -1496,7 +1653,8 @@ public class LinuxHomeActivity extends Activity {
         TextView title = text(getString(R.string.hm_inside_add), 19, TITLE, 700);
         if (Build.VERSION.SDK_INT >= 28) title.setAccessibilityHeading(true);
         head.addView(title);
-        TextView body = text(getString(R.string.ln_apps_body_again), 14, BODY, 400);
+        TextView body = text(getString(bare ? R.string.ln_bare_body_again : R.string.ln_apps_body_again),
+                14, BODY, 400);
         body.setLineSpacing(0, 1.18f);
         LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1530,13 +1688,14 @@ public class LinuxHomeActivity extends Activity {
         // The list scrolls inside the sheet, so a phone held sideways still
         // reaches the buttons under it.
         ScrollView scroll = new ScrollView(this);
+        scroll.setDefaultFocusHighlightEnabled(false); // see LinuxHomeProgram.scroll
         scroll.setVerticalScrollBarEnabled(false);
         scroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
         list.setPaddingRelative(dp(12), dp(6), dp(12), dp(6));
         for (String id : Linux.OPTIONAL_APPS) {
-            if (!distro.offers(id) || LinuxActivity.appNameRes(id) == 0) continue;
+            if (!distro.offers(id, bare) || LinuxActivity.appNameRes(id) == 0) continue;
             list.addView(appRow(id, inGuest.contains(id), failed.contains(id),
                     () -> pickerChanged(go, before, inGuest)));
         }
@@ -1665,7 +1824,7 @@ public class LinuxHomeActivity extends Activity {
         boolean fetches = !toFetch.isEmpty();
         boolean act = changed || fetches;
         if (pickerSpace != null) {
-            long need = Linux.spaceNeeded(LinuxDistro.selected(this), toFetch, false);
+            long need = Linux.spaceNeeded(LinuxDistro.selected(this), Linux.headless(this), toFetch, false);
             long free = getFilesDir().getUsableSpace();
             pickerSpace.setText(Linux.spaceWords(this, need, free));
             pickerSpace.setTextColor(free < need ? AMBER : theme.textFaint);
@@ -1686,7 +1845,7 @@ public class LinuxHomeActivity extends Activity {
      * on either side. Its height is its content's, up to the screen's: the
      * sheet's list has the weight, so it is what gives way, and scrolls.
      */
-    private void sizeDialog(Dialog d, int maxDp) {
+    void sizeDialog(Dialog d, int maxDp) {
         if (d.getWindow() == null) return;
         int screen = getResources().getDisplayMetrics().widthPixels;
         d.getWindow().setLayout(Math.min(screen - dp(32), dp(maxDp)),
@@ -1795,6 +1954,7 @@ public class LinuxHomeActivity extends Activity {
                 super.onMeasure(w, View.MeasureSpec.makeMeasureSpec(max, View.MeasureSpec.AT_MOST));
             }
         };
+        scroll.setDefaultFocusHighlightEnabled(false); // see LinuxHomeProgram.scroll
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
         helpText(body, getString(R.string.hm_limit_why), BODY, 400, 10);
@@ -1960,10 +2120,21 @@ public class LinuxHomeActivity extends Activity {
 
     /** Shut down, asked first: it ends a session that may hold unsaved work. */
     private void confirmStop() {
-        confirm(getString(R.string.ln_close_title), getString(R.string.hm_stop_body),
+        boolean bare = shown != null && shown.bare;
+        // A desktop that was added later ends alone: a server beside it, or an
+        // open terminal, goes on.
+        boolean alone = !bare && LinuxHeadless.now(this).on;
+        confirm(getString(alone ? R.string.te_desktop_title : R.string.ln_close_title),
+                getString(bare ? R.string.te_stop_body
+                        : alone ? R.string.te_desktop_body : R.string.hm_stop_body),
                 getString(R.string.ln_close_shutdown), () -> {
                     DexLog.step("linux", "home: shut down");
                     stopAt = SystemClock.uptimeMillis();
+                    if (bare) {
+                        LinuxService.shutDown(this);
+                        pollNow();
+                        return;
+                    }
                     // Through the window when there is one: its next poll would
                     // otherwise see no runtime and start one again.
                     if (!LinuxActivity.shutdownIfOpen()) LinuxService.stop(this);
@@ -1999,13 +2170,14 @@ public class LinuxHomeActivity extends Activity {
                 openSettings();
             } else if (item.getItemId() == 1) {
                 confirm(plain(getString(R.string.ln_reinstall)),
-                        getString(R.string.ln_reinstall_body),
+                        getString(Linux.headless(this) ? R.string.ln_reinstall_body_bare
+                                : R.string.ln_reinstall_body),
                         getString(R.string.ln_reinstall_go), () -> {
                             DexLog.step("linux", "home: reinstall");
                             // An install in flight is stopped by the service
                             // rather than waited out; until it writes a phase
                             // of its own, this is an install on its way.
-                            busyAt = SystemClock.uptimeMillis();
+                            busyAt = wipeAt = SystemClock.uptimeMillis();
                             LinuxService.reset(this);
                             storageAt = 0;
                             pollNow();
@@ -2069,6 +2241,12 @@ public class LinuxHomeActivity extends Activity {
      * happen, and a red button for the part that cannot be undone.
      */
     private void confirm(String titleWords, String bodyWords, String goWords, Runnable go) {
+        confirm(titleWords, bodyWords, goWords, DANGER, 0xFFFFFFFF, go);
+    }
+
+    /** ...or in another colour, for something that takes nothing away. */
+    private void confirm(String titleWords, String bodyWords, String goWords, int goFill, int goInk,
+                         Runnable go) {
         if (isFinishing()) return;
         if (dialog != null && dialog.isShowing()) return;
         final Dialog d = new Dialog(this);
@@ -2095,7 +2273,7 @@ public class LinuxHomeActivity extends Activity {
         TextView cancel = smallButton(getString(R.string.ln_close_cancel), 0x00000000,
                 theme.text, d::dismiss);
         buttons.addView(cancel);
-        TextView yes = smallButton(goWords, DANGER, 0xFFFFFFFF, () -> {
+        TextView yes = smallButton(goWords, goFill, goInk, () -> {
             d.dismiss();
             go.run();
         });
@@ -2162,7 +2340,7 @@ public class LinuxHomeActivity extends Activity {
 
     // ── building blocks ──
 
-    private TextView text(String words, float sp, int color, int weight) {
+    TextView text(String words, float sp, int color, int weight) {
         TextView t = new TextView(this);
         t.setText(words);
         t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
@@ -2236,7 +2414,7 @@ public class LinuxHomeActivity extends Activity {
         return b;
     }
 
-    private TextView smallButton(String label, int fillColor, int textColor, Runnable onTap) {
+    TextView smallButton(String label, int fillColor, int textColor, Runnable onTap) {
         TextView b = text(label, 14.5f, textColor, 600);
         b.setGravity(Gravity.CENTER);
         b.setMinHeight(dp(44));
@@ -2249,7 +2427,7 @@ public class LinuxHomeActivity extends Activity {
     }
 
     /** Reported as a button, with its label, however it is built. */
-    private static void asButton(View v, String label) {
+    static void asButton(View v, String label) {
         v.setContentDescription(label);
         v.setFocusable(true);
         v.setAccessibilityDelegate(new View.AccessibilityDelegate() {
@@ -2277,7 +2455,7 @@ public class LinuxHomeActivity extends Activity {
         return sla;
     }
 
-    private View iconChip(int res, int tint, int sizeDp, int radiusDp) {
+    View iconChip(int res, int tint, int sizeDp, int radiusDp) {
         ImageView iv = new ImageView(this);
         iv.setImageDrawable(tinted(res, tint));
         iv.setScaleType(ImageView.ScaleType.CENTER);
@@ -2287,13 +2465,13 @@ public class LinuxHomeActivity extends Activity {
         return iv;
     }
 
-    private Drawable tinted(int res, int color) {
+    Drawable tinted(int res, int color) {
         Drawable d = getDrawable(res).mutate();
         d.setTint(color);
         return d;
     }
 
-    private GradientDrawable fill(int color, float radius, int edge) {
+    GradientDrawable fill(int color, float radius, int edge) {
         GradientDrawable d = new GradientDrawable();
         d.setColor(color);
         d.setCornerRadius(radius);
@@ -2302,7 +2480,7 @@ public class LinuxHomeActivity extends Activity {
     }
 
     /** A fill that ripples where it is touched, clipped to its own corners. */
-    private Drawable pressable(int color, float radius, int edge) {
+    Drawable pressable(int color, float radius, int edge) {
         GradientDrawable mask = new GradientDrawable();
         mask.setColor(0xFFFFFFFF);
         mask.setCornerRadius(radius);
@@ -2310,7 +2488,7 @@ public class LinuxHomeActivity extends Activity {
                 fill(color, radius, edge), mask);
     }
 
-    private int dp(float v) {
+    int dp(float v) {
         return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v,
                 getResources().getDisplayMetrics()));
     }

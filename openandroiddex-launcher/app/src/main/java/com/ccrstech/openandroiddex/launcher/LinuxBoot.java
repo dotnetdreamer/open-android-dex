@@ -33,8 +33,12 @@ import android.provider.Settings;
  * for, and switching the setting on records the boot already running: the
  * first start is the next boot's.
  *
- * <p>The desktop build compiles this too and never shows the switch, so there
- * it is always off and the receiver does nothing with it.
+ * <p>A Linux without a desktop has its program started instead, the one the
+ * user keeps running in it ({@link LinuxHeadless}); with no program there is
+ * nothing to start. One that was given a desktop later has both started.
+ *
+ * <p>The desktop launcher has the switch as well, in its Linux settings window.
+ * Its Linux always has a desktop, so there a restart starts the desktop.
  */
 final class LinuxBoot {
 
@@ -107,7 +111,9 @@ final class LinuxBoot {
      * BOOT_COMPLETED: start the desktop if the setting is on, this boot has
      * not had its start, and there is a Linux ready to start. Called from the
      * receiver, after it has finished any uninstall and resumed any install
-     * that a shutdown cut off; neither of those leaves a Linux to start.
+     * that a shutdown cut off. An uninstall leaves nothing to start, and an
+     * install no desktop, only the program that a Linux beside it keeps running
+     * ({@link #whyNot}).
      *
      * @return what happened, for the log and for tests
      */
@@ -141,11 +147,22 @@ final class LinuxBoot {
         if (!Linux.abiSupported(ctx)) return "this phone cannot run it";
         if (Linux.isRemoving(ctx)) return "it is being uninstalled";
         if (!Linux.isInstalled(ctx) || Linux.needsAppChoice(ctx)) return "it is not installed";
+        // The program a Linux without a desktop keeps running needs none of what
+        // is asked below. It runs on while something is installed beside it, and
+        // where that has failed: a server must not stay down until somebody
+        // opens the app to look after an install.
+        if (LinuxHeadless.hasProgram(ctx)) return null;
+        return noDesktop(ctx);
+    }
+
+    /** Why there is no desktop to start now, or null when there is one. */
+    static String noDesktop(Context ctx) {
         if (!"ready".equals(Linux.readStatus(ctx).phase)) return "it is not installed yet";
         // A build that brings something new for the guest: that comes first,
         // and it comes when the app opens, as it always has. Starting the
         // desktop now would leave it running over a setup run.
         if (Linux.needsProvision(ctx)) return "it has an update to bring in first";
+        if (Linux.builtWithoutDesktop(ctx)) return "it has no desktop and no program to start";
         return null;
     }
 
@@ -167,8 +184,13 @@ final class LinuxBoot {
                 ch.setShowBadge(false);
                 nm.createNotificationChannel(ch);
             }
+            // The program of a Linux without a desktop starts from the home screen,
+            // which has the way to a desktop that was added to it as well.
+            Intent open = Linux.builtWithoutDesktop(ctx) || LinuxHeadless.hasProgram(ctx)
+                    ? new Intent(ctx, LinuxHomeActivity.class).putExtra(LinuxHomeActivity.EXTRA_PROGRAM, true)
+                    : new Intent(ctx, LinuxAppActivity.class);
             PendingIntent tap = PendingIntent.getActivity(ctx, 4,
-                    new Intent(ctx, LinuxAppActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                     PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
             Notification n = new Notification.Builder(ctx, CHANNEL)
                     .setSmallIcon(android.R.drawable.ic_menu_manage)

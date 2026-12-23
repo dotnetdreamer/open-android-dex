@@ -8,9 +8,13 @@ package com.ccrstech.openandroiddex.launcher;
  * Android takes that process when memory runs out. On a 2 GB Redmi 9A it took
  * it in the middle of an install while the install screen stayed up, and that
  * screen went on showing the last step for 28 minutes: nothing that dies to
- * SIGKILL writes a phase that says so, and the service is only sticky while
- * remote access is on, so nothing else brings it back. The only other ask is a
- * window being created, which a window that stayed up never is.
+ * SIGKILL writes a phase that says so. The only other ask is a window being
+ * created, which a window that stayed up never is.
+ *
+ * Where Android brings the service back by itself, for remote access, "Open in
+ * a browser" or a program that is kept running, there is a process again and
+ * nothing is asked here: the service goes on with the install of its own accord
+ * ({@code LinuxService.resumeCutOff}).
  *
  * After a grace, so that the start which wrote the phase has the time to bring
  * {@code :linux} up, and then on a cooldown. A second ask while a run is in

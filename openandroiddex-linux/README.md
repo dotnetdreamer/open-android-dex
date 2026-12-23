@@ -36,6 +36,21 @@ also packages a native ARMv7 PRoot and loader for phones with a 32-bit OS.
 | Alpine Linux 3.23 | Alpine minirootfs | apk via linux-alpine.sh |
 | Void Linux | Void glibc ROOTFS | XBPS via linux-void.sh |
 
+**Without a desktop** (the chooser's first line, ticked on a fresh install)
+runs the same `linux-setup.sh` with `LINUX_DESKTOP=0`: the base image, the
+ticked apps that need no window, and nothing else. Alpine comes first there.
+`linux-run.sh` then runs such a guest, one proot for each terminal (`term`) and
+one for the program the user keeps running (`start`), which is started each time
+from one waiting `sh` (`keep`), so that it keeps the processor cores it had. The
+terminals are opened by `pty/` (`libdexpty.so`, committed for the standalone
+module only: run `pty/build.sh` after a change). The setup of such a guest runs
+on the phone's fast cores, which the app names in `LINUX_FAST_CORES`, and so does
+the kept program while it is busy: PRoot and the program take turns, and Android
+leaves both on the small cores otherwise. A desktop's setup is left where Android
+puts it. What is added to such a guest later has apt's package lists fetched again
+first: old ones name versions the servers no longer have. See
+`doc/linux-without-a-desktop.md`.
+
 Image locations and SHA-256 values live together in LinuxDistro.java. The
 download is verified before extraction, including on retry. Only Void uses
 XZ. Android tar reads its uncompressed stream from a temporary file.
@@ -44,7 +59,8 @@ Gradle build consumes the assets directly.
 
 The first line of files/linux-apps is the canonical app list. Absence of a
 second line means Ubuntu, including older installs. A non-Ubuntu choice
-adds a second line containing its ID. Both are published in one rename.
+adds a second line containing its ID. A third line, `nodesktop`, is a Linux
+without a desktop. All are published in one rename.
 The guest still records only the app list in apps.done. Reset keeps the
 selection, add-apps edits only the first line and a completed uninstall in
 the standalone app removes the selection. Only a fresh install can change it.
@@ -52,8 +68,10 @@ the standalone app removes the selection. Only a fresh install can change it.
 On 32-bit Android, PRoot's -k with the phone's own kernel release tells the
 guest to use system calls for time. Without it, Debian on the Galaxy A13
 reported invalid seconds and apt stalled checking repository metadata.
-On the Redmi 9A, setsid forks so setup and runtime use -w to keep the child
-attached to the foreground service for its lifetime.
+Android 11's setsid forks (seen on the Redmi 9A), and the app would take every
+script for ended at once. So on Android 11, and nowhere else, the app hands the
+scripts `-w` in `LINUX_SETSID_WAIT`: setsid then waits for the child. See
+`doc/linux-without-a-desktop.md`, "Android 11".
 
 ### Testing a phone install
 
@@ -549,7 +567,9 @@ is the usual container speed-up, but the desktop's `apt-get install`, from a
 warm `.deb` cache, took 127 s with it against 116 s and 135 s for two stock
 runs — inside the noise. `/data` on this phone is f2fs mounted
 `fsync_mode=nobarrier`, so an fsync is cheap already, and the option gives up
-dpkg's crash safety for nothing measurable.
+dpkg's crash safety for nothing measurable. A Linux without a desktop has it all
+the same: on a DOOGEE N55, mounted the same way, one package of 4,800 files took
+60 and 65 s with it and 82 and 89 s without (`doc/linux-without-a-desktop.md`).
 
 **Found and not fixed: fchmodat2.** Linux 6.6 added `fchmodat2`, and glibc 2.39
 sends every `fchmodat(…, AT_SYMLINK_NOFOLLOW)` through it. Our proot predates
