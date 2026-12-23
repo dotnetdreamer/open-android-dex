@@ -3,7 +3,7 @@
   "bundle": {
     "targets": ["app"],
     "macOS": {
-      "bundleVersion": "3",
+      "bundleVersion": "4",
       "minimumSystemVersion": "11.0",
       "hardenedRuntime": true,
       "entitlements": "./Entitlements.appstore.plist",
