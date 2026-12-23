@@ -19,6 +19,7 @@ mod scrcpy;
 mod send;
 mod shell;
 mod store;
+mod tether;
 mod transfer;
 mod wireless;
 mod wm;
@@ -189,7 +190,33 @@ pub fn run() {
             send::keep::keep_choose,
             send::keep::keep_show,
             quit::app_close_seen,
-            quit::app_close_answer
+            quit::app_close_answer,
+            // The Internet tab: this computer online through the phone (src/tether).
+            tether::net_status,
+            tether::net_start,
+            tether::net_stop,
+            tether::net_put_back,
+            tether::net_keep_proxy,
+            tether::net_repoint,
+            tether::net_app,
+            tether::net_icon,
+            tether::net_sites,
+            tether::net_search,
+            tether::net_clear,
+            tether::net_settings,
+            tether::net_set_settings,
+            tether::net_blocks,
+            tether::net_block,
+            tether::net_unblock,
+            tether::net_speed_test,
+            tether::net_phone_settings,
+            tether::net_usb_tethering,
+            tether::net_network,
+            tether::net_usb_problem,
+            tether::net_open_device_manager,
+            tether::net_every_again,
+            tether::net_every_blips,
+            tether::net_every_start
         ])
         .on_window_event(|window, event| match event {
             // The main window's close is the app's: it asks first when that
@@ -228,6 +255,9 @@ pub fn run() {
             notifications::start(&app.handle().clone());
             // Send to computer and the photos: each attached phone's link, while something wants it.
             send::start(&app.handle().clone());
+            // The Internet tab's settings and blocks, and a proxy setting a
+            // previous run left pointing at a relay that is no longer there.
+            tether::init(&app.handle().clone());
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -241,6 +271,9 @@ pub fn run() {
             tauri::RunEvent::Reopen { .. } => apps::pin::reopened(app),
             tauri::RunEvent::Exit => {
                 log::info!("── application exiting ──");
+                // This computer's own proxy setting back before anything else:
+                // every app on it is online through the phone until it is.
+                tether::shutdown();
                 // Nothing ends the run a second time as its windows close below.
                 apps::pin::exiting();
                 // The phone's toasts first: nothing can act on them once this has gone.

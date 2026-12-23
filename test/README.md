@@ -507,6 +507,76 @@ Ultra lists: the rate asked for, or the panel's next one down; never above the
 phone's own ceiling; only modes the size the phone is set to; and the rates offered
 at that size, fastest first, each once.
 
+The Internet tab's rules that need no phone and no window (`doc/phone-internet.md`)
+have theirs, with Node 24, which reads the tab's own TypeScript as it is:
+
+```sh
+node test/internet-test.mjs
+```
+
+The test checks which block covers which app and website, what the page calls the
+thing the computer is online through (the phone by name only when the phone is known
+to be that), the note about a proxy setting another program made, when a gap in the
+phone's connection is the tab's own switch of the phone's USB port, the USB tethering
+step (what the step is and which buttons the step offers, in every state: "Turn off
+USB tethering" wherever the phone says its USB port shares, never because of a
+tethering device Windows cannot use that is another phone's, never with nothing to
+show the chosen phone's port shares, and no button that switches the port before the
+phone has answered or on an answer that is an old one), the waits after "Turn
+on" and "Turn off", the picture's word under the computer while a session waits,
+what the page says while a session over USB tethering or a hotspot waits (the
+tethering or the hotspot away, never the phone), a wait whose put back of the proxy
+setting has not worked or could not be seen (the note on another tab, the picture,
+and the note when the put back works after all),
+the note on another tab when the phone is back, which way the
+computer's apps go as the page says it while a session is on (the title, the line
+under the title, the picture, the warning, the chart and the apps card: "Online
+through" the phone only while the app's relay carries the apps), the notes on
+another tab when that way changes and when the phone goes away, the close button's
+question, and when "Go online automatically" goes online (not while the note about
+another program's proxy is up). The relay, the counts, the block list, the proxy
+setting's rules (what the phone's return does by itself among them, what the page
+is told carries the apps, and what the page is told of a wait: by the setting as
+Windows has it when the wait begins and at each answer after, never by an older
+look; and a change of the setting that is not read back as the one asked for
+(kept as before, not readable after, another program's proxy in place at once, a
+change made in part), told as a failure, said on the page and tried again, with
+the copy of the setting from before kept until that setting is read back in
+place), whose
+network a USB tethering or a Wi-Fi network is, whose a tethering device
+Windows cannot use is, what a phone says of its USB port, whether that port shares
+for the switch itself (asked of the phone again at the press, and the switch made
+only where the port is known to share), and the
+name of a whole website (read from the public list of endings compiled into the app)
+are Rust tests: `cargo test
+--lib tether` in `open-android-dex-tauri/src-tauri`. One of those changes this
+computer's real proxy setting for a moment (Windows itself asked whether a setting
+reads back as written) and runs only when asked for by name: `cargo test --lib
+windows_reads_back -- --ignored`.
+
+The tab's "Every program through the phone" sends every program's traffic
+through the phone's own USB tethering (no administrator, nothing installed)
+and hands it to the app (`openandroiddex-tun` turns the packets back into
+connections). The page's words for the switch are among the checks above, and
+the app's side (the phone and the computer played by a fake) among the Rust
+tests. The engine has its own tests, and one more that needs no
+administrator's approval on the computer the app is built on: a Linux
+container, where the test is root and the adapter is the container's own, so a
+real kernel's connections and name questions go through a real adapter
+(`dig`, `curl`, 40 MB down and 20 MB up, 200 connections at once):
+
+```sh
+cd openandroiddex-tun
+cargo test --lib
+docker build -t oadx-tun-test test
+docker run --rm --cap-add NET_ADMIN --device /dev/net/tun -v "$PWD":/src:ro \
+  -v oadx-tun-target:/target -v oadx-tun-registry:/root/.cargo/registry \
+  oadx-tun-test bash /src/test/engine-on-linux.sh
+```
+
+The whole switch end to end needs a phone on a USB cable; `doc/phone-internet.md`
+says what of it has run for real, and what has not.
+
 Everything else needs a device. `doc/web-viewer.md`, `doc/remote-access.md`,
-`doc/usb-desktop.md`, `doc/apps-on-pc.md`, `doc/phone-notifications.md` and
-`doc/game-mode.md` list what is still unverified there.
+`doc/usb-desktop.md`, `doc/apps-on-pc.md`, `doc/phone-notifications.md`,
+`doc/game-mode.md` and `doc/phone-internet.md` list what is still unverified there.

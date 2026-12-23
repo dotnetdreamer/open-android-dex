@@ -3,10 +3,12 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { warn as logWarn } from "@tauri-apps/plugin-log";
+import { THIS_COMPUTER } from "../../lib/host";
 import type { DeviceInfo } from "../../lib/types";
 import { Icon } from "../../ui/Icon";
 import { Dialog } from "../../ui/kit";
 import { deviceName } from "../desktop/model";
+import { closeRow, type Sharing } from "../tether/model";
 
 /** What quitting now would end, as the Rust side reads it (quit.rs). */
 interface Open {
@@ -15,6 +17,13 @@ interface Open {
   /** Phone apps in windows of their own here, by name. */
   apps: string[];
   linuxDesktops: number;
+  /**
+   * The Internet tab's sharing, while one is on or on its way: its way, the
+   * phone, and what the sharing is doing now. The row's words are made of it
+   * (tether/model.ts, closeRow), so the question does not say "the internet
+   * through" the phone while the apps go another way.
+   */
+  internet?: Sharing | null;
 }
 
 /** "Clock", "Clock and Maps", "Clock, Maps and Chrome", "Clock, Maps, Chrome and 2 more". */
@@ -83,7 +92,7 @@ export function ClosePrompt({ devices }: { devices: DeviceInfo[] }) {
     return !name || name === "Your phone" ? "your phone" : name;
   };
 
-  const rows: { icon: "laptop" | "apps" | "terminal"; text: string }[] = [];
+  const rows: { icon: "laptop" | "apps" | "terminal" | "globe"; text: string }[] = [];
   if (asked) {
     if (asked.desktops.length) {
       const names = [...new Set(asked.desktops.map(phone))];
@@ -92,6 +101,7 @@ export function ClosePrompt({ devices }: { devices: DeviceInfo[] }) {
     if (asked.apps.length) rows.push({ icon: "apps", text: listOf(asked.apps) });
     if (asked.linuxDesktops === 1) rows.push({ icon: "terminal", text: "Linux's desktop" });
     else if (asked.linuxDesktops > 1) rows.push({ icon: "terminal", text: `${asked.linuxDesktops} Linux desktops` });
+    if (asked.internet) rows.push({ icon: "globe", text: closeRow(asked.internet, THIS_COMPUTER) });
   }
   const some = rows.length > 1 || (asked?.apps.length ?? 0) > 1 || (asked?.desktops.length ?? 0) > 1;
 

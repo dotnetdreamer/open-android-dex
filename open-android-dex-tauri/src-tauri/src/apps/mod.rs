@@ -27,7 +27,8 @@
 //! A Linux computer has no window of ours yet: an Android app opens in
 //! scrcpy's window there, and the phone's Linux apps are not listed.
 
-mod adbsock;
+/// Also the Internet tab's way to the phone's relay (tether/phone.rs).
+pub(crate) mod adbsock;
 #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 mod clipboard;
 #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]

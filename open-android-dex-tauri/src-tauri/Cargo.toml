@@ -11,6 +11,13 @@ edition = "2021"
 name = "open_android_dex_tauri_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[features]
+# Test builds only, never a release (CI's `npx tauri build` leaves it out): with
+# it, OADX_SLOW_FIRST_CONNECTION_MS makes the Internet tab's first connection
+# through the phone wait, a minute at most, for hardware runs of a slow start
+# with the phone's VPN on (tether/mod.rs). `npx tauri build --features test-slow-start`.
+test-slow-start = []
+
 [build-dependencies]
 # 2.7 or later: 2.6 took target/<profile> to be three folders above OUT_DIR,
 # and Cargo 1.100's build-dir layout put OUT_DIR a folder deeper, so the
@@ -56,6 +63,11 @@ tokio = { version = "1", features = ["rt-multi-thread", "sync"] }
 russh = { version = "0.64", default-features = false, features = ["ring"] }
 sha1_smol = "1"
 base64 = "0.22"
+# The Internet tab's relay (tether/proxy.rs): a connection that leaves this
+# computer from the phone's tethering adapter, with the phone's TTL, both set
+# before it connects, which std's TcpStream cannot do. Already in the tree
+# (tokio brings it), so this adds resolution, not compilation.
+socket2 = "0.6"
 
 # Game controllers for the phone apps' windows (apps/gamepad.rs): each system's
 # own reader — Windows.Gaming.Input through the `windows` crate this app has,
@@ -66,6 +78,11 @@ base64 = "0.22"
 gilrs = { version = "0.11", default-features = false, features = ["wgi"] }
 
 [target.'cfg(windows)'.dependencies]
+# The Internet tab's "Every program" (tether/every.rs): the engine that makes
+# the packets of the programs that do not follow the proxy setting into
+# connections again, which go to the tab's relay. The packets come in by the
+# phone's own USB tethering: no administrator's approval, nothing installed.
+openandroiddex-tun = { path = "../../openandroiddex-tun" }
 windows-sys = { version = "0.60", features = [
     "Win32_Foundation",
     "Win32_UI_WindowsAndMessaging",
@@ -94,6 +111,20 @@ windows-sys = { version = "0.60", features = [
     # The job every scrcpy is put in, which ends them with this app however
     # it ends (scrcpy.rs, end_with_this_app).
     "Win32_System_JobObjects",
+    # The Internet tab (src/tether): this computer's proxy setting, switched
+    # and put back (WinINET's per-connection options); which app owns a
+    # connection to the relay (the TCP table, the process's file and its
+    # version information); and the phone's tethering adapter with its counters.
+    "Win32_Networking_WinInet",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_Networking_WinSock",
+    "Win32_Storage_FileSystem",
+    # ...and the tethering device Windows has but cannot use (SetupAPI, CfgMgr32).
+    "Win32_Devices_DeviceAndDriverInstallation",
+    # CancelIoEx: a connection the relay closes from another thread has its
+    # waiting read or write ended there and then (tether/watch.rs, close_now).
+    "Win32_System_IO",
 ] }
 
 # The phone's apps in windows of their own (src/apps/win): a Win32 window per

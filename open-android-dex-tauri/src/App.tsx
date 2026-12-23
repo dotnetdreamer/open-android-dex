@@ -25,6 +25,8 @@ import { PhotosPanel } from "./features/photos/PhotosPanel";
 import { PmosApps } from "./features/pmos/PmosApps";
 import { usePmos } from "./features/pmos/usePmos";
 import { RemotePanel } from "./features/remote/RemotePanel";
+import { InternetPanel } from "./features/tether/InternetPanel";
+import { useInternet } from "./features/tether/useInternet";
 import { WirelessPanel } from "./features/wireless/WirelessPanel";
 import { ContextMenu, type ContextAction } from "./ui/ContextMenu";
 import { Icon } from "./ui/Icon";
@@ -819,6 +821,10 @@ export default function App() {
     prefer(`pmos:${pmosPhone.id}`);
     setPhase((p) => (p.kind === "ended" || (p.kind === "connect" && p.error) ? { kind: "connect" } : p));
   };
+  /** This computer online through the phone (the Internet tab): looked after from every tab. */
+  const internet = useInternet(tab === "internet", devices, say);
+  const internetOn = internet.status?.phase.kind === "on" || internet.status?.phase.kind === "waiting";
+
   /** The stream dropped and scrcpy is bringing it back by itself. */
   const stalled =
     phase.kind === "ready" && sessions[`${phase.device.serial}|desktop`]?.status === "reconnecting";
@@ -834,7 +840,7 @@ export default function App() {
       ? "device" in phase
         ? phase.device
         : readyDevice
-      : tab === "apps" || tab === "photos"
+      : tab === "apps" || tab === "photos" || tab === "internet"
         ? readyDevice
         : devices.find((d) => d.state === "device");
   const dropPhone = devices.find((d) => d.state === "device" && d.serial === shownPhone?.serial);
@@ -984,6 +990,7 @@ export default function App() {
         }
         notifications={<NotificationsBell />}
         desktopBusy={phase.kind === "launching" || switching || pmos.session.kind === "launching"}
+        internetOn={internetOn}
       />
       <main className="relative min-h-0 flex-1 overflow-y-auto">
         <div key={tab} className="fade-in min-h-full">
@@ -1038,6 +1045,13 @@ export default function App() {
             ) : (
               <PhotosPanel key={readyDevice?.serial ?? ""} device={readyDevice} say={say} />
             )
+          ) : tab === "internet" ? (
+            <InternetPanel
+              device={pmosChosen ? undefined : readyDevice}
+              net={internet}
+              say={say}
+              desktopSerial={phase.kind === "launching" || phase.kind === "ready" ? phase.device.serial : null}
+            />
           ) : (
             <RemotePanel devices={devices} />
           )}

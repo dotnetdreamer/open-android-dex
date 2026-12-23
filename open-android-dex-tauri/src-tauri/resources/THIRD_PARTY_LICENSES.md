@@ -154,6 +154,47 @@ PlayStation and Switch controllers map as Xbox ones do.
 
 ---
 
+## The Internet tab's "Every program through the phone" (Windows)
+
+"Every program through the phone" (doc/phone-internet.md) sends every program's
+traffic through the phone's own USB tethering and hands it back to the app,
+which turns the packets into connections again. No driver and no administrator
+approval: the adapter is the phone's own, which Windows makes by itself. The
+one third-party part is the network stack that re-makes the connections.
+
+### smoltcp 0.14.0 and netstack-smoltcp 0.2.5
+
+smoltcp: Copyright © the smoltcp contributors. Licensed under the **BSD
+Zero Clause License** (0BSD).
+Source: https://github.com/smoltcp-rs/smoltcp
+netstack-smoltcp: Copyright © 2024 cavivie and the netstack-smoltcp
+contributors. Licensed under the **MIT licence** or the **Apache License,
+Version 2.0**, at your option.
+Source: https://github.com/cavivie/netstack-smoltcp
+
+The network stack that turns the phone's packets back into connections to the
+relay. Compiled into the app's executable on Windows.
+
+---
+
+## Compiled into the app (every system)
+
+### Public Suffix List
+
+Copyright © the Mozilla Foundation and the list's contributors.
+Licensed under the **Mozilla Public License, Version 2.0**
+(https://mozilla.org/MPL/2.0/).
+Source: https://publicsuffix.org/list/public_suffix_list.dat
+
+The endings under which names are handed out to the public ("co.uk",
+"github.io"), which say where a website's own name begins. The Internet tab
+reads the list to offer a block of a whole website (doc/phone-internet.md).
+The list is in this project's source unchanged, with its own licence header
+and the date it was published, as `src-tauri/src/tether/public_suffix_list.dat`,
+and is compiled into the app's executable.
+
+---
+
 ## Bundled inside the launcher APK
 
 These are extracted and executed **on the phone**, never on the host.

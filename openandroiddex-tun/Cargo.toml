@@ -1,0 +1,42 @@
+[package]
+name = "openandroiddex-tun"
+version = "0.1.0"
+description = "Every program on the computer online through the phone: the packets the phone's USB tethering brings, made into connections to the Internet tab's relay"
+authors = ["Idrees Khan"]
+license = "GPL-3.0-or-later"
+repository = "https://github.com/dotnetdreamer/open-android-dex"
+edition = "2021"
+
+[dependencies]
+log = "0.4"
+# The adapter's packets become connections in a TCP/IP stack of this process:
+# smoltcp, through netstack-smoltcp, which hands each connection over as a
+# stream. (ipstack was tried first, on 2026-11-26: a real Linux kernel in the
+# test's container showed that it ends a connection whole as soon as the
+# program has finished sending, so a program that says "that is all from me"
+# and then waits for the answer never got one, and that it sends the program
+# nothing when a connection is given up, so a refused connection hung until
+# the program's own time ran out.)
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time", "sync", "macros"] }
+netstack-smoltcp = "0.2.5"
+futures = "0.3"
+# The packets come from and go to the phone over a connection, each with its
+# length in front (link.rs).
+tokio-util = { version = "0.7", features = ["codec"] }
+bytes = "1"
+# What the stack itself says of a packet it cannot read goes to this crate's
+# log, with no subscriber of its own.
+tracing = { version = "0.1", default-features = false, features = ["std", "log"] }
+
+# The tests on Linux run the engine on an adapter of the container's own
+# (examples/engine-on-linux.rs).
+[target.'cfg(target_os = "linux")'.dependencies]
+tun = { version = "0.8", features = ["async"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.60", features = [
+    "Win32_Foundation",
+    # Which program owns a connection (the TCP table).
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_Networking_WinSock",
+] }

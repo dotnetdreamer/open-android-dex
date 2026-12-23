@@ -262,6 +262,41 @@ const PATHS = {
       <path d="M8.25 4.75h9a2 2 0 0 1 2 2v9" />
     </>
   ),
+  arrowDown: <path d="M12 4.75v14.5M6.25 13.5L12 19.25l5.75-5.75" />,
+  arrowUp: <path d="M12 19.25V4.75M6.25 10.5L12 4.75l5.75 5.75" />,
+  /** A VPN: the phone's connection, wrapped. */
+  shield: <path d="M12 3.25l7.25 2.9v5.35c0 4.6-3.05 8.2-7.25 9.25-4.2-1.05-7.25-4.65-7.25-9.25V6.15z" />,
+  /** The speed test. */
+  gauge: (
+    <>
+      <path d="M4.6 17.25a8.25 8.25 0 1 1 14.8 0" />
+      <path d="M12 14l3.6-4.1" />
+      <circle cx="12" cy="14.25" r="1.3" fill="currentColor" stroke="none" />
+    </>
+  ),
+  /** Blocked: a circle with a bar across. */
+  ban: (
+    <>
+      <circle cx="12" cy="12" r="8.75" />
+      <path d="M5.85 5.85l12.3 12.3" />
+    </>
+  ),
+  /** Mobile data: a mast sending both ways. */
+  tower: (
+    <>
+      <path d="M12 9.75v10.5M8.75 20.25h6.5" />
+      <circle cx="12" cy="8" r="1.5" />
+      <path d="M8.4 4.9a4.7 4.7 0 0 0 0 6.2M15.6 4.9a4.7 4.7 0 0 1 0 6.2M5.7 2.9a8 8 0 0 0 0 10.2M18.3 2.9a8 8 0 0 1 0 10.2" />
+    </>
+  ),
+  /** Settings: two sliders. */
+  sliders: (
+    <>
+      <path d="M4.25 7.5h8.25M16.75 7.5h3M4.25 16.5h3M11.75 16.5h8" />
+      <circle cx="14.6" cy="7.5" r="2.1" />
+      <circle cx="9.6" cy="16.5" r="2.1" />
+    </>
+  ),
 } as const;
 
 export type IconName = keyof typeof PATHS;

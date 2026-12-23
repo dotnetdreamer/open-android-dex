@@ -244,6 +244,12 @@ pub fn run_adb_timeout(
     run_adb_full(app, args, timeout, true)
 }
 
+/// Both at once: for a question asked of the phone every few seconds, which
+/// must neither fill the log nor wait long for a phone that does not answer.
+pub fn run_adb_quiet_timeout(app: &tauri::AppHandle, args: &[&str], timeout: Duration) -> Result<String, String> {
+    run_adb_full(app, args, timeout, false)
+}
+
 fn read_pipe<R: Read + Send + 'static>(pipe: Option<R>) -> thread::JoinHandle<String> {
     thread::spawn(move || {
         let mut buf = Vec::new();
@@ -739,6 +745,13 @@ pub fn adb_list_devices(app: tauri::AppHandle) -> Result<Vec<DeviceInfo>, String
     note_attached(&devices);
     // "Every time the app runs": each phone, once per plug-in.
     see_to_child_process_limits(&app, &devices);
+    // A phone an earlier run of the app left in airplane mode (tether/every.rs): once per plug-in too.
+    let ready: Vec<(String, String)> = devices
+        .iter()
+        .filter(|d| d.state == "device")
+        .map(|d| (d.serial.clone(), d.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| d.model.clone())))
+        .collect();
+    crate::tether::recover_airplane(&ready);
     *LAST_LIST.lock().unwrap() = Some((Instant::now(), devices.clone()));
     Ok(devices)
 }

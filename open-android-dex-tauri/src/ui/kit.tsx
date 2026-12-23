@@ -92,11 +92,12 @@ export function Segmented<T extends string>({
             aria-checked={itemRole === "radio" ? on : undefined}
             tabIndex={on ? 0 : -1}
             className="segmented-item"
+            title={role === "tablist" && o.icon ? o.label : undefined}
             onClick={() => onChange(o.value)}
             onKeyDown={(e) => move(e, i)}
           >
             {o.icon && <Icon name={o.icon} size={15} />}
-            {o.label}
+            <span className="segmented-label">{o.label}</span>
             {o.busy && (
               <>
                 <span className="dot dot-accent dot-live !h-1.5 !w-1.5 !shadow-none" aria-hidden="true" />

@@ -4,7 +4,7 @@ import { IS_MAC, TITLEBAR_LEAD } from "../lib/host";
 import { Icon } from "./Icon";
 import { Segmented } from "./kit";
 
-export type Tab = "desktop" | "apps" | "linux" | "photos";
+export type Tab = "desktop" | "apps" | "linux" | "photos" | "internet";
 
 /**
  * The window's top strip: the app's name, the switch between the things it
@@ -23,6 +23,7 @@ export function TitleBar({
   phone,
   notifications,
   desktopBusy,
+  internetOn,
 }: {
   tab: Tab;
   onTab: (t: Tab) => void;
@@ -33,6 +34,8 @@ export function TitleBar({
   notifications?: ReactNode;
   /** A desktop is being set up: said on its tab, for someone looking at the other one. */
   desktopBusy?: boolean;
+  /** The Internet tab's sharing is on, or waiting for the phone: marked on that tab's button, from the others. */
+  internetOn?: boolean;
 }) {
   const win = getCurrentWindow();
   return (
@@ -52,6 +55,7 @@ export function TitleBar({
           { value: "apps", label: "Apps", icon: "apps" },
           { value: "linux", label: "Linux", icon: "terminal" },
           { value: "photos", label: "Photos", icon: "image" },
+          { value: "internet", label: "Internet", icon: "globe", busy: internetOn && tab !== "internet" },
         ]}
       />
       <div className={`flex flex-1 items-center justify-end gap-1 ${IS_MAC ? "pr-2.5" : ""}`}>

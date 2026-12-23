@@ -45,6 +45,7 @@ access it through the built-in Web viewer in a browser.
 - **Get your messages and calls on your computer**, and reply or answer without picking up your phone
 - **Copy and paste between your phone and computer**, and drag files onto your phone
 - **Send anything from your phone to your computer** from the share menu, and see new photos there as you take them
+- **Put your computer online with your phone's internet**, over the cable, with no hotspot to set up and your phone's VPN included
 - **Use your phone as a touchpad** to move the mouse and click
 - **Pull out the cable and keep working** over Wi-Fi
 - **Works without a computer too**, right on your phone or on a monitor
@@ -344,6 +345,28 @@ The photos need nothing installed on your phone. *Send to computer* needs
 the Open Android DeX app on it, which the desktop puts there; if you only
 use your apps in windows, the Photos tab has a button for it. How it works:
 [doc/send-to-computer.md](doc/send-to-computer.md).
+
+### Your phone's internet on your computer
+
+The **Internet** tab puts your computer online with your phone's internet.
+Press **Go online**, and your browser and your other apps use your phone's
+mobile data or Wi‑Fi, over the same cable or Wi‑Fi the app already uses.
+Nothing needs switching on in the phone, and nothing is installed on your
+computer.
+
+- **Your phone's VPN covers your computer too.** Websites see the same address as on your phone
+- **To your mobile carrier, the data is your phone's own**, not shared data
+- **See every app that goes online**, the websites each app visits and the data each app uses, live
+- **Block an app or a website** in two clicks, to save your phone's data
+- **Watch the speed and the data used**, test the speed, and get a warning when a session passes the amount you choose
+- **USB tethering and the hotspot work too.** Your computer can turn the phone's USB tethering on and off in one click
+- **Unplug the phone and your computer goes online the usual way**, then back through the phone when you plug the phone in again
+- **Press Stop and your computer's settings are back as before.** After a crash, opening the app again puts the settings back. If another program changed the proxy setting meanwhile, the app leaves the other program's setting alone and offers to put yours back
+
+On Windows, the app changes your computer's proxy setting for you. On a Mac
+or Linux computer, the tab shows the address to put in your browser's proxy
+setting. How it works:
+[doc/phone-internet.md](doc/phone-internet.md).
 
 ### Ubuntu, a whole Linux computer, running on your phone
 

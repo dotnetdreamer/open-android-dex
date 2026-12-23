@@ -2113,3 +2113,590 @@
       0 1px 4px rgba(0, 0, 0, 0.5);
   }
 }
+
+/* ── The Internet tab (src/features/tether, doc/phone-internet.md) ─────
+   This computer online through the phone. The picture at the top is the
+   way the bytes go: this computer, the phone, the internet, with a link
+   between each. Dots run along a link while data moves, toward this
+   computer for what arrives and away from it for what leaves, faster as
+   more moves. Below it the live numbers, the minute behind them, and the
+   apps that went online. */
+@layer components {
+  .net-flow {
+    display: grid;
+    grid-template-columns: auto minmax(40px, 1fr) auto minmax(40px, 1fr) auto;
+    align-items: start;
+    width: 100%;
+    max-width: 560px;
+    margin: 0 auto;
+    --down-d: 1.2s;
+    --up-d: 1.8s;
+  }
+  .net-node {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: 104px;
+    text-align: center;
+  }
+  .net-disc {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 58px;
+    height: 58px;
+    border-radius: 50%;
+    color: var(--ink-3);
+    background:
+      radial-gradient(circle at 50% 30%, rgba(255, 255, 255, 0.07), transparent 70%),
+      var(--bg-raised);
+    box-shadow:
+      inset 0 0 0 1px var(--line-2),
+      0 10px 24px -14px rgba(0, 0, 0, 0.8);
+    transition:
+      color 300ms ease,
+      box-shadow 400ms var(--ease-out),
+      background 400ms ease;
+  }
+  .net-node[data-lit] .net-disc {
+    color: var(--accent-ink);
+    background:
+      radial-gradient(circle at 50% 30%, color-mix(in srgb, var(--accent) 26%, transparent), transparent 72%),
+      var(--bg-raised);
+    box-shadow:
+      inset 0 0 0 1.5px var(--accent-line),
+      0 0 0 6px color-mix(in srgb, var(--accent) 7%, transparent),
+      0 12px 30px -12px color-mix(in srgb, var(--accent) 55%, transparent);
+  }
+  .net-flow[data-state="waiting"] .net-node[data-lit] .net-disc {
+    color: var(--warn);
+    background:
+      radial-gradient(circle at 50% 30%, rgba(245, 183, 79, 0.18), transparent 72%),
+      var(--bg-raised);
+    box-shadow:
+      inset 0 0 0 1.5px rgba(245, 183, 79, 0.45),
+      0 0 0 6px rgba(245, 183, 79, 0.06);
+  }
+  /* The node a starting step is working on: a ring that turns round it. */
+  .net-node[data-busy] .net-disc::after {
+    content: "";
+    position: absolute;
+    inset: -6px;
+    border-radius: 50%;
+    border: 1.5px solid transparent;
+    border-top-color: var(--accent);
+    border-right-color: color-mix(in srgb, var(--accent) 35%, transparent);
+    animation: spin 1s linear infinite;
+  }
+  .net-node-name {
+    margin-top: 9px;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--ink-1);
+  }
+  .net-node-sub {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 16px;
+    margin-top: 1px;
+    max-width: 100%;
+    overflow: hidden;
+    white-space: nowrap;
+    font-size: 11.5px;
+    color: var(--ink-3);
+  }
+  /* A small badge on a disc: the phone's battery, a VPN's lock. */
+  .net-badge {
+    position: absolute;
+    right: -6px;
+    bottom: -3px;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    height: 18px;
+    padding: 0 6px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 700;
+    color: var(--ink-1);
+    background: var(--bg-overlay);
+    box-shadow: inset 0 0 0 1px var(--line-2);
+  }
+  .net-badge.is-ok {
+    color: #9ff0c9;
+    box-shadow: inset 0 0 0 1px rgba(61, 220, 151, 0.35);
+  }
+
+  .net-link {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-width: 0;
+    padding-top: 22px;
+  }
+  .net-track {
+    position: relative;
+    width: 100%;
+    height: 14px;
+  }
+  .net-track::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 6px;
+    height: 2px;
+    border-radius: 2px;
+    background: repeating-linear-gradient(90deg, var(--line-2) 0 6px, transparent 6px 11px);
+  }
+  .net-flow[data-state="on"] .net-track::before {
+    background: linear-gradient(90deg, var(--accent-line), color-mix(in srgb, var(--accent) 22%, transparent));
+  }
+  .net-flow[data-state="waiting"] .net-track::before {
+    background: repeating-linear-gradient(90deg, rgba(245, 183, 79, 0.45) 0 6px, transparent 6px 11px);
+  }
+  /* On, with another program's proxy carrying this computer's apps: the phone
+     is there and online (its link to the internet as when on), and the way
+     from this computer to the phone is not the way the apps take. */
+  .net-flow[data-state="unused"] .net-link:nth-child(2) .net-track::before {
+    background: repeating-linear-gradient(90deg, rgba(245, 183, 79, 0.45) 0 6px, transparent 6px 11px);
+  }
+  .net-flow[data-state="unused"] .net-link:nth-child(4) .net-track::before {
+    background: linear-gradient(90deg, var(--accent-line), color-mix(in srgb, var(--accent) 22%, transparent));
+  }
+  /* The dots: what arrives runs toward this computer, on the upper lane;
+     what leaves runs away from it, on the lower one. */
+  .net-dots {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 5px;
+    opacity: 0;
+    background-repeat: repeat-x;
+    background-size: 16px 5px;
+    transition: opacity 400ms ease;
+  }
+  .net-dots.is-down {
+    top: 1px;
+    background-image: radial-gradient(circle at 2.5px 2.5px, var(--accent-ink) 1.7px, transparent 2.2px);
+    animation: net-flow-in var(--down-d) linear infinite;
+  }
+  .net-dots.is-up {
+    top: 8px;
+    background-image: radial-gradient(circle at 2.5px 2.5px, #4fe0c8 1.5px, transparent 2px);
+    animation: net-flow-out var(--up-d) linear infinite;
+  }
+  .net-flow[data-down] .net-dots.is-down,
+  .net-flow[data-up] .net-dots.is-up {
+    opacity: 1;
+  }
+  /* Starting: one pulse running the length of a link. */
+  .net-link[data-busy] .net-track::after {
+    content: "";
+    position: absolute;
+    top: 4px;
+    width: 26px;
+    height: 6px;
+    border-radius: 6px;
+    background: radial-gradient(closest-side, var(--accent-ink), transparent);
+    animation: net-pulse 1.1s var(--ease-out) infinite;
+  }
+  .net-link-name {
+    margin-top: 6px;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--ink-3);
+  }
+
+  /* Bars of signal, four, lit to the phone's level. */
+  .net-signal {
+    display: inline-flex;
+    align-items: flex-end;
+    gap: 1.5px;
+    height: 10px;
+  }
+  .net-signal > i {
+    width: 2.5px;
+    border-radius: 1px;
+    background: var(--ink-4);
+  }
+  .net-signal > i:nth-child(1) {
+    height: 30%;
+  }
+  .net-signal > i:nth-child(2) {
+    height: 52%;
+  }
+  .net-signal > i:nth-child(3) {
+    height: 76%;
+  }
+  .net-signal > i:nth-child(4) {
+    height: 100%;
+  }
+  .net-signal > i.on {
+    background: var(--ink-1);
+  }
+
+  /* The live numbers. */
+  .net-stats {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+  }
+  @media (max-width: 640px) {
+    .net-stats {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  .net-stat {
+    padding: 11px 13px 12px;
+    min-width: 0;
+  }
+  .net-stat-label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--ink-3);
+  }
+  .net-stat-value {
+    margin-top: 5px;
+    font-family: var(--font-display);
+    font-size: 22px;
+    line-height: 26px;
+    font-weight: 650;
+    letter-spacing: -0.02em;
+    font-variant-numeric: tabular-nums;
+    color: var(--ink-1);
+    white-space: nowrap;
+  }
+  .net-unit {
+    margin-left: 4px;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0;
+    color: var(--ink-3);
+  }
+  .net-meter {
+    height: 4px;
+    margin-top: 8px;
+    border-radius: 999px;
+    background: var(--surface-3);
+    overflow: hidden;
+  }
+  .net-meter {
+    display: block;
+  }
+  .net-meter > span {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: var(--accent);
+    transition: width 500ms var(--ease-out);
+  }
+  .net-meter.is-warn > span {
+    background: var(--warn);
+  }
+  .net-meter.is-bad > span {
+    background: var(--bad);
+  }
+
+  .net-chart {
+    position: relative;
+    height: 112px;
+  }
+  .net-chart svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+  }
+  .net-chart-down {
+    fill: none;
+    stroke: var(--accent-ink);
+    stroke-width: 1.8;
+    vector-effect: non-scaling-stroke;
+  }
+  .net-chart-up {
+    fill: none;
+    stroke: #4fe0c8;
+    stroke-width: 1.4;
+    opacity: 0.85;
+    vector-effect: non-scaling-stroke;
+  }
+  .net-chart-grid {
+    stroke: var(--line);
+    stroke-width: 1;
+    vector-effect: non-scaling-stroke;
+  }
+
+  /* The apps that went online through the phone. */
+  .net-app {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    padding: 10px 8px 10px 14px;
+    text-align: left;
+    transition: background 120ms ease;
+  }
+  .net-app:hover {
+    background: var(--surface-1);
+  }
+  .net-app:last-child {
+    border-bottom-left-radius: inherit;
+    border-bottom-right-radius: inherit;
+  }
+  .net-icon {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 34px;
+    border-radius: var(--r-sm);
+    font-size: 14px;
+    font-weight: 700;
+    color: #ffffff;
+    overflow: hidden;
+  }
+  .net-icon img {
+    width: 26px;
+    height: 26px;
+    object-fit: contain;
+  }
+  .net-icon.has-img {
+    background: var(--surface-2);
+    box-shadow: inset 0 0 0 1px var(--line);
+  }
+  .net-icon-lg {
+    width: 44px;
+    height: 44px;
+    border-radius: var(--r-md);
+    font-size: 18px;
+  }
+  .net-icon-lg img {
+    width: 34px;
+    height: 34px;
+  }
+  .net-share {
+    display: block;
+    height: 3px;
+    margin-top: 6px;
+    border-radius: 999px;
+    background: var(--surface-2);
+    overflow: hidden;
+  }
+  .net-share > span {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--accent) 55%, #4fe0c8));
+    transition: width 600ms var(--ease-out);
+  }
+  .net-app[data-blocked] .net-share > span {
+    background: var(--bad);
+  }
+  .net-spark {
+    display: block;
+    width: 64px;
+    height: 22px;
+    flex-shrink: 0;
+  }
+  .net-spark path {
+    fill: none;
+    stroke: var(--accent-ink);
+    stroke-width: 1.4;
+    vector-effect: non-scaling-stroke;
+  }
+  .pill-bad {
+    color: #ffb3b3;
+    background: rgba(255, 107, 107, 0.1);
+    box-shadow: inset 0 0 0 1px rgba(255, 107, 107, 0.25);
+  }
+
+  /* A page of its own over the tab: an app's websites, the blocked list. */
+  .net-sheet-scrim {
+    position: fixed;
+    inset: 38px 0 0 0;
+    z-index: 35;
+    display: flex;
+    justify-content: flex-end;
+    background: rgba(5, 7, 11, 0.55);
+    -webkit-backdrop-filter: blur(3px);
+    backdrop-filter: blur(3px);
+    animation: fade-in 180ms ease both;
+  }
+  .net-sheet {
+    display: flex;
+    flex-direction: column;
+    width: min(600px, 100%);
+    height: 100%;
+    background: var(--bg-raised);
+    box-shadow:
+      inset 1px 0 0 var(--line-2),
+      -24px 0 48px -24px rgba(0, 0, 0, 0.8);
+    animation: net-sheet-in 280ms var(--ease-out) both;
+  }
+  .net-sheet:focus-visible {
+    outline: none;
+  }
+  .net-sheet-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 14px 12px 10px;
+    box-shadow: 0 1px 0 var(--line);
+  }
+  .net-sheet-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 16px 18px 28px;
+  }
+  .net-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+  }
+  .net-table th {
+    padding: 6px 8px;
+    font-size: 11px;
+    font-weight: 600;
+    text-align: left;
+    color: var(--ink-3);
+    white-space: nowrap;
+  }
+  .net-table td {
+    padding: 7px 8px;
+    color: var(--ink-2);
+    white-space: nowrap;
+    box-shadow: 0 -1px 0 var(--line);
+  }
+  .net-table td.grow {
+    max-width: 0;
+    width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--ink-1);
+  }
+  .net-table .num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* The speed test's dial. */
+  .net-gauge {
+    position: relative;
+    width: 220px;
+    height: 150px;
+    margin: 4px auto 0;
+  }
+  .net-gauge svg {
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+  }
+  .net-gauge-track {
+    fill: none;
+    stroke: var(--surface-3);
+    stroke-width: 12;
+    stroke-linecap: round;
+  }
+  .net-gauge-fill {
+    fill: none;
+    stroke: url(#net-gauge-grad);
+    stroke-width: 12;
+    stroke-linecap: round;
+    transition: stroke-dashoffset 260ms var(--ease-out);
+  }
+  .net-gauge-read {
+    position: absolute;
+    inset: 44px 0 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  .net-gauge-value {
+    font-family: var(--font-display);
+    font-size: 38px;
+    line-height: 42px;
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    font-variant-numeric: tabular-nums;
+    color: var(--ink-1);
+  }
+}
+
+@keyframes net-flow-in {
+  from {
+    background-position-x: 0;
+  }
+  to {
+    background-position-x: -16px;
+  }
+}
+@keyframes net-flow-out {
+  from {
+    background-position-x: 0;
+  }
+  to {
+    background-position-x: 16px;
+  }
+}
+@keyframes net-pulse {
+  from {
+    left: -10%;
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  to {
+    left: 100%;
+    opacity: 0;
+  }
+}
+@keyframes net-sheet-in {
+  from {
+    transform: translateX(28px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .net-dots {
+    animation: none !important;
+  }
+}
+
+/* Five sections leave a narrow window no room for every label: the ones not
+   chosen keep their icon, and their name for a screen reader and a tooltip. */
+@media (max-width: 820px) {
+  .segmented-nav .segmented-item:not([aria-selected="true"]) .segmented-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .segmented-nav .segmented-item {
+    padding: 0 10px;
+  }
+}

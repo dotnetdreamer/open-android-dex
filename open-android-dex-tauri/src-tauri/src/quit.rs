@@ -43,11 +43,18 @@ pub struct Open {
     pub apps: Vec<String>,
     /// Linux desktops in windows of their own.
     pub linux_desktops: usize,
+    /// The Internet tab's sharing, while one is on or on its way: its way,
+    /// whose network, the phone's name and what the sharing is doing now. The
+    /// page makes the question's words of it (model.ts, `closeRow`), so the
+    /// question says which way this computer's apps go no more than the tab
+    /// does: not "the internet through" the phone while another program's
+    /// proxy carries the apps or the phone is away.
+    pub internet: Option<crate::tether::Sharing>,
 }
 
 impl Open {
     fn is_empty(&self) -> bool {
-        self.desktops.is_empty() && self.apps.is_empty() && self.linux_desktops == 0
+        self.desktops.is_empty() && self.apps.is_empty() && self.linux_desktops == 0 && self.internet.is_none()
     }
 
     /// For the log.
@@ -61,6 +68,9 @@ impl Open {
         }
         if self.linux_desktops > 0 {
             parts.push(format!("{} Linux desktop(s)", self.linux_desktops));
+        }
+        if let Some(sharing) = &self.internet {
+            parts.push(sharing.describe());
         }
         parts.join("; ")
     }
@@ -163,7 +173,7 @@ fn open_now(app: &AppHandle) -> Open {
         .keys()
         .filter(|label| label.starts_with("desktop-") || label.starts_with("pmos-"))
         .count();
-    Open { desktops, apps, linux_desktops }
+    Open { desktops, apps, linux_desktops, internet: crate::tether::sharing() }
 }
 
 /// Quit, with nothing holding the main window's close: also what a run a
@@ -194,6 +204,12 @@ pub fn app_close_answer(app: AppHandle, close: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tether::{Mode, Sharing, Whose};
+
+    /// The Internet tab's sharing through the Galaxy A13, doing `state`.
+    fn sharing(state: &'static str) -> Sharing {
+        Sharing { mode: Mode::Phone, whose: Whose::Phone, phone_name: "Galaxy A13".into(), state }
+    }
 
     #[test]
     fn nothing_open_is_nothing_to_ask_about() {
@@ -201,6 +217,10 @@ mod tests {
         assert!(!Open { desktops: vec!["R58T51N3G2X".into()], ..Default::default() }.is_empty());
         assert!(!Open { apps: vec!["Clock".into()], ..Default::default() }.is_empty());
         assert!(!Open { linux_desktops: 1, ..Default::default() }.is_empty());
+        // A sharing is asked about whatever the sharing is doing: quitting ends the sharing either way.
+        for state in ["starting", "on", "unused", "waiting"] {
+            assert!(!Open { internet: Some(sharing(state)), ..Default::default() }.is_empty(), "{state}");
+        }
     }
 
     #[test]
@@ -209,8 +229,28 @@ mod tests {
             desktops: vec!["R58T51N3G2X".into()],
             apps: vec!["Clock".into(), "Samsung Internet".into()],
             linux_desktops: 1,
+            internet: Some(sharing("on")),
         };
-        assert_eq!(open.describe(), "DeX on R58T51N3G2X; 2 app window(s): Clock, Samsung Internet; 1 Linux desktop(s)");
+        assert_eq!(
+            open.describe(),
+            "DeX on R58T51N3G2X; 2 app window(s): Clock, Samsung Internet; 1 Linux desktop(s); the internet through Galaxy A13 (on)"
+        );
+        // What the sharing is doing is in the log too, and a network no phone was asked about is not called a phone's.
+        assert_eq!(Open { internet: Some(sharing("unused")), ..Default::default() }.describe(), "the internet through Galaxy A13 (unused)");
+        let over_wifi = Sharing { mode: Mode::Hotspot, whose: Whose::Unchecked, phone_name: "Galaxy A13".into(), state: "waiting" };
+        assert_eq!(Open { internet: Some(over_wifi), ..Default::default() }.describe(), "the internet over the Wi-Fi network (waiting)");
+    }
+
+    /// What the page gets of the sharing, in the page's own spelling: the
+    /// question's words are made there (model.ts, `closeRow`).
+    #[test]
+    fn the_page_is_told_the_sharings_way_and_what_the_sharing_is_doing() {
+        let open = Open { internet: Some(sharing("unused")), ..Default::default() };
+        assert_eq!(
+            serde_json::to_value(&open).unwrap()["internet"],
+            serde_json::json!({ "mode": "phone", "whose": "phone", "phoneName": "Galaxy A13", "state": "unused" })
+        );
+        assert_eq!(serde_json::to_value(Open::default()).unwrap()["internet"], serde_json::Value::Null);
     }
 
     /// A question the page never showed quits; one it showed waits for the answer.
