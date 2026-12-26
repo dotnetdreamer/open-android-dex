@@ -115,6 +115,8 @@ impl Proxy {
     /// Listens on 127.0.0.1, on `port` or, when another program has it, the
     /// first free one after it.
     pub fn start(port: u16, route: Route, watch: Arc<Watch>, rules: Arc<Rules>) -> Result<Proxy, String> {
+        #[cfg(target_os = "macos")]
+        more_open_files();
         let mut last = String::new();
         let mut bound = None;
         for p in port..port.saturating_add(40) {
@@ -184,6 +186,28 @@ impl Proxy {
 impl Drop for Proxy {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+/// A Mac lets a program that is opened from the Dock have 256 files open,
+/// sockets among them, and a connection carried here takes eight. One busy
+/// browser uses that up. After that connections end with nothing in them, and
+/// nothing else in the app can open anything either. A program may ask for
+/// more by itself, and 10240 is the most that every macOS gives. Windows has
+/// no such limit, and Linux begins at four times as many.
+#[cfg(target_os = "macos")]
+fn more_open_files() {
+    const WANTED: libc::rlim_t = 10_240;
+    let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: `limit` is alive for both calls, which read and write nothing else.
+    unsafe {
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) != 0 || limit.rlim_cur >= WANTED {
+            return;
+        }
+        limit.rlim_cur = WANTED.min(limit.rlim_max);
+        if libc::setrlimit(libc::RLIMIT_NOFILE, &limit) != 0 {
+            log::warn!("internet: no more open files than before: {}", std::io::Error::last_os_error());
+        }
     }
 }
 
@@ -479,9 +503,28 @@ fn wait_readable(s: &TcpStream, wait: Duration) -> std::io::Result<bool> {
     }
 }
 
+/// On a Mac the same wait (`poll`). The look below is not for there: it sets
+/// a time limit first, and macOS sets nothing any more on a connection whose
+/// two ways have both ended, though bytes may still lie on it unread. An app
+/// that had closed its own way first lost the end of the answer to that.
+#[cfg(target_os = "macos")]
+fn wait_readable(s: &TcpStream, wait: Duration) -> std::io::Result<bool> {
+    use std::os::fd::AsRawFd;
+    let mut fd = libc::pollfd { fd: s.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+    // SAFETY: one entry, alive for the call.
+    match unsafe { libc::poll(&mut fd, 1, wait.as_millis().min(i32::MAX as u128) as i32) } {
+        0 => Ok(false),
+        -1 => match std::io::Error::last_os_error() {
+            e if e.kind() == std::io::ErrorKind::Interrupted => Ok(false),
+            e => Err(e),
+        },
+        _ => Ok(true),
+    }
+}
+
 /// Elsewhere a look at the socket with a time limit does the same: a look
 /// takes nothing off the socket either, and its time limit is the system's own.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn wait_readable(s: &TcpStream, wait: Duration) -> std::io::Result<bool> {
     s.set_read_timeout(Some(wait))?;
     match s.peek(&mut [0u8; 1]) {
@@ -989,11 +1032,12 @@ mod tests {
         let rules = Arc::new(Rules::load(None));
         let mut proxy = Proxy::start(47930, Route::Direct { bind: None, ttl: None }, watch.clone(), rules).unwrap();
         let mut c = TcpStream::connect(("127.0.0.1", proxy.port())).unwrap();
+        // Set now: macOS sets nothing any more on a connection that has ended.
+        c.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
         // Accepted, its thread waiting for the request.
         thread::sleep(Duration::from_millis(150));
         proxy.stop();
         c.write_all(format!("CONNECT 127.0.0.1:{site_port} HTTP/1.1\r\n\r\n").as_bytes()).unwrap();
-        c.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
         let mut got = Vec::new();
         let _ = c.read_to_end(&mut got);
         assert!(!got.starts_with(b"HTTP/1.1 200"), "no tunnel after the stop: {:?}", String::from_utf8_lossy(&got));
@@ -1289,6 +1333,34 @@ mod tests {
         assert!(got.is_empty(), "the website received {:?} after the stop", String::from_utf8_lossy(&got));
         assert_eq!(until_none_are_open(&shared), 0);
         drop(app);
+    }
+
+    /// An app that has said all it had closes its own way, as `nc` does, and
+    /// the website answers after that and ends. The answer arrives whole, also
+    /// where much of it lies unread as the website's end comes.
+    #[test]
+    fn an_answer_after_the_app_has_closed_its_own_way_arrives_whole() {
+        const ANSWER: usize = 3_000_000;
+        let site = TcpListener::bind("127.0.0.1:0").unwrap();
+        let site_port = site.local_addr().unwrap().port();
+        thread::spawn(move || {
+            while let Ok((mut s, _)) = site.accept() {
+                let _ = s.read_to_end(&mut Vec::new());
+                let _ = s.write_all(&vec![7u8; ANSWER]);
+            }
+        });
+        let rules = Arc::new(Rules::load(None));
+        let mut proxy = Proxy::start(48050, Route::Direct { bind: None, ttl: None }, Arc::new(Watch::default()), rules).unwrap();
+        for _ in 0..10 {
+            let mut c = TcpStream::connect(("127.0.0.1", proxy.port())).unwrap();
+            c.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            c.write_all(format!("CONNECT 127.0.0.1:{site_port} HTTP/1.1\r\n\r\na question").as_bytes()).unwrap();
+            c.shutdown(Shutdown::Write).unwrap();
+            let mut got = Vec::new();
+            c.read_to_end(&mut got).unwrap();
+            assert_eq!(got.len(), "HTTP/1.1 200 Connection established\r\n\r\n".len() + ANSWER);
+        }
+        proxy.stop();
     }
 
     /// Bytes that reach the relay at the very moment one of its waits ends
