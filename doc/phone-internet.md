@@ -795,10 +795,14 @@ connection that is to end is ended in two ways at once:
 - Each way of a connection waits for bytes a second at a time (`LOOK`) and
   looks whether its connection is to end (`Flow::let_go`).
 
-The wait is a wait for something to read (`wait_readable`: `WSAPoll`), not a
-read with a time limit: Windows says of a read that ran into its time limit
-that the socket is in no known state after and may have lost data. A wait
-takes nothing off the socket.
+The wait is a wait for something to read (`wait_readable`: `WSAPoll`, on a Mac
+`poll`), not a read with a time limit: Windows says of a read that ran into its
+time limit that the socket is in no known state after and may have lost data. A
+wait takes nothing off the socket. With Linux it is a look at the socket with a
+time limit. On a Mac that lost the end of an answer: macOS sets nothing any more,
+and so no time limit, on a connection whose two ways have both ended, though bytes
+still lie on it. An app that had closed its own way first got 2,967,560 bytes of
+3,000,000.
 
 - A block, and Stop, end a connection at once, whatever the app and the
   website at its two ends do. Before, four connections a WebView opened in
@@ -835,6 +839,14 @@ goodbye there before the relay has finished connecting. The socket library's
 wait for the connection calls that a failure with no error behind it; the
 relay then looks whether the socket has its other end, and goes on (`direct`).
 Before, such an answer could be lost to a 502.
+
+A connection carried here takes eight of the files a program may have open, as
+its sockets are held by both threads and by the lists that end it. macOS lets a
+program that is opened from the Dock have 256, and one busy browser uses that up:
+connections then ended with nothing in them, and the rest of the app could open
+nothing either. So on a Mac the relay asks for 10240 as it starts
+(`more_open_files`), which a program may do by itself. It was found on a Mac by the
+test with 40 connections at once ("Tests"), which failed there every time.
 
 A plain http request is passed on with `Connection: close`, also one that
 asks to upgrade (a WebSocket) or signs in with NTLM: those do not work over
@@ -2126,7 +2138,8 @@ phone to go and come back. A start pressed by hand goes ahead as ever.
   - how a connection ends: the app never lets go after the website is done,
     neither end lets go after a block, a connection arrives as the sharing
     stops, a connection that has said nothing when the sharing stops, an app
-    or a website that has stopped reading at a block and at Stop;
+    or a website that has stopped reading at a block and at Stop, an answer that
+    comes after the app has closed its own way;
   - a block, and the stop, while a connection is still being opened, with
     real sockets and a real slow connection (nobody listens on the website's
     port at first, and Windows tries a refused connection again after half a
