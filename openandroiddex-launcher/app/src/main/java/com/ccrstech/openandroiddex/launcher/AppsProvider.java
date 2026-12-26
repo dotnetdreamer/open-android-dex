@@ -67,20 +67,24 @@ import java.util.concurrent.TimeUnit;
  *     controller up now: a window's menu on the computer asked. {@code gamepad.close} —
  *     no longer offered: the controller and its notification down; {@code desktop} as
  *     for {@code pad.close}.</li>
- * <li>{@code drag.watch} {@code {display}} — hear the drags on an app window's
- *     display, and take the one the app server drops on its corner
- *     ({@link PcDrags}); {@code drag.unwatch} {@code {display}} — its window
- *     closed. {@code drag.events} {@code {wait}} — what those drags did since
- *     the last call (started, dropped here, ended), waiting up to {@code wait}
- *     ms for something to, as {@code linux.events} does, and the displays it
- *     has a window on ({@code watching}).</li>
+ * <li>{@code drag.watch} {@code {display, x?, y?, by?}} — hear the drags on a
+ *     window's display, and take the one the app server drops on its corner,
+ *     or on the pixel at that point ({@link PcDrags}); {@code by} is the server,
+ *     as there may be two. {@code drag.unwatch} {@code {display, by?}} — its
+ *     window closed. {@code drag.events} {@code {wait, displays?, by?, after?}}
+ *     — what the drags on those displays, or on all, did after the event
+ *     numbered so (started, dropped here, ended), waiting up to {@code wait} ms
+ *     for something to, as {@code linux.events} does; the number to say next
+ *     time ({@code n}, which {@code drag.watch} says to begin with); and the
+ *     displays it has a window on ({@code watching}). {@code drag.caps} — what
+ *     of this the launcher can do that one before it could not.</li>
  * <li>{@code drop.arm} {@code {display, batch, files: [{i, name}], pixel?}} —
  *     files a computer dropped on that display's app, staged here (below): the
  *     next press on the display's corner starts a drag of them, which the app
  *     server carries to where the computer's pointer let go. It lands on an
  *     overlay put up for it where this app may draw over others, else (or
- *     with {@code pixel}) on the drag pixel; {@code on} says which
- *     ({@link PcDrags#arm}). {@code drop.disarm} {@code {display}} — no press
+ *     with {@code pixel}) on the drag pixel; {@code on} says which, {@code at}
+ *     where the press goes ({@link PcDrags#arm}). {@code drop.disarm} {@code {display}} — no press
  *     came. {@code drop.opened} {@code {batch, files, wait}} — the app took
  *     them: which it has opened ({@code opened}, each one's {@code i}),
  *     waiting up to {@code wait} ms for all of them. {@code drop.forget}
@@ -291,14 +295,16 @@ public class AppsProvider extends ContentProvider {
                 case "drag.watch": {
                     int display = in.optInt("display", -1);
                     String[] refused = new String[1];
-                    onMain(() -> refused[0] = PcDrags.get(ctx).watch(display));
+                    // Asked before there is anything to hear: nothing of it is missed.
+                    out.put("n", PcDrags.get(ctx).last());
+                    onMain(() -> refused[0] = PcDrags.get(ctx).watch(display, in.optInt("x"), in.optInt("y"), in.optString("by")));
                     out.put("ok", refused[0] == null);
                     if (refused[0] != null) out.put("message", refused[0]);
                     break;
                 }
                 case "drag.unwatch": {
                     int display = in.optInt("display", -1);
-                    onMain(() -> PcDrags.get(ctx).unwatch(display));
+                    onMain(() -> PcDrags.get(ctx).unwatch(display, in.optString("by")));
                     // A desktop keeps the overlay app-op the server may give back with its last window.
                     out.put("ok", true).put("desktop", LauncherActivity.desktopShell() != null);
                     break;
@@ -307,13 +313,20 @@ public class AppsProvider extends ContentProvider {
                     // Asked first on Android 17, where a launcher from before this
                     // puts a presentation on the window's display and its app is
                     // never shown: this one puts an overlay there, or nothing.
-                    out.put("ok", true).put("overlayFrom", PcDrags.OVERLAY_ONLY_FROM);
+                    // And before the phone's own screen is watched, whose corner is
+                    // no place for the pixel: this launcher puts it where it is told.
+                    out.put("ok", true).put("overlayFrom", PcDrags.OVERLAY_ONLY_FROM).put("anywhere", true);
                     break;
                 }
                 case "drag.events": {
                     long wait = Math.max(0, Math.min(EVENTS_WAIT_MAX_MS, in.optLong("wait", 10_000)));
                     PcDrags drags = PcDrags.get(ctx);
-                    out.put("events", drags.takeEvents(wait)).put("watching", drags.watching());
+                    JSONArray asked = in.optJSONArray("displays");
+                    java.util.Set<Integer> displays = asked == null ? null : new java.util.HashSet<>();
+                    for (int i = 0; asked != null && i < asked.length(); i++) displays.add(asked.optInt(i, -1));
+                    JSONArray heard = new JSONArray();
+                    out.put("n", drags.events(in.optString("by"), displays, in.optLong("after", -1), wait, heard));
+                    out.put("events", heard).put("watching", drags.watching());
                     break;
                 }
                 case "drop.arm": {
@@ -328,8 +341,13 @@ public class AppsProvider extends ContentProvider {
                     // A new window takes no touch before it has drawn: the answer waits for that.
                     if ("overlay".equals(on[0])) PcDrags.get(ctx).sourceDrawn(display, 1000);
                     out.put("ok", on[0] != null);
-                    if (on[0] != null) out.put("on", on[0]);
-                    else out.put("message", why[0]);
+                    if (on[0] != null) {
+                        JSONArray[] at = new JSONArray[1];
+                        onMain(() -> at[0] = PcDrags.get(ctx).armedAt(display));
+                        out.put("on", on[0]).put("at", at[0]);
+                    } else {
+                        out.put("message", why[0]);
+                    }
                     break;
                 }
                 case "drop.disarm": {

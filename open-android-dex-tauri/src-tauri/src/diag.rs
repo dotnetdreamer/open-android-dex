@@ -196,8 +196,8 @@ pub fn log_startup(app: &AppHandle) {
 /// as this platform ships it. A release built with a skipped step is missing
 /// one of these, and the symptom shows up minutes later as "the desktop is
 /// empty".
-fn bundled_payloads() -> [String; 5] {
-    [
+fn bundled_payloads() -> Vec<String> {
+    vec![
         adb::exe_name("adb"),
         adb::exe_name("scrcpy"),
         // Not a host binary — the dex scrcpy pushes to the phone. Same name
@@ -205,6 +205,10 @@ fn bundled_payloads() -> [String; 5] {
         "scrcpy-server".to_string(),
         "openandroiddex-launcher.apk".to_string(),
         "openandroiddex-wmd.dex".to_string(),
+        // Without it, closing the window ends everything as it always did, and
+        // there are no Files buttons (tray.rs). A Mac has it in another place.
+        #[cfg(windows)]
+        crate::tray::PROGRAM.to_string(),
     ]
 }
 

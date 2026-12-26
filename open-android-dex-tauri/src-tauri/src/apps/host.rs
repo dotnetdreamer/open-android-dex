@@ -4,13 +4,17 @@
 //! One server per phone, started once — the window daemon's dex under
 //! `app_process` as the shell, `AppServer` — and told to stop when this app
 //! is done with it, every app on its displays going back to the phone. The
-//! adb shell that started it closing is not that: the cable may have been
+//! shell that started it closing is not that: the cable may have been
 //! pulled with Wi-Fi still there, and the server waits for this computer to
 //! come back another way — its control connection made again over Wi-Fi
 //! ([`ensure`] adopts it), its windows taken back by their keys (link.rs). It
 //! is started as soon as the Apps page is looked at, so the JVM it is (over a
 //! second to start on a Galaxy A13) is up before anyone clicks; opening an app
 //! after that costs a display, a launch and an encoder.
+//!
+//! The small program that shows a phone's own screen has a server of its own
+//! beside this app's, by the same code ([`Program`] is whichever of the two
+//! this runs in): each knows only the windows it opened.
 //!
 //! The control connection carries the list of apps, their icons, the
 //! clipboard, where the phone's sound plays, the phone's clock, and its
@@ -25,7 +29,6 @@
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
-use std::process::{Child, ChildStdin, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -34,14 +37,18 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+use super::around::Program;
 use super::sound::{self, Output, PhoneSound};
 use super::{adbsock, wire};
-use crate::adb;
 
 /// Where the dex runs from on the phone: a name of its own, never the window
-/// daemon's `wmd.dex`, which a running daemon has open; and replaced by a
-/// rename, so a server still running keeps the copy it started with.
-const PHONE_DEX: &str = "/data/local/tmp/oadx-apps.dex";
+/// daemon's `wmd.dex`, which a running daemon has open; and with what is in it
+/// for a last name ([`phone_dex`]), so that one glance says whether the phone
+/// has this build's already, and a server still running keeps the copy it
+/// started with.
+const PHONE_DEX: &str = "/data/local/tmp/oadx-apps";
+/// What the phone says when it does not have it yet.
+const NO_DEX: &str = "oadx: not here yet";
 /// What the server gets to come up: its JVM, cold, on a slow phone.
 const READY_TIMEOUT: Duration = Duration::from_secs(12);
 /// A request on the control connection that gets no answer in this long has none coming.
@@ -84,9 +91,8 @@ pub struct Server {
     pub phone: String,
     /// Every adb serial this computer has reached it by: what [`running`] finds it by.
     ways: Mutex<HashSet<String>>,
-    child: Mutex<Option<Child>>,
-    /// Its adb shell's stdin: "stop" on it is this computer done with the server.
-    stdin: Mutex<Option<ChildStdin>>,
+    /// The shell it runs in: "stop" said there is this computer done with the server.
+    shell: Mutex<Option<TcpStream>>,
     control: Mutex<TcpStream>,
     answers: Mutex<Receiver<Answer>>,
     /// What a control connection made again hands the answers it reads to.
@@ -157,7 +163,7 @@ impl Server {
 
     /// The control connection made again, over `serial`: the server outlived
     /// the way its last one took (the cable pulled) and waits for this computer.
-    fn reconnect_control(&self, app: &tauri::AppHandle, serial: &str) -> Result<(), String> {
+    fn reconnect_control(&self, program: &Program, serial: &str) -> Result<(), String> {
         let mut control = adbsock::connect(serial, &self.socket)?;
         control
             .write_all(&wire::json(&json!({"t": "control"})))
@@ -175,9 +181,10 @@ impl Server {
             self.control_gen.fetch_add(1, Ordering::SeqCst) + 1
         };
         self.reached_by(serial);
+        self.forget_clipboard();
         self.alive.store(true, Ordering::SeqCst);
         spawn_control_reader(
-            app.clone(),
+            program.clone(),
             serial.to_string(),
             self.phone.clone(),
             reader,
@@ -290,11 +297,17 @@ impl Server {
             }
             *last = text.to_string();
         }
-        self.send(&json!({"t": "clip", "text": text})).is_ok()
+        let went = self.send(&json!({"t": "clip", "text": text})).is_ok();
+        if !went {
+            self.forget_clipboard();
+        }
+        went
     }
 
-    /// This computer's clipboard no longer holds what was last handed over
-    /// either way: whatever either side copies next is new.
+    /// What was last handed over either way counts no more: this computer's
+    /// clipboard no longer holds it, so whatever either side copies next is
+    /// new. Or a connection to the phone was made again: what the last one was
+    /// given may never have arrived. The phone ignores a text it has.
     pub fn forget_clipboard(&self) {
         self.clip_last.lock().unwrap().clear();
     }
@@ -456,25 +469,16 @@ impl Server {
     }
 
     fn stop(&self) {
-        // Said both ways it may still be heard: its stdin, and the control
+        // Said both ways it may still be heard: its shell, and the control
         // connection — which is the one left after the cable that started it went.
         let _ = self.send(&json!({"t": "stop"}));
         self.alive.store(false, Ordering::SeqCst);
-        if let Some(mut stdin) = self.stdin.lock().unwrap().take() {
-            let _ = stdin.write_all(b"stop\n");
-            let _ = stdin.flush();
-        }
-        if let Some(mut c) = self.child.lock().unwrap().take() {
+        if let Some(mut shell) = self.shell.lock().unwrap().take() {
+            let _ = shell.write_all(b"stop\n");
+            // What it says as it ends is still heard; a shell that does not end is hung up on.
             thread::spawn(move || {
-                let until = Instant::now() + Duration::from_secs(2);
-                while Instant::now() < until {
-                    if let Ok(Some(_)) = c.try_wait() {
-                        return;
-                    }
-                    thread::sleep(Duration::from_millis(50));
-                }
-                let _ = c.kill();
-                let _ = c.wait();
+                thread::sleep(Duration::from_secs(2));
+                let _ = shell.shutdown(std::net::Shutdown::Both);
             });
         }
         let _ = self.control.lock().unwrap().shutdown(std::net::Shutdown::Both);
@@ -510,33 +514,45 @@ static STOPPED: AtomicBool = AtomicBool::new(false);
 /// `phone`'s server, reached over `serial`: the one running — adopted over
 /// `serial` if it lost its control connection with the way that took (the
 /// cable pulled) — else one started now, and warmed up for the windows to come.
-pub fn ensure(app: &tauri::AppHandle, serial: &str, phone: &str) -> Result<Arc<Server>, String> {
-    ensure_with(app, serial, phone, true, true)
+pub fn ensure(program: impl Into<Program>, serial: &str, phone: &str) -> Result<Arc<Server>, String> {
+    ensure_with(program.into(), serial, phone, true, true)
 }
 
 /// [`ensure`] for a window that is waiting now: a server started for it
 /// skips the warm-up, since the window pays for that itself.
-pub fn ensure_for_window(app: &tauri::AppHandle, serial: &str, phone: &str) -> Result<Arc<Server>, String> {
-    ensure_with(app, serial, phone, false, true)
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+pub fn ensure_for_window(program: impl Into<Program>, serial: &str, phone: &str) -> Result<Arc<Server>, String> {
+    ensure_with(program.into(), serial, phone, false, true)
 }
 
 /// [`ensure`] for the phone's notifications alone: no warm-up, which on a slow
 /// phone would sit beside a desktop that may be starting; the Apps page asks
 /// for it when it is looked at ([`Server::warm`]).
-pub fn ensure_quietly(app: &tauri::AppHandle, serial: &str, phone: &str) -> Result<Arc<Server>, String> {
-    ensure_with(app, serial, phone, false, false)
+pub fn ensure_quietly(program: impl Into<Program>, serial: &str, phone: &str) -> Result<Arc<Server>, String> {
+    ensure_with(program.into(), serial, phone, false, false)
 }
 
-fn ensure_with(app: &tauri::AppHandle, serial: &str, phone: &str, warm: bool, for_apps: bool) -> Result<Arc<Server>, String> {
-    let s = reach_or_start(app, serial, phone, warm)?;
+/// [`ensure_for_window`] for a window that is made while the server still
+/// starts: it already has `socket`, and waits there (`adbsock::expect`).
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+pub fn start_at(program: &Program, serial: &str, phone: &str, socket: String) -> Result<Arc<Server>, String> {
+    let _one = starting().lock().unwrap();
+    let s = Arc::new(start(program, serial, phone, socket, Start::Screen)?);
+    s.for_apps.store(true, Ordering::SeqCst);
+    servers().lock().unwrap().insert(phone.to_string(), s.clone());
+    Ok(s)
+}
+
+fn ensure_with(program: Program, serial: &str, phone: &str, warm: bool, for_apps: bool) -> Result<Arc<Server>, String> {
+    let s = reach_or_start(&program, serial, phone, warm)?;
     if for_apps {
         s.for_apps.store(true, Ordering::SeqCst);
     }
     Ok(s)
 }
 
-fn reach_or_start(app: &tauri::AppHandle, serial: &str, phone: &str, warm: bool) -> Result<Arc<Server>, String> {
-    if let Some(s) = adopt(app, serial, phone) {
+fn reach_or_start(program: &Program, serial: &str, phone: &str, warm: bool) -> Result<Arc<Server>, String> {
+    if let Some(s) = adopt(program, serial, phone) {
         return Ok(s);
     }
     let _one = starting().lock().unwrap();
@@ -548,7 +564,7 @@ fn reach_or_start(app: &tauri::AppHandle, serial: &str, phone: &str, warm: bool)
     if STOPPED.load(Ordering::SeqCst) {
         return Err("Open Android DeX is closing.".into());
     }
-    let s = Arc::new(start(app, serial, phone, warm)?);
+    let s = Arc::new(start(program, serial, phone, new_socket(), if warm { Start::Warm } else { Start::Plain })?);
     {
         // Kept — unless every server was stopped while this one started.
         let mut servers = servers().lock().unwrap();
@@ -565,24 +581,51 @@ fn reach_or_start(app: &tauri::AppHandle, serial: &str, phone: &str, warm: bool)
 /// only without its control connection since the way that took went (the
 /// cable pulled) — the same server, which keeps every window it has. Never
 /// one started anew.
-pub fn adopt(app: &tauri::AppHandle, serial: &str, phone: &str) -> Option<Arc<Server>> {
+pub fn adopt(program: impl Into<Program>, serial: &str, phone: &str) -> Option<Arc<Server>> {
+    let program = program.into();
     let _one = starting().lock().unwrap();
     let s = servers().lock().unwrap().get(phone).cloned()?;
     if s.alive() {
         s.reached_by(serial);
         return Some(s);
     }
-    match s.reconnect_control(app, serial) {
+    match s.reconnect_control(&program, serial) {
         Ok(()) => {
             log::info!("apps [{serial}] the phone's app server is reached this way now");
-            // A new connection, which the phone's notifications are asked for on, now.
-            crate::notifications::look_again();
+            program.reached_again();
             Some(s)
         }
-        Err(e) => {
+        // Only a phone that is there can say so: one that went again meanwhile has it still, and the windows in it.
+        Err(e) if adbsock::is_there(serial) => {
             log::info!("apps [{serial}] the phone's app server has gone ({e})");
             servers().lock().unwrap().remove(phone);
             None
+        }
+        Err(e) => {
+            log::info!("apps [{serial}] the phone's app server is not reached ({e})");
+            None
+        }
+    }
+}
+
+/// `phone`'s server spoken to over `serial` from now on, as the one window it
+/// has came to be. The connection there was may be one that went without a
+/// word, as Wi-Fi does, and what is said on such a one is lost. False: it is
+/// not reached.
+#[cfg(any(windows, target_os = "macos"))]
+pub fn along(program: impl Into<Program>, serial: &str, phone: &str) -> bool {
+    let program = program.into();
+    let _one = starting().lock().unwrap();
+    let Some(s) = servers().lock().unwrap().get(phone).cloned() else { return false };
+    match s.reconnect_control(&program, serial) {
+        Ok(()) => {
+            log::info!("apps [{serial}] the phone's app server is spoken to this way now");
+            program.reached_again();
+            true
+        }
+        Err(e) => {
+            log::info!("apps [{serial}] the phone's app server is not reached ({e})");
+            false
         }
     }
 }
@@ -666,101 +709,130 @@ pub fn stop_all() {
     }
 }
 
-fn random_name() -> String {
+/// A socket's name on the phone that nobody there can guess.
+pub fn new_socket() -> String {
     let mut b = [0u8; 8];
     crate::wireless::fill_random(&mut b);
-    b.iter().map(|x| format!("{x:02x}")).collect()
+    format!("openandroiddex-apps-{}", hex(&b))
 }
 
-fn start(app: &tauri::AppHandle, serial: &str, phone: &str, warm: bool) -> Result<Server, String> {
-    let t0 = Instant::now();
-    let dex = adb::bin_dir(app)?.join("openandroiddex-wmd.dex");
-    if !dex.exists() {
-        return Err("This build is missing the part of the app that runs on the phone (openandroiddex-wmd.dex).".into());
-    }
-    let tmp = format!("{PHONE_DEX}.new");
-    adb::run_adb(app, &["-s", serial, "push", &dex.to_string_lossy(), &tmp])?;
-    adb::run_adb(app, &["-s", serial, "shell", &format!("mv -f {tmp} {PHONE_DEX}")])?;
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|x| format!("{x:02x}")).collect()
+}
 
-    let socket = format!("openandroiddex-apps-{}", random_name());
-    let mut cmd = adb::adb_command(app);
-    // SIGHUP ignored: when the link drops (the cable pulled, adbd restarting)
-    // adbd hangs the server up, which would end it on the spot and leave its
-    // apps on top of the phone's screen. Ignoring it, the server sees its
-    // stdin close instead, and waits for this computer to come back another
-    // way; only if it does not are the apps handed back behind what the phone
-    // shows.
-    cmd.args([
-        "-s",
+/// Where a dex with `data` in it is on the phone.
+fn phone_dex(data: &[u8]) -> String {
+    use sha2::Digest;
+    format!("{PHONE_DEX}-{}.dex", hex(&sha2::Sha256::digest(data)[..8]))
+}
+
+/// The phone's half of this build brought to the phone, in place of any other
+/// build's: under another name first, so that a file by this name is whole.
+/// One that was cut short on its way lies there by that other name. It goes
+/// too, if it is no new one: another program may be bringing it just now.
+fn bring(serial: &str, data: &[u8], to: &str) -> Result<(), String> {
+    let new = format!("{to}.{}.new", std::process::id());
+    adbsock::push(serial, &new, data)?;
+    let done = adbsock::run(
         serial,
-        "shell",
         &format!(
-            "trap '' HUP; CLASSPATH={PHONE_DEX} exec app_process / com.ccrstech.openandroiddex.wmd.AppServer {socket}{}",
-            if warm { "" } else { " --no-warm-up" }
+            "mv -f {new} {to} && for f in {PHONE_DEX}.dex {PHONE_DEX}-*.dex; do [ \"$f\" = {to} ] || rm -f \"$f\"; done; \
+             for f in {PHONE_DEX}-*.new; do [ -f \"$f\" ] && [ $(($(date +%s) - $(stat -c %Z \"$f\"))) -gt 600 ] && rm -f \"$f\"; done; \
+             [ -f {to} ] && echo done"
         ),
-    ])
-    .stdin(Stdio::piped())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped());
-    let mut child = cmd.spawn().map_err(|e| format!("failed to run adb: {e}"))?;
-    adb::end_with_this_app(&child);
-    let stdin = child.stdin.take();
-    let alive = Arc::new(AtomicBool::new(true));
-
-    let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
-    if let Some(out) = child.stdout.take() {
-        let (serial, alive) = (serial.to_string(), alive.clone());
-        thread::Builder::new()
-            .name("apps-server-out".into())
-            .spawn(move || {
-                let mut ready = Some(ready_tx);
-                for line in BufReader::new(out).lines() {
-                    let Ok(line) = line else { break };
-                    let line = line.trim_end();
-                    if line.is_empty() {
-                        continue;
-                    }
-                    log::info!("apps [{serial}] {line}");
-                    if line.contains("apps ready on") {
-                        if let Some(tx) = ready.take() {
-                            let _ = tx.send(Ok(()));
-                        }
-                    } else if line.starts_with("ERROR") {
-                        if let Some(tx) = ready.take() {
-                            let _ = tx.send(Err(line.trim_start_matches("ERROR:").trim().to_string()));
-                        }
-                    }
-                }
-                // The way this shell took has gone — the server's own end, or only the
-                // cable's: its control connection says which.
-                log::info!("apps [{serial}] the adb shell that started the phone's app server has ended");
-                if let Some(tx) = ready.take() {
-                    alive.store(false, Ordering::SeqCst);
-                    let _ = tx.send(Err("the phone's app server ended before it was ready".into()));
-                }
-            })
-            .map_err(|e| e.to_string())?;
+        ANSWER_TIMEOUT,
+    )?;
+    if done.trim() == "done" {
+        Ok(())
+    } else {
+        Err(format!("the phone did not keep its half of the app: {}", done.trim()))
     }
-    if let Some(err) = child.stderr.take() {
-        let serial = serial.to_string();
-        thread::spawn(move || {
-            for line in BufReader::new(err).lines().map_while(Result::ok) {
-                if !line.trim().is_empty() {
-                    log::warn!("apps [{serial}] {}", line.trim_end());
-                }
+}
+
+/// What a server is started for, and so what it makes before anyone asks for it.
+#[derive(Clone, Copy)]
+enum Start {
+    /// For the windows to come: all that the first of them would wait for.
+    Warm,
+    /// For one that is waiting already and makes its own, or for the phone's notifications alone.
+    Plain,
+    /// For a window of the phone's own screen: its encoder, while the rest of the server starts.
+    Screen,
+}
+
+/// The server started on the phone, in a shell of its own.
+///
+/// SIGHUP ignored: when the link drops (the cable pulled, adbd restarting)
+/// adbd hangs the server up, which would end it on the spot and leave its
+/// apps on top of the phone's screen. Ignoring it, the server sees its stdin
+/// close instead, and waits for this computer to come back another way; only
+/// if it does not are the apps handed back behind what the phone shows.
+fn launch(serial: &str, dex: &str, socket: &str, how: Start) -> Result<TcpStream, String> {
+    adbsock::open(
+        serial,
+        &format!(
+            "exec:[ -f {dex} ] || {{ echo '{NO_DEX}'; exit; }}; trap '' HUP; \
+             CLASSPATH={dex} exec app_process / com.ccrstech.openandroiddex.wmd.AppServer {socket}{}",
+            match how {
+                Start::Warm => "",
+                Start::Plain => " --no-warm-up",
+                Start::Screen => " --screen",
             }
-        });
-    }
-    let started = match ready_rx.recv_timeout(READY_TIMEOUT) {
-        Ok(r) => r,
-        Err(_) => Err(format!("the phone's app server did not start in {}s", READY_TIMEOUT.as_secs())),
-    };
-    if let Err(e) = started {
-        let _ = child.kill();
-        return Err(e);
-    }
+        ),
+    )
+}
 
-    let mut control = adbsock::connect(serial, &socket)?;
+/// How a start of the server went, as its shell says it.
+#[derive(Debug, PartialEq, Eq)]
+enum Started {
+    Ready,
+    /// The phone does not have this build's half yet.
+    Without,
+    Failed(String),
+}
+
+fn start(program: &Program, serial: &str, phone: &str, socket: String, how: Start) -> Result<Server, String> {
+    let server = start_there(program, serial, phone, &socket, how);
+    // Whoever waits there for it hears why there is none.
+    if let Err(e) = &server {
+        adbsock::arrived(&socket, Err(e.clone()));
+    }
+    server
+}
+
+fn start_there(program: &Program, serial: &str, phone: &str, socket: &str, how: Start) -> Result<Server, String> {
+    let t0 = Instant::now();
+    let data = std::fs::read(program.bin()?.join("openandroiddex-wmd.dex"))
+        .map_err(|_| "This build is missing the part of the app that runs on the phone (openandroiddex-wmd.dex).")?;
+    if !adbsock::is_up() {
+        program.start_adb()?;
+    }
+    adbsock::serve_first();
+    let dex = phone_dex(&data);
+    let alive = Arc::new(AtomicBool::new(true));
+    let mut brought = false;
+    let shell = loop {
+        let shell = launch(serial, &dex, socket, how)?;
+        let started = listen(serial, &shell, alive.clone())?;
+        match started.recv_timeout(READY_TIMEOUT).unwrap_or_else(|_| {
+            Started::Failed(format!("the phone's app server did not start in {}s", READY_TIMEOUT.as_secs()))
+        }) {
+            Started::Ready => break shell,
+            Started::Without if !brought => {
+                bring(serial, &data, &dex)?;
+                log::info!("apps [{serial}] the phone has this build's half now, {}ms", t0.elapsed().as_millis());
+                brought = true;
+            }
+            Started::Without => return Err("the phone did not keep its half of the app".into()),
+            Started::Failed(e) => {
+                let _ = shell.shutdown(std::net::Shutdown::Both);
+                return Err(e);
+            }
+        }
+    };
+    adbsock::arrived(socket, Ok(()));
+
+    let mut control = adbsock::connect(serial, socket)?;
     control
         .write_all(&wire::json(&json!({"t": "control"})))
         .map_err(|e| format!("the phone's app server: {e}"))?;
@@ -788,7 +860,7 @@ fn start(app: &tauri::AppHandle, serial: &str, phone: &str, warm: bool) -> Resul
     let for_apps = Arc::new(AtomicBool::new(false));
     let reader = control.try_clone().map_err(|e| e.to_string())?;
     spawn_control_reader(
-        app.clone(),
+        program.clone(),
         serial.to_string(),
         phone.to_string(),
         reader,
@@ -811,12 +883,11 @@ fn start(app: &tauri::AppHandle, serial: &str, phone: &str, warm: bool) -> Resul
         if hello.trusted { "" } else { ", displays untrusted" }
     );
     Ok(Server {
-        socket,
+        socket: socket.to_string(),
         hello,
         phone: phone.to_string(),
         ways: Mutex::new(HashSet::from([serial.to_string()])),
-        child: Mutex::new(Some(child)),
-        stdin: Mutex::new(stdin),
+        shell: Mutex::new(Some(shell)),
         control: Mutex::new(control),
         answers: Mutex::new(answer_rx),
         answer_tx: Mutex::new(answer_tx),
@@ -831,13 +902,57 @@ fn start(app: &tauri::AppHandle, serial: &str, phone: &str, warm: bool) -> Resul
     })
 }
 
+/// What the server's shell says goes into the log, to its end; how the start went comes back, once it is known.
+fn listen(serial: &str, shell: &TcpStream, alive: Arc<AtomicBool>) -> Result<Receiver<Started>, String> {
+    let (tx, rx) = mpsc::channel();
+    let shell = shell.try_clone().map_err(|e| e.to_string())?;
+    let serial = serial.to_string();
+    thread::Builder::new()
+        .name("apps-server-out".into())
+        .spawn(move || {
+            let mut told = Some(tx);
+            let mut tell = |how: Started| {
+                if let Some(tx) = told.take() {
+                    let _ = tx.send(how);
+                }
+            };
+            for line in BufReader::new(shell).lines().map_while(Result::ok) {
+                let line = line.trim_end();
+                if line.is_empty() {
+                    continue;
+                }
+                if line == NO_DEX {
+                    tell(Started::Without);
+                    return;
+                }
+                log::info!("apps [{serial}] {line}");
+                if line.contains("apps ready on") {
+                    tell(Started::Ready);
+                } else if line.starts_with("ERROR") {
+                    tell(Started::Failed(line.trim_start_matches("ERROR:").trim().to_string()));
+                }
+            }
+            // The way this shell took has gone — the server's own end, or only the
+            // cable's: its control connection says which.
+            log::info!("apps [{serial}] the shell that started the phone's app server has ended");
+            if told.is_some() {
+                alive.store(false, Ordering::SeqCst);
+                if let Some(tx) = told.take() {
+                    let _ = tx.send(Started::Failed("the phone's app server ended before it was ready".into()));
+                }
+            }
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(rx)
+}
+
 /// The Mute as the phone last said it, kept by the control connection's
 /// reader alone, in the order the phone said it: when it changes, the
 /// companion and the windows' speakers follow (sound.rs).
-fn follow_mute(app: &tauri::AppHandle, serial: &str, muted: &AtomicBool, now: bool) {
+fn follow_mute(program: &Program, serial: &str, muted: &AtomicBool, now: bool) {
     if take_mute(muted, now) {
         log::info!("apps [{serial}] the windows' mute is {} on the phone", if now { "on" } else { "off" });
-        super::sound::muted_changed(app, serial);
+        program.muted_changed(serial);
     }
 }
 
@@ -850,13 +965,13 @@ fn take_mute(muted: &AtomicBool, now: bool) -> bool {
 /// What the phone sends on its own: answers go to whoever asked, the
 /// clipboard straight to this computer's (once the server is the Apps
 /// page's, `for_apps`), word of its sound to the menus — and of the Mute,
-/// which the phone lifts by itself, to the companion and the windows — its
-/// notifications to this computer's own (notifications/mod.rs).
+/// which the phone lifts by itself, to the companion and the windows — and
+/// all else to the program ([`Around::said`](super::around::Around::said)).
 /// The server is no longer reached once this ends, unless a control
 /// connection made again (generation after `generation`) has it.
 #[allow(clippy::too_many_arguments)]
 fn spawn_control_reader(
-    app: tauri::AppHandle,
+    program: Program,
     serial: String,
     phone: String,
     mut stream: TcpStream,
@@ -896,7 +1011,7 @@ fn spawn_control_reader(
                             let said = PhoneSound::parse(&v);
                             let now = said.muted;
                             *sound.lock().unwrap() = Some(said);
-                            follow_mute(&app, &serial, &muted, now);
+                            follow_mute(&program, &serial, &muted, now);
                         }
                         Some("audioRouted") => {
                             let _ = answers.send(Answer::Routed(v));
@@ -904,16 +1019,10 @@ fn spawn_control_reader(
                         // The Mute as the phone has it after what was asked, taken in before whoever asked hears.
                         Some("muted") => {
                             if let Some(now) = v["muted"].as_bool() {
-                                follow_mute(&app, &serial, &muted, now);
+                                follow_mute(&program, &serial, &muted, now);
                             }
                             let _ = answers.send(Answer::Muted(v));
                         }
-                        Some("linux") => super::linux_event(&app, &serial, &v),
-                        Some("notifs") | Some("notif") | Some("notifDone") => {
-                            crate::notifications::phone_said(&serial, &phone, &v);
-                        }
-                        Some("pad") | Some("padOn") => super::pad::said(&serial, &phone, &v),
-                        Some("controller") | Some("controllerOn") => super::controller::said(&serial, &phone, &v),
                         // The server's own log, once the shell it printed to has gone with its cable.
                         Some("log") => log::info!("apps [{serial}] {}", v["line"].as_str().unwrap_or("")),
                         Some("clip") => {
@@ -927,21 +1036,15 @@ fn spawn_control_reader(
                                 *last = text.clone();
                                 fresh
                             };
-                            if fresh {
-                                super::clipboard::set(&app, &text);
-                            }
-                            #[cfg(any(windows, target_os = "macos"))]
-                            super::copied_text(&phone, &text);
+                            program.copied_text(&phone, &text, fresh);
                         }
                         // A picture or a file copied on the phone: taken here, for this computer's clipboard.
                         Some("clipFiles") => {
-                            if !for_apps.load(Ordering::SeqCst) {
-                                continue;
+                            if for_apps.load(Ordering::SeqCst) {
+                                program.copied_files(&serial, &phone, &v);
                             }
-                            #[cfg(any(windows, target_os = "macos"))]
-                            super::clip_files(&serial, &phone, &v);
                         }
-                        _ => {}
+                        _ => program.said(&serial, &phone, &v),
                     }
                 }
                 wire::ICON => {
@@ -962,6 +1065,7 @@ fn spawn_control_reader(
         if control_gen.load(Ordering::SeqCst) == generation {
             alive.store(false, Ordering::SeqCst);
             log::info!("apps [{serial}] the control connection closed");
+            program.left();
         }
     });
 }
@@ -983,8 +1087,7 @@ mod tests {
             hello: Hello::default(),
             phone: "phone".into(),
             ways: Mutex::new(HashSet::from(["serial".to_string()])),
-            child: Mutex::new(None),
-            stdin: Mutex::new(None),
+            shell: Mutex::new(None),
             control: Mutex::new(ours),
             answers: Mutex::new(answer_rx),
             answer_tx: Mutex::new(answer_tx.clone()),
@@ -1033,6 +1136,45 @@ mod tests {
         });
         assert_eq!(s.mute(false, true), Err("the phone kept its media muted".to_string()));
         reader.join().unwrap();
+    }
+
+    #[test]
+    fn a_text_goes_once_and_again_after_a_new_connection() {
+        let (s, _phone, _) = server();
+        assert!(s.give_clipboard("a"));
+        assert!(!s.give_clipboard("a"), "either side has it");
+        s.forget_clipboard();
+        assert!(s.give_clipboard("a"), "nobody knows that it arrived");
+    }
+
+    /// The start as its shell tells it, line by line.
+    fn told(lines: &str) -> (Option<Started>, bool) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let ours = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut phone, _) = listener.accept().unwrap();
+        let alive = Arc::new(AtomicBool::new(true));
+        let rx = listen("serial", &ours, alive.clone()).unwrap();
+        phone.write_all(lines.as_bytes()).unwrap();
+        drop(phone);
+        let how = rx.recv_timeout(Duration::from_secs(5)).ok();
+        thread::sleep(Duration::from_millis(30));
+        (how, alive.load(Ordering::SeqCst))
+    }
+
+    #[test]
+    fn how_a_start_went() {
+        assert_eq!(told("AppServer: apps ready on @openandroiddex-apps-1\n"), (Some(Started::Ready), true));
+        assert_eq!(told(&format!("{NO_DEX}\n")), (Some(Started::Without), true), "this build's half is brought, and it is started again");
+        assert_eq!(told("ERROR: no display\n"), (Some(Started::Failed("no display".into())), true));
+        let (how, alive) = told("Error: could not find class\n");
+        assert!(matches!(how, Some(Started::Failed(_))) && !alive, "an end before it was ready");
+    }
+
+    #[test]
+    fn the_phones_half_is_known_by_what_is_in_it() {
+        let (a, b) = (phone_dex(b"one build"), phone_dex(b"another"));
+        assert!(a != b && a == phone_dex(b"one build"));
+        assert!(a.starts_with("/data/local/tmp/oadx-apps-") && a.ends_with(".dex") && a.len() == 46, "{a}");
     }
 
     #[test]

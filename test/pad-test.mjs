@@ -3,7 +3,11 @@
 // computer (doc/phone-touchpad.md, "The computer's windows"), checked on a
 // phone or an emulator over adb, with nothing of the app's running:
 //
-//   node test/pad-test.mjs [serial]
+//   node test/pad-test.mjs [serial] [--sleep]
+//
+// Never on a locked phone, and it unlocks none: it then says so and changes
+// nothing. With --sleep it also turns the phone's screen off and on again,
+// after which a phone with a lock screen has to be unlocked by hand.
 //
 // Needs this build's launcher on the phone (a desktop session installs it, or
 // the app does when a window's More asks for the pad) and the window daemon's
@@ -17,8 +21,8 @@
 // by the dex's own Probe (`fingers`), which `input` cannot do (a scroll, a
 // right click, the window gestures); Settings in a window of its own keeping
 // the pad off the phone's screen, as Android does every app's overlay, and the
-// pad saying so (Android 15 and later), but not the shade or a screen gone
-// dark; something put in front on the phone's screen putting the pad away; ✕
+// pad saying so (Android 15 and later), but not the shade or, with --sleep, a
+// screen gone dark; something put in front on the phone's screen putting the pad away; ✕
 // closing it; and the pad withdrawn.
 //
 // Uses the app's own adb (resources/bin) when there is one; ADB=… overrides it.
@@ -39,7 +43,9 @@ const ADB = process.env.ADB || (fs.existsSync(bundled) ? bundled : path.join(sdk
 const DEX = path.join(here, "..", "openandroiddex-wmd", "openandroiddex-wmd.dex");
 const PHONE_DEX = "/data/local/tmp/oadx-pad-test.dex";
 const LAUNCHER = "com.ccrstech.openandroiddex.launcher";
-const serialArg = process.argv[2];
+const serialArg = process.argv.slice(2).find((a) => !a.startsWith("--"));
+/** The phone's screen off and on again, too: only when asked for, as it locks a phone that has a lock screen. */
+const SLEEP = process.argv.includes("--sleep");
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const adbArgs = (...a) => (serialArg ? ["-s", serialArg, ...a] : a);
@@ -201,6 +207,13 @@ function padFrame() {
   return m ? { left: +m[1], top: +m[2], right: +m[3], bottom: +m[4] } : null;
 }
 
+/** Null while the phone is awake and unlocked; else which it is not. */
+function locks() {
+  if (!/mWakefulness=Awake/.test(sh("dumpsys power | grep mWakefulness="))) return "the phone's screen is off";
+  if (/isKeyguardShowing=true/.test(sh("dumpsys window | grep isKeyguardShowing"))) return "the phone is locked";
+  return null;
+}
+
 async function main() {
   if (!fs.existsSync(DEX)) throw new Error(`no ${DEX}: build the daemon first (openandroiddex-wmd/build.cmd or build.sh)`);
   const sdkLevel = Number(adb("shell", "getprop", "ro.build.version.sdk").trim());
@@ -210,6 +223,14 @@ async function main() {
     return;
   }
   if (!adb("shell", "pm", "path", LAUNCHER).includes("package:")) throw new Error("no launcher on the phone: open the desktop once, or a window's More → Use phone as touchpad");
+  // Never on a locked phone: its touches would land on the lock screen, and unlocking it is its owner's.
+  sh("input keyevent KEYCODE_WAKEUP");
+  await sleep(800);
+  const locked = locks();
+  if (locked) {
+    console.error(`${locked}: unlock it and run again. Nothing was changed on it.`);
+    process.exit(2);
+  }
   const density = Number((sh("wm density").match(/(\d+)\s*$/m) ?? [])[1] || 160) / 160;
   const dp = (v) => Math.round(v * density);
   // The pad's grant is checked from a launcher not let draw over other apps; what it had is put back at the end.
@@ -220,8 +241,6 @@ async function main() {
   // leaves it active, as a desktop's start does, and so does the test.
   sh(`am set-standby-bucket ${LAUNCHER} rare`);
   spawnSync(ADB, adbArgs("push", DEX, PHONE_DEX));
-  sh("input keyevent KEYCODE_WAKEUP");
-  sh("wm dismiss-keyguard");
   sh("input keyevent KEYCODE_HOME");
 
   const server = new Server();
@@ -341,17 +360,11 @@ async function main() {
     const on = await control.next(pad("hidden"), 8000);
     check("…and that it is back once the window closes", on?.on === false && !padForceHidden(), JSON.stringify(on));
     win.close();
-    // What only covers the pad, or takes the whole screen away, is not that.
+    // What only covers the pad is not that.
     sh("cmd statusbar expand-notifications");
     const shade = await control.next(pad("hidden"), 4000);
     sh("cmd statusbar collapse");
     check("the shade pulled down over the pad is not taken for it", !shade, JSON.stringify(shade));
-    sh("input keyevent KEYCODE_SLEEP");
-    const dark = await control.next(pad("hidden"), 3000);
-    sh("input keyevent KEYCODE_WAKEUP");
-    sh("wm dismiss-keyguard");
-    const lit = await control.next(pad("hidden"), 4000);
-    check("…nor the phone's screen going dark and lit again", !dark && !lit, JSON.stringify(dark ?? lit));
   } else {
     console.log("(below Android 15 the pad cannot see Android keep it off the screen: not checked)");
   }
@@ -386,6 +399,23 @@ async function main() {
   check("withdrawn: the pad goes from the phone", await padGone(5000));
   await sleep(500);
   check("…and the launcher no longer draws over other apps: as it was", !overlayAllowed(), overlay());
+
+  // ── dark ──
+  // The last that needs the phone's screen: with a lock screen the phone is locked from here on.
+  if (SLEEP && sdkLevel >= 35) {
+    control.json({ t: "padOn", open: true });
+    await control.next((m) => m.t === "padOn");
+    await control.next(pad("open"), 8000);
+    await sleep(600);
+    sh("input keyevent KEYCODE_SLEEP");
+    const dark = await control.next(pad("hidden"), 3000);
+    sh("input keyevent KEYCODE_WAKEUP");
+    const lit = await control.next(pad("hidden"), 4000);
+    check("the phone's screen going dark and lit again is not taken for the pad kept off it", !dark && !lit, JSON.stringify(dark ?? lit));
+  } else {
+    console.log("(the phone's screen going dark is not checked: --sleep does it, on Android 15 and later)");
+  }
+
   control.json({ t: "padOn", open: false });
   await control.next((m) => m.t === "padOn");
   const lines = server.lines.length;
@@ -399,6 +429,7 @@ async function main() {
   const was = (overlayBefore.match(/SYSTEM_ALERT_WINDOW: (\w+)/) ?? [])[1];
   if (was) sh(`appops set ${LAUNCHER} SYSTEM_ALERT_WINDOW ${was}`);
   adb("shell", "rm", "-f", PHONE_DEX);
+  if (SLEEP && locks()) console.log("\nThe phone is locked now, as its screen was turned off: unlock it by hand before the next run.");
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 }

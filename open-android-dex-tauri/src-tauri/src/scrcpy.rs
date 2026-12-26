@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::adb;
+use crate::config;
 use crate::diag;
 use crate::display;
 use crate::files;
@@ -221,6 +222,8 @@ pub struct SessionHandle {
     /// `reconcile_audio_session` compares against the stored config to decide
     /// if the audio companion must be cycled. Meaningless for video sessions.
     audio_playback: bool,
+    /// Whether it sends the phone's sound beside its picture (`hush_phone_screen`).
+    audio: bool,
     /// The Default density of this attempt's display (-1 = not a desktop): what
     /// a Display size request is remembered as a multiple of, and what the
     /// launcher is told to build its presets on. Changes with the screen a
@@ -342,7 +345,7 @@ fn build_args(opts: &MirrorOptions) -> Vec<String> {
     if let Some(encoder) = &opts.video_encoder {
         args.push(format!("--video-encoder={encoder}"));
     }
-    if !opts.clipboard_autosync {
+    if !opts.clipboard_autosync || crate::apps::clipboard::left_alone() {
         args.push("--no-clipboard-autosync".into());
     }
     // Where a file dropped on this window lands. scrcpy's own default, spelled
@@ -475,30 +478,27 @@ fn branded_exe(_app: &AppHandle, exe: &std::path::Path) -> std::path::PathBuf {
     exe.to_path_buf()
 }
 
-/// Spawn scrcpy — bundled copy preferred, PATH fallback for dev machines.
-/// The bundled adb is forced via the ADB env var so scrcpy shares our server.
+/// scrcpy, ready for its arguments — bundled copy preferred (run as `branded`
+/// says), PATH fallback for dev machines. The bundled adb is forced via the
+/// ADB env var so scrcpy shares our server.
 ///
 /// The fallback must be scrcpy 4.0 or newer: the command line carries options
 /// older releases reject outright (`--keep-active`, `--background-color`).
-fn spawn_scrcpy(app: &AppHandle, opts: &MirrorOptions) -> Result<Child, String> {
-    if let Some(scale) = opts.flex {
-        write_display_scale(app, &opts.serial, scale);
-    }
-    if opts.session_key().ends_with("|desktop") {
-        request_desktop_splash(app, &opts.serial);
-    }
-    let bin = adb::bin_dir(app)?;
+///
+/// Also what brings the sound to the window of a phone's own screen, which has
+/// none of this app around it (apps/screen/companion.rs).
+pub(crate) fn command(bin: &std::path::Path, branded: impl FnOnce(&std::path::Path) -> std::path::PathBuf) -> Command {
     let exe = bin.join(adb::exe_name("scrcpy"));
     adb::warn_if_not_executable(&exe);
     let mut cmd = if exe.exists() {
-        Command::new(branded_exe(app, &exe))
+        Command::new(branded(&exe))
     } else {
         Command::new(adb::exe_name("scrcpy"))
     };
     // scrcpy resolves scrcpy-server relative to its own dir (and on Windows its
     // dlls too), and the Windows spelling of ADB below relies on this as well.
     if bin.is_dir() {
-        cmd.current_dir(&bin);
+        cmd.current_dir(bin);
     }
     // …but say it outright as well. The cwd trick only holds while the binary
     // being run is the bundled one; the PATH fallback on a dev machine is some
@@ -509,14 +509,6 @@ fn spawn_scrcpy(app: &AppHandle, opts: &MirrorOptions) -> Result<Child, String> 
     let server = bin.join("scrcpy-server");
     if server.is_file() {
         cmd.env("SCRCPY_SERVER_PATH", &server);
-    }
-    // A controller used for a game on this computer must not press Back and A
-    // on the phone's desktop behind it. scrcpy asks SDL to read controllers in
-    // the background (sdl_hints.c); with this in its environment SDL refuses
-    // that hint — scrcpy logs "Could not allow joystick background events",
-    // which is the proof — and controllers speak only while its window is in front.
-    if opts.gamepad {
-        cmd.env("SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", "0");
     }
     let adb_path = bin.join(adb::exe_name("adb"));
     if adb_path.exists() {
@@ -544,6 +536,27 @@ fn spawn_scrcpy(app: &AppHandle, opts: &MirrorOptions) -> Result<Child, String> 
         cmd.env("ADB", adb::exe_name("adb"));
         #[cfg(not(windows))]
         cmd.env("ADB", &adb_path);
+    }
+    adb::hide_console(&mut cmd);
+    cmd
+}
+
+/// Spawn scrcpy ([`command`]) for a session of this app's.
+fn spawn_scrcpy(app: &AppHandle, opts: &MirrorOptions) -> Result<Child, String> {
+    if let Some(scale) = opts.flex {
+        write_display_scale(app, &opts.serial, scale);
+    }
+    if opts.session_key().ends_with("|desktop") {
+        request_desktop_splash(app, &opts.serial);
+    }
+    let mut cmd = command(&adb::bin_dir(app)?, |exe| branded_exe(app, exe));
+    // A controller used for a game on this computer must not press Back and A
+    // on the phone's desktop behind it. scrcpy asks SDL to read controllers in
+    // the background (sdl_hints.c); with this in its environment SDL refuses
+    // that hint — scrcpy logs "Could not allow joystick background events",
+    // which is the proof — and controllers speak only while its window is in front.
+    if opts.gamepad {
+        cmd.env("SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", "0");
     }
     // Our logo on the mirror window (and its taskbar button) instead of
     // scrcpy's.
@@ -584,11 +597,7 @@ fn spawn_scrcpy(app: &AppHandle, opts: &MirrorOptions) -> Result<Child, String> 
     log::info!(
         "scrcpy [{}] spawning: {} {}",
         opts.session_key(),
-        if exe.exists() {
-            exe.display().to_string()
-        } else {
-            format!("{} (from PATH)", adb::exe_name("scrcpy"))
-        },
+        cmd.get_program().to_string_lossy(),
         args.join(" ")
     );
     cmd.args(args);
@@ -603,7 +612,8 @@ fn spawn_scrcpy(app: &AppHandle, opts: &MirrorOptions) -> Result<Child, String> 
     cmd.stdin(if desktop { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    adb::hide_console(&mut cmd);
+    // Its pictures come through the adb server too.
+    crate::apps::shared::serve_first();
     let child = cmd
         .spawn()
         .map_err(|e| format!("failed to start scrcpy: {e}"))?;
@@ -884,6 +894,7 @@ fn register_session(
         hwnd: Arc::new(std::sync::atomic::AtomicIsize::new(0)),
         output: output.clone(),
         audio_playback: opts.audio_playback,
+        audio: opts.audio,
         base_dpi: Arc::new(AtomicI32::new(opts.base_dpi.unwrap_or(-1))),
     };
     let base_dpi = handle.base_dpi.clone();
@@ -1722,29 +1733,17 @@ const DPI_MAX: i32 = 960;
 // pairs and an unknown key from a newer launcher must be stored and ignored
 // rather than break parsing of the whole file.
 
-fn config_store_path(app: &AppHandle) -> Option<std::path::PathBuf> {
-    app.path()
-        .app_config_dir()
-        .ok()
-        .map(|d| d.join("stream-config.json"))
-}
+//
+// The file itself is config.rs's: the window of a phone's own screen, a
+// program of its own, keeps "where sound plays" there too.
 
 fn load_config(app: &AppHandle) -> HashMap<String, String> {
-    config_store_path(app)
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+    app.path().app_config_dir().map(|d| config::load(&d)).unwrap_or_default()
 }
 
 fn save_config(app: &AppHandle, map: &HashMap<String, String>) {
-    let Some(path) = config_store_path(app) else {
-        return;
-    };
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    if let Ok(json) = serde_json::to_string(map) {
-        let _ = std::fs::write(path, json);
+    if let Ok(dir) = app.path().app_config_dir() {
+        config::save(&dir, map);
     }
 }
 
@@ -1842,6 +1841,12 @@ fn remember_uhid(seen: &mut HashMap<String, bool>, serial: &str, opened: bool) {
 fn names_uhid_failure(tail: &str) -> bool {
     let t = tail.to_lowercase();
     t.contains("uhidmanager") || (t.contains("/dev/uhid") && (t.contains("exception") || t.contains("failed") || t.contains("denied")))
+}
+
+/// Whether scrcpy ended because this computer has nothing to play sound on: it
+/// gives up altogether then, picture and all.
+fn names_no_sound_output(tail: &str) -> bool {
+    tail.contains("Could not open audio device")
 }
 
 fn apply_stored_config(app: &AppHandle, opts: &mut MirrorOptions) {
@@ -2001,19 +2006,9 @@ fn apply_stored_config(app: &AppHandle, opts: &mut MirrorOptions) {
 /// Wi-Fi link with something else on it stops being the bottleneck.
 const PERF_BIT_RATE_MBPS: u32 = 4;
 
-/// The stored "where sound plays" choice, as (forward, duplicate).
-///
-/// Three states behind two booleans: (true, false) moves the sound to this
-/// computer (scrcpy's default source DIVERTS — the handset goes silent),
-/// (true, true) plays it on both, (false, _) leaves the phone alone. Defaults
-/// to "both", a deliberate reversal of scrcpy's own behaviour and the
-/// commonest answer to "there is no sound" — MUST match DEF_AUDIO /
-/// DEF_AUDIO_DUP in the launcher's DexPrefs.
+/// The stored "where sound plays" choice, as (forward, duplicate) (config::sound).
 fn stored_audio_forwarding(app: &AppHandle) -> (bool, bool) {
-    let map = load_config(app);
-    let forward = map.get("audio").map(|v| v != "off").unwrap_or(true);
-    let dup = map.get("audiodup").map(|v| v != "off").unwrap_or(true);
-    (forward, dup)
+    config::sound(&load_config(app))
 }
 
 /// The desktop's refresh rate from Settings → Stream → Smoothness, in Hz; 0 for
@@ -2042,8 +2037,9 @@ pub fn audio_forwarding(app: &AppHandle) -> (bool, bool) {
 /// have windows here, as the request pump carries out a choice made on the
 /// desktop.
 pub fn set_audio_forwarding(app: &AppHandle, serial: &str, forward: bool, duplicate: bool) {
-    remember_config(app, "audio", if forward { "on" } else { "off" });
-    remember_config(app, "audiodup", if duplicate { "on" } else { "off" });
+    if let Ok(dir) = app.path().app_config_dir() {
+        config::set_sound(&dir, forward, duplicate);
+    }
     reconcile_with_app_windows(app, serial);
 }
 
@@ -2110,6 +2106,13 @@ fn audio_companion_options(serial: &str, dup: bool) -> MirrorOptions {
     }
 }
 
+/// The same as scrcpy's arguments: for the companion of a phone's own screen
+/// (apps/screen/companion.rs), which is one with the app's in all but who starts it.
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+pub(crate) fn sound_args(serial: &str, dup: bool) -> Vec<String> {
+    build_args(&audio_companion_options(serial, dup))
+}
+
 /// Serialises the companion's whole lifecycle: reconciles against each other
 /// (two quick settings taps must not race two stop/start pairs into one
 /// session key), and — just as load-bearing — teardown against a reconcile in
@@ -2162,6 +2165,9 @@ fn reconcile_audio_session(app: &AppHandle, serial: &str) {
     // still do is capture, encode, send and play silence: the cost the Mute
     // is there to save.
     let desktop_live = sound_shown_here(app, serial);
+    if desktop_live {
+        follow_sound_setting(app);
+    }
     let muted = crate::apps::host::sound_muted(serial);
     let mut want = desktop_live && forward && !muted;
 
@@ -2204,7 +2210,13 @@ fn reconcile_audio_session(app: &AppHandle, serial: &str) {
 
     match (current, want) {
         (Some(running_dup), true) if running_dup == dup => return, // already right
-        (None, false) => return,                                   // already absent
+        (None, false) => {
+            // already absent
+            if !desktop_live {
+                crate::tray::unhush_screen(app, serial);
+            }
+            return;
+        }
         (Some(_), _) => {
             // Wrong shape, or no longer wanted: stop it. stop_mirror sets the
             // intent flag first, so the companion's monitor reads the exit as
@@ -2242,6 +2254,9 @@ fn reconcile_audio_session(app: &AppHandle, serial: &str) {
         } else {
             log::info!("audio [{serial}] sound stays on the phone — no companion");
         }
+        if !desktop_live {
+            crate::tray::unhush_screen(app, serial);
+        }
         return;
     }
 
@@ -2265,12 +2280,22 @@ fn reconcile_audio_session(app: &AppHandle, serial: &str) {
         return;
     }
 
+    // The phone's own screen may be in a window with the sound: heard twice is once too often.
+    crate::tray::hush_screen(app, serial);
+    let again = hush_phone_screen(app, serial);
     match start_mirror(app.clone(), audio_companion_options(serial, dup)) {
         Ok(_) => log::info!(
             "audio [{serial}] forwarding to this computer ({})",
             if dup { "phone keeps playing too" } else { "phone goes silent" }
         ),
         Err(e) => log::warn!("audio [{serial}] companion did not start: {e}"),
+    }
+    if again {
+        // After the companion, for the reason `desktop_starting` tells.
+        thread::sleep(Duration::from_millis(1500));
+        if let Err(e) = show_phone_screen(app, serial) {
+            log::warn!("mirror [{serial}] did not open again: {e}");
+        }
     }
 }
 
@@ -2311,6 +2336,49 @@ fn sound_shown_here(app: &AppHandle, serial: &str) -> bool {
                 .unwrap_or(false)
         })
         .unwrap_or(false)
+}
+
+/// Every phone this computer shows anything of.
+fn phones_shown_here(app: &AppHandle) -> Vec<String> {
+    let mut all = APP_WINDOWS.lock().unwrap().clone();
+    let state = app.state::<MirrorState>();
+    let map = state.0.lock().unwrap();
+    all.extend(map.iter().filter(|(key, _)| key.ends_with("|desktop")).map(|(_, s)| s.serial.clone()));
+    all.sort();
+    all.dedup();
+    all
+}
+
+/// "Where sound plays" is one setting for everything that carries a phone's
+/// sound, and the window of its own screen is another program's (apps/screen).
+/// What is chosen in that one's menu holds here too, so the setting is looked at
+/// for as long as this app shows anything of a phone's, as that program does.
+fn follow_sound_setting(app: &AppHandle) {
+    static RUNS: Mutex<bool> = Mutex::new(false);
+    if std::mem::replace(&mut *RUNS.lock().unwrap(), true) {
+        return;
+    }
+    let app = app.clone();
+    thread::spawn(move || {
+        let mut was = stored_audio_forwarding(&app);
+        loop {
+            thread::sleep(Duration::from_secs(1));
+            let mut runs = RUNS.lock().unwrap();
+            let phones = phones_shown_here(&app);
+            if phones.is_empty() {
+                *runs = false;
+                return;
+            }
+            drop(runs);
+            let now = stored_audio_forwarding(&app);
+            if now != was {
+                was = now;
+                for serial in phones {
+                    reconcile_audio_session_bg(&app, &serial);
+                }
+            }
+        }
+    });
 }
 
 /// `serial` has app windows open on this computer now, or no longer has
@@ -2366,6 +2434,7 @@ fn stop_audio_companion(app: &AppHandle, serial: &str) {
     if present {
         let _ = stop_mirror(app.clone(), audio_key);
     }
+    crate::tray::unhush_screen(app, serial);
 }
 
 /// The "Default" display-size preset of a resolution picked in Settings:
@@ -3680,6 +3749,21 @@ impl RequestPump {
                         .emit("desktop:exit", serde_json::json!({ "sessionKey": self.key }));
                 }
                 true
+            } else if cmd == "screen" {
+                // "Phone screen" among the desktop's own tiles: the phone's own
+                // screen in a window beside this one. On a thread, because this
+                // pump carries the window requests too.
+                log::info!("request-pump [{}] the phone's own screen asked for", self.key);
+                let (app, key) = (self.app.clone(), self.key.clone());
+                thread::spawn(move || {
+                    let serial = key.split('|').next().unwrap_or("");
+                    if let Err(e) = crate::tray::show_screen(&app, serial) {
+                        log::warn!("mirror [{key}] the phone's own screen could not be shown: {e}");
+                        let why = if e == SCREEN_IS_OPEN { e } else { format!("The phone's screen could not be shown. {e}") };
+                        notice(&app, &key, &why);
+                    }
+                });
+                true
             } else if cmd == "key" {
                 // taskbar nav buttons — injected on the virtual display so
                 // the focused app there receives them
@@ -4613,6 +4697,30 @@ fn monitor(
             if had_display { "yes" } else { "never" }
         );
 
+        // Nothing to play sound on: the window comes back without the sound, as
+        // the one of the icon's program does (openandroiddex-tray, screen.rs).
+        if !intentional
+            && !success
+            && opts.audio
+            && !opts.audio_only
+            && names_no_sound_output(&output_tail(&output, 30))
+        {
+            log::info!("mirror [{key}] this computer has no sound output: once more without sound");
+            opts.audio = false;
+            opts.audio_playback = false;
+            match spawn_scrcpy(&app, &opts) {
+                Ok(new_child) => {
+                    let next = register_session(&app, &opts, new_child, stop.clone());
+                    pid = next.pid;
+                    child = next.child;
+                    display_id = next.display_id;
+                    output = next.output;
+                    continue;
+                }
+                Err(e) => log::error!("mirror [{key}] did not start without sound either: {e}"),
+            }
+        }
+
         // A session that died without ever getting a display did not lose the
         // phone — it could not work with the options it was given. Reconnecting
         // it forever (which is what auto-reconnect used to do) just repeats the
@@ -4798,6 +4906,14 @@ fn monitor(
     }
 }
 
+/// The scrcpy servers on a phone that have something to leave behind there, for `pkill -f`:
+/// one with a display of its own (a desktop, an app's window), and one that has the sound
+/// alone. Not the phone's own screen in a window: that is the icon's (tray.rs, doc/phone-screen.md),
+/// is open beside a desktop as well as without one, and nothing of it stays when it ends.
+///
+/// Bracketed, or it would also match the shell that is told to look for it.
+pub(crate) const OUR_SERVERS: &str = "[c]om.genymobile.scrcpy.Server .*(new_display=|video=false)";
+
 /// Kill scrcpy servers this device is still running from a previous life of this app.
 ///
 /// A `--new-display` virtual display is owned by the server process ON THE PHONE, not by
@@ -4817,7 +4933,7 @@ fn monitor(
 /// Only `.Server` is matched: scrcpy's `CleanUp` process is what restores the phone's
 /// settings when the server dies, so it has to outlive it. Skipped entirely while any
 /// session for this device is live, because the pattern cannot tell our own server from
-/// an orphan.
+/// an orphan. The phone's own screen in a window is never one ([`OUR_SERVERS`]).
 fn sweep_orphan_servers(app: &AppHandle, serial: &str) {
     let live = {
         let state = app.state::<MirrorState>();
@@ -4841,7 +4957,7 @@ fn sweep_orphan_servers(app: &AppHandle, serial: &str) {
             "-s",
             serial,
             "shell",
-            "pkill -f '[c]om.genymobile.scrcpy.Server' && echo swept || true",
+            &format!("pkill -f '{OUR_SERVERS}' && echo swept || true"),
         ],
     ) {
         Ok(out) if out.contains("swept") => log::info!(
@@ -5387,6 +5503,46 @@ pub fn focus_session(app: AppHandle, session_key: String) -> Result<(), String> 
     crate::embed::activate(&app, &session_key)
 }
 
+const SCREEN_IS_OPEN: &str = "Your phone's screen is open already, in a window of its own. Switch to it from your dock, or with Alt+Tab";
+
+/// The phone's own screen in a window of this app's, where there is no icon by the
+/// clock to show it (Linux; tray.rs). One window, however often it is asked for.
+pub fn show_phone_screen(app: &AppHandle, serial: &str) -> Result<(), String> {
+    if app.state::<MirrorState>().0.lock().unwrap().contains_key(serial) {
+        // On Linux one program does not raise another's window (embed::activate). The person is told where it
+        // is, as with the phone's apps (apps/mod.rs), instead of nothing happening.
+        return crate::embed::activate(app, serial).map_err(|_| SCREEN_IS_OPEN.to_string());
+    }
+    let name = adb::run_adb(app, &["-s", serial, "shell", "settings get global device_name"]).ok();
+    // The desktop, or an app's window, has the sound already; and before Android 11 there is none.
+    let (forward, dup) = stored_audio_forwarding(app);
+    let sdk = device_sdk(app, serial).unwrap_or(0);
+    let options = MirrorOptions {
+        window_title: name.as_deref().and_then(adb::clean_device_name).unwrap_or_else(|| "Phone screen".into()),
+        audio: forward && sdk >= 30 && !sound_shown_here(app, serial),
+        // Without a display of its own nothing else keeps the phone from going dark under it.
+        keep_active: true,
+        audio_only: false,
+        ..audio_companion_options(serial, dup && sdk >= 33)
+    };
+    start_mirror(app.clone(), options).map(|_| ())
+}
+
+/// Closes that window when it has the phone's sound, which is about to come with
+/// something else, and says whether it did: it opens again without the sound then.
+/// The icon's program does the same with its windows (`tray::hush_screen`).
+fn hush_phone_screen(app: &AppHandle, serial: &str) -> bool {
+    let there = || app.state::<MirrorState>().0.lock().unwrap().get(serial).map(|s| s.audio);
+    if there() != Some(true) || stop_mirror(app.clone(), serial.to_string()).is_err() {
+        return false;
+    }
+    let until = Instant::now() + Duration::from_secs(3);
+    while there().is_some() && Instant::now() < until {
+        thread::sleep(Duration::from_millis(50));
+    }
+    true
+}
+
 #[tauri::command]
 pub fn list_mirror_sessions(app: AppHandle) -> Vec<SessionInfo> {
     let state = app.state::<MirrorState>();
@@ -5504,6 +5660,7 @@ pub fn kill_all(app: &AppHandle) {
         shut_down(&child);
         log::info!("mirror [{key}] stopped on app exit");
     }
+    crate::tray::unhush_screens(app);
     // Outside the lock: the restore talks to adb, and holding the session map
     // across seconds of I/O would block anything else that touches it.
     for serial in serials {
@@ -6139,6 +6296,9 @@ mod tests {
             "ERROR: Controller error\njava.io.IOException: android.system.ErrnoException: open failed: EACCES (Permission denied)\n\tat com.genymobile.scrcpy.control.UhidManager.open(UhidManager.java:82)"
         ));
         assert!(!names_uhid_failure("ERROR: Could not open video stream\nINFO: Device disconnected"));
+        // As scrcpy 5.0.1 says it on a Windows without a sound output.
+        assert!(names_no_sound_output("ERROR: Could not open audio device: No default audio device available"));
+        assert!(!names_no_sound_output("WARN: Demuxer 'audio': stream disabled due to missing decoder"));
     }
 
     #[test]

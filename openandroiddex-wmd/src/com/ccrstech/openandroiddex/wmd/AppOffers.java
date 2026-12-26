@@ -223,10 +223,9 @@ final class AppOffers {
                 }
                 // The end mark: only now is the file whole.
                 wire.send(Wire.PIECE, null, 0, buf, 0);
-                AppServer.log("sent " + it.name + " to the computer (" + sent + " bytes in "
-                        + (SystemClock.uptimeMillis() - t0) + " ms)");
+                AppServer.log("a file for the computer: " + sent + " bytes in " + (SystemClock.uptimeMillis() - t0) + " ms");
             } catch (IOException | RuntimeException e) {
-                AppServer.log("could not read " + it.name + " (" + e + ")");
+                AppServer.log("a file for the computer could not be read (" + AppDrop.nameless(e, it.name) + ")");
                 // After the answer the pieces: the connection is closed without the end mark, which the
                 // computer takes for a file cut short.
                 if (!begun) wire.json(failed("The phone could not read it."));

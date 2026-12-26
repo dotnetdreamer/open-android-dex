@@ -23,6 +23,7 @@ use std::sync::Arc;
 
 use serde_json::{json, Value};
 
+use super::around::Program;
 use super::link::Surface;
 
 /// AudioDeviceInfo's types, of the outputs the phone lists.
@@ -255,8 +256,8 @@ pub fn name(out: &Output) -> String {
 
 /// The menu for `serial`'s windows as things stand, asking the phone again
 /// for its outputs as it is drawn: the next one is fresher still.
-pub fn menu_for(app: &tauri::AppHandle, serial: &str) -> Vec<Item> {
-    let (forward, duplicate) = crate::scrcpy::audio_forwarding(app);
+pub fn menu_for(program: &Program, serial: &str) -> Vec<Item> {
+    let (forward, duplicate) = program.sound();
     let server = super::host::running(serial);
     let phone = server.as_ref().and_then(|s| {
         s.ask_sound();
@@ -285,24 +286,14 @@ fn playing_at(items: &[Item]) -> Option<String> {
 /// nothing plays there in between; then the companion started. The phone's
 /// answer carries the Mute as it then is, which the control connection's
 /// reader takes in before this returns: the companion and the windows'
-/// speakers follow from there ([`muted_changed`]).
-fn set_muted(app: &tauri::AppHandle, serial: &str, on: bool) -> Result<(), String> {
+/// speakers follow from there (`Around::muted_changed`).
+fn set_muted(program: &Program, serial: &str, on: bool) -> Result<(), String> {
     let server = super::host::running(serial).ok_or("the phone is not connected")?;
     let after_capture = !on && {
-        let (forward, duplicate) = crate::scrcpy::audio_forwarding(app);
+        let (forward, duplicate) = program.sound();
         Mode::of(forward, duplicate).on_android(server.hello.sdk) == Mode::Computer
     };
     server.mute(on, after_capture)
-}
-
-/// The Mute is not what it was for the phone `serial` reaches, as the phone
-/// says it (host.rs, the control connection's reader) — asked for here, or
-/// lifted by the phone itself when its last window closed: its companion
-/// stops or starts, and the windows' speakers show it.
-pub fn muted_changed(app: &tauri::AppHandle, serial: &str) {
-    crate::scrcpy::sound_muted_changed(app, serial);
-    #[cfg(any(windows, target_os = "macos"))]
-    super::show_muted();
 }
 
 /// Send `serial`'s sound where `choice` says, off the window's thread; the
@@ -315,11 +306,11 @@ pub fn muted_changed(app: &tauri::AppHandle, serial: &str) {
 /// any pin is let go of, so the phone's half of "computer and phone" plays
 /// where the phone would play on its own. A place picked while muted is the
 /// sound back on, there.
-pub fn pick(app: &tauri::AppHandle, serial: &str, choice: Choice, window: Arc<dyn Surface>) {
-    let (app, serial) = (app.clone(), serial.to_string());
+pub fn pick(program: &Program, serial: &str, choice: Choice, window: Arc<dyn Surface>) {
+    let (program, serial) = (program.clone(), serial.to_string());
     std::thread::spawn(move || {
         let (mode, pick) = match &choice {
-            Choice::Mute(on) => return pick_mute(&app, &serial, *on, &*window),
+            Choice::Mute(on) => return pick_mute(&program, &serial, *on, &*window),
             Choice::Computer => (Mode::Computer, None),
             Choice::Both => (Mode::Both, None),
             Choice::Phone(out) => (Mode::Phone, out.clone()),
@@ -344,7 +335,7 @@ pub fn pick(app: &tauri::AppHandle, serial: &str, choice: Choice, window: Arc<dy
             }
         }
         let (forward, duplicate) = mode.keys();
-        crate::scrcpy::set_audio_forwarding(&app, &serial, forward, duplicate);
+        program.set_sound(&serial, forward, duplicate);
         if let Some(s) = &server {
             s.tell_launcher_sound(mode, pick.as_ref());
         }
@@ -357,7 +348,7 @@ pub fn pick(app: &tauri::AppHandle, serial: &str, choice: Choice, window: Arc<dy
         log::info!("apps [{serial}] sound: {said}");
         // Muted on a phone not reached just now, too: it holds the Mute until it is told.
         if super::host::sound_muted(&serial) {
-            if let Err(e) = set_muted(&app, &serial, false) {
+            if let Err(e) = set_muted(&program, &serial, false) {
                 log::warn!("apps [{serial}] sound: unmuting for {said}: {e}");
                 window.note(Some(format!("Sound: {said} (still muted)")), false);
                 return;
@@ -370,8 +361,8 @@ pub fn pick(app: &tauri::AppHandle, serial: &str, choice: Choice, window: Arc<dy
 
 /// The menu's Mute, picked: on, or off again — the sound back where the menu
 /// says it plays. The window hears how it went.
-fn pick_mute(app: &tauri::AppHandle, serial: &str, on: bool, window: &dyn Surface) {
-    if let Err(e) = set_muted(app, serial, on) {
+fn pick_mute(program: &Program, serial: &str, on: bool, window: &dyn Surface) {
+    if let Err(e) = set_muted(program, serial, on) {
         log::warn!("apps [{serial}] sound: {}: {e}", if on { "muting" } else { "unmuting" });
         window.note(Some(if on { "Couldn't mute the sound" } else { "Couldn't unmute the sound" }.into()), false);
         return;
@@ -380,7 +371,7 @@ fn pick_mute(app: &tauri::AppHandle, serial: &str, on: bool, window: &dyn Surfac
     let said = if on {
         "Sound muted".to_string()
     } else {
-        playing_at(&menu_for(app, serial)).map_or_else(|| "Sound on".into(), |at| format!("Sound: {at}"))
+        playing_at(&menu_for(program, serial)).map_or_else(|| "Sound on".into(), |at| format!("Sound: {at}"))
     };
     window.note(Some(said), false);
 }

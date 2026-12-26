@@ -3,11 +3,11 @@ import { getVersion } from "@tauri-apps/api/app";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { error as logError, info as logInfo, warn as logWarn } from "@tauri-apps/plugin-log";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { AppsPanel, Centered, opensAppsOnConnect } from "./features/apps/AppsPanel";
 import { ClosePrompt } from "./features/close/ClosePrompt";
+import { BY_THE_CLOCK, comeBack, FILE_MANAGER, tuckAway, useTray } from "./features/close/tray";
 import { DesktopPage, type Method } from "./features/desktop/DesktopPage";
 import { PhoneSwitcher } from "./features/desktop/PhoneSwitcher";
 import {
@@ -41,8 +41,6 @@ import type {
   SessionInfo,
   WirelessResult,
 } from "./lib/types";
-
-const appWindow = getCurrentWindow();
 
 /**
  * The desktop's size when there is no screen to fit it to. Normally the Rust
@@ -530,7 +528,7 @@ export default function App() {
         setProgress((p) => ({ ...p, step: 3, waiting: false }));
         setPhase({ kind: "ready", device });
         // the scrcpy desktop window is the star — tuck this one away
-        setTimeout(() => appWindow.minimize().catch(() => {}), 1400);
+        setTimeout(tuckAway, 1400);
       })
       .catch((e) => {
         // The phone dropping off adb part way through is not a failed launch.
@@ -624,7 +622,7 @@ export default function App() {
       // it, which is why the restore that the ordinary path runs is skipped.
       if (switchingToWireless.current) {
         switchingToWireless.current = false;
-        appWindow.unminimize().catch(() => {});
+        comeBack(false);
         invoke<WirelessResult>("wireless_go_wireless", { serial: phase.device.serial })
           .then(async (result) => {
             logInfo(`wireless: ${phase.device.serial} is now reachable at ${result.address}`);
@@ -659,10 +657,24 @@ export default function App() {
       puttingBack = invoke("adb_end_desktop", { serial: phase.device.serial })
         .then(() => logInfo("exit: the phone is back to normal"))
         .catch((e) => logWarn(`exit: the phone could not be fully restored — ${String(e)}`));
-      appWindow.unminimize().catch(() => {});
-      appWindow.setFocus().catch(() => {});
+      comeBack();
     }
   }, [phase, sessions, launch, failLaunch, say, prefer]);
+
+  // ── The phone's files, and what stays when this window is closed (features/close/tray.ts) ──
+  const [tray] = useTray();
+
+  /** The phone as a folder in Explorer or Finder, by the program that stays by the clock. */
+  const openFiles = useCallback(
+    (d: DeviceInfo) => {
+      say(`Opening ${deviceName(d)} in ${FILE_MANAGER}…`);
+      invoke("tray_files", { serial: d.serial }).catch((e) => {
+        logWarn(`files: ${String(e)}`);
+        say("Couldn't open the phone's files", "bad", String(e));
+      });
+    },
+    [say],
+  );
 
   // ── Help ──
   const [diagBusy, setDiagBusy] = useState(false);
@@ -943,6 +955,13 @@ export default function App() {
             <MenuItem icon="activity" disabled={diagBusy} onSelect={pick(collectDiagnostics)}>
               {diagBusy ? "Creating report…" : "Create a diagnostics report"}
             </MenuItem>
+            {tray.here && (
+              <>
+                <div className="menu-sep" />
+                <p className="menu-label">When this window is closed</p>
+                <StaysItem />
+              </>
+            )}
             <div className="menu-sep" />
             <p className="menu-label">If the desktop is stuck</p>
             <MenuItem icon="home" onSelect={pick(backToLauncher)}>
@@ -1017,6 +1036,7 @@ export default function App() {
                 diagnostics: collectDiagnostics,
                 showDesktop,
                 goWireless: switchToWireless,
+                files: tray.here ? openFiles : undefined,
                 home: backToLauncher,
                 closeTop: closeTopWindow,
                 disconnect: stopDesktop,
@@ -1081,5 +1101,16 @@ export default function App() {
       )}
       <ClosePrompt devices={devices} />
     </div>
+  );
+}
+
+/** On or off, and the menu stays open: what it says now is the answer. */
+function StaysItem() {
+  const [tray, stay] = useTray();
+  const stays = tray.onClose === "tray";
+  return (
+    <MenuItem icon="power" toggles checked={stays} onSelect={() => stay(!stays)}>
+      Keep the icon {BY_THE_CLOCK}
+    </MenuItem>
   );
 }

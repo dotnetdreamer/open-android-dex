@@ -1,12 +1,14 @@
 package com.ccrstech.openandroiddex.wmd;
 
 import android.content.ClipData;
+import android.content.ClipDescription;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
+import android.os.PersistableBundle;
 import android.os.SystemClock;
 
 import java.lang.reflect.Constructor;
@@ -49,6 +51,16 @@ final class AppClipboard {
 
     /** The label a computer's text carries on the phone, where any app may read it. */
     private static final String LABEL = "Open Android DeX";
+    /**
+     * Said in the description of every clip set here: nobody copied this on the
+     * phone. It is a computer's text, typed text on loan, or what the clipboard
+     * held before that. Another server on this phone (AppServers) hears of each
+     * change too, and must not take it for a copy: its computer would put it on
+     * its own clipboard, over what the person has there.
+     */
+    private static final String NOT_COPIED = "com.ccrstech.openandroiddex.NOT_COPIED";
+    /** Android's own name for a clip nobody should see on the screen: ClipDescription.EXTRA_IS_SENSITIVE, from Android 13 on. */
+    private static final String SECRET = "android.content.extra.IS_SENSITIVE";
     /**
      * How long after this side sets the clipboard the same text is its own
      * arrival, not a copy. Only that long: the same text copied again later,
@@ -101,7 +113,9 @@ final class AppClipboard {
     }
 
     private void changed() {
-        List<AppOffers.Item> files = files(clip());
+        ClipData clip = clip();
+        if (clip != null && says(clip.getDescription(), NOT_COPIED)) return;
+        List<AppOffers.Item> files = files(clip);
         if (!files.isEmpty()) {
             given = null;
             Listener l = listener;
@@ -130,14 +144,22 @@ final class AppClipboard {
         }
     }
 
-    /** The computer's text, for the next paste. */
-    synchronized void set(String text) {
+    /**
+     * The computer's text, for the next paste. A {@code secret} one, which a
+     * password manager there marked, keeps such a mark on the phone: Android 13
+     * and later show nothing of it, and a keyboard can leave it out of what it
+     * remembers.
+     */
+    synchronized void set(String text, boolean secret) {
         if (text == null || text.isEmpty()) return;
         // What the person copied replaces any loan: it is not given back over.
         lent = null;
         lentFrom = null;
-        if (text.equals(read())) return;
-        put(ClipData.newPlainText(LABEL, text), text);
+        ClipData there = clip();
+        if (there != null && text.equals(textOf(there)) && (!secret || says(there.getDescription(), SECRET))) return;
+        ClipData clip = ClipData.newPlainText(LABEL, text);
+        if (secret) mark(clip.getDescription(), SECRET);
+        put(clip, text);
     }
 
     /**
@@ -181,9 +203,20 @@ final class AppClipboard {
         }
     }
 
-    /** Set the clipboard without saying so: {@code text} is not sent back up as a copy. */
+    private static boolean says(ClipDescription d, String mark) {
+        return d != null && d.getExtras() != null && d.getExtras().getBoolean(mark);
+    }
+
+    private static void mark(ClipDescription d, String mark) {
+        PersistableBundle extras = d.getExtras() == null ? new PersistableBundle() : new PersistableBundle(d.getExtras());
+        extras.putBoolean(mark, true);
+        d.setExtras(extras);
+    }
+
+    /** Set the clipboard without saying so: {@code text} is not sent back up as a copy, by this server or another. */
     private void put(ClipData clip, String text) {
         try {
+            mark(clip.getDescription(), NOT_COPIED);
             given = text;
             givenAt = SystemClock.uptimeMillis();
             clipboard.setPrimaryClip(clip);

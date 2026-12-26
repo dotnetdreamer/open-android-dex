@@ -31,6 +31,8 @@ public final class MuteRules {
         /** Reads that answer before reading throws: -1, never. */
         volatile int readsLeft = -1;
         volatile Boolean capturing = false;
+        /** The server a computer is on, besides the one that asks; null, none. */
+        volatile String inUse;
         /** Run once, as an unmute begins: another server doing something meanwhile. */
         final AtomicReference<Runnable> onUnmute = new AtomicReference<>();
         final List<String> log = new ArrayList<>();
@@ -67,6 +69,11 @@ public final class MuteRules {
         public Boolean capturing() {
             if (throwsOnCapturing) throw new IllegalStateException("no audio policy");
             return capturing;
+        }
+
+        @Override
+        public boolean inUse(String server) {
+            return server.equals(inUse);
         }
 
         @Override
@@ -159,6 +166,8 @@ public final class MuteRules {
             section("a mark lost, then a newer server's", MuteRules::aLostMarkThenANewerOne);
             section("no turn among the servers", MuteRules::noTurn);
             section("a server replaced", MuteRules::twoServers);
+            section("a server beside one in use", MuteRules::besideOneInUse);
+            section("which server a computer is on", MuteRules::whoIsOn);
             section("another process holding the turn", MuteRules::anotherProcess);
         } finally {
             for (File f : dir.listFiles()) f.delete();
@@ -207,15 +216,16 @@ public final class MuteRules {
         Thread.sleep(150);
         check("still held while no capture runs", s.muted);
         s.capturing = true;
-        check("plays once the capture runs", within(300, () -> !s.muted) && !mk.exists() && s.said("capture began"));
+        // The stream plays a moment before its mark goes and the server says why: the checks of a hold wait for the words.
+        check("plays once the capture runs", within(300, () -> s.said("capture began")) && !s.muted && !mk.exists());
 
         a.mute(OPEN);
         s.capturing = false;
         long t0 = System.currentTimeMillis();
         a.unmute(true);
-        boolean played = within(HOLD + 500, () -> !s.muted);
+        boolean played = within(HOLD + 500, () -> !s.muted && s.said("no capture began"));
         long took = System.currentTimeMillis() - t0;
-        check("no capture: held for the whole hold, then it plays", played && took >= HOLD - 20 && s.said("no capture began"), took + " ms");
+        check("no capture: held for the whole hold, then it plays", played && took >= HOLD - 20, took + " ms");
 
         a.mute(OPEN);
         s.capturing = null;
@@ -223,10 +233,10 @@ public final class MuteRules {
         a.unmute(true);
         Thread.sleep(HOLD / 2);
         boolean heldHalf = s.muted;
-        played = within(HOLD + 500, () -> !s.muted);
+        played = within(HOLD + 500, () -> !s.muted && s.said("could not say"));
         took = System.currentTimeMillis() - t0;
         check("a phone that cannot say: held the whole hold too, not let go on a guess",
-                heldHalf && played && took >= HOLD - 20 && s.said("could not say"), took + " ms");
+                heldHalf && played && took >= HOLD - 20, took + " ms");
 
         a.mute(OPEN);
         s.capturing = false;
@@ -343,8 +353,8 @@ public final class MuteRules {
         p.throwsOnCapturing = true;
         long t0 = System.currentTimeMillis();
         q.unmute(true);
-        boolean played = within(HOLD + 500, () -> !p.muted);
-        check("an audio policy that throws is one that cannot say: held the whole hold", played && System.currentTimeMillis() - t0 >= HOLD - 20 && p.said("could not say"));
+        boolean played = within(HOLD + 500, () -> !p.muted && p.said("could not say"));
+        check("an audio policy that throws is one that cannot say: held the whole hold", played && System.currentTimeMillis() - t0 >= HOLD - 20);
     }
 
     /** The third audit's: a mute that took and then threw lost its mark, and the next server could not undo it. */
@@ -430,6 +440,44 @@ public final class MuteRules {
         check("…and the mark stays for the next server", "A".equals(owner(mk)));
         s.readsLeft = -1;
         check("then off when it reads", a.unmute(false) == null && !s.muted && !a.on() && !mk.exists());
+    }
+
+    /** The program that shows the phone's own screen has a server beside the app's, and both have their computer. */
+    static void besideOneInUse() throws Exception {
+        Stream s = new Stream();
+        File mk = mark("beside");
+        AppMute app = server(s, mk, "app");
+        app.mute(OPEN);
+        s.inUse = "app";
+        AppMute screen = server(s, mk, "screen");
+        check("started beside it, it leaves the mute and the mark", s.muted && "app".equals(owner(mk)) && s.said("which a computer is on"));
+        screen.lift("the last window has closed");
+        check("and so does its end", s.muted && "app".equals(owner(mk)));
+        screen.mute(OPEN);
+        screen.lift("the last window has closed");
+        check("muted there as well, and ended: still the first one's", s.muted && "app".equals(owner(mk)));
+        check("whose own computer undoes it", app.unmute(false) == null && !s.muted && !mk.exists());
+
+        app.mute(OPEN);
+        s.inUse = null; // its computer has gone, and it waits for it
+        server(s, mk, "later");
+        check("once its computer has gone, the next server undoes it", !s.muted && !mk.exists());
+    }
+
+    /** /proc/net/unix as a phone prints it: a server that listens, and the connections made to it, under one name. */
+    static void whoIsOn() {
+        String unix = "Num       RefCount Protocol Flags    Type St Inode Path\n"
+                + "0000000000000000: 00000002 00000000 00010000 0001 01 6134840 @apps-one\n"
+                + "0000000000000000: 00000003 00000000 00000000 0001 03 6131978 @apps-one\n"
+                + "0000000000000000: 00000002 00000000 00010000 0001 01 6134841 @apps-two\n"
+                + "0000000000000000: 00000003 00000000 00000000 0001 03 6131979\n";
+        check("one with a connection is in use", AppServers.heard(unix, "apps-one"));
+        check("one that only listens is not", !AppServers.heard(unix, "apps-two"));
+        check("nor one that is not there, or named only in part", !AppServers.heard(unix, "apps") && !AppServers.heard(unix, "apps-one-more"));
+        // The first one's computers have all fallen asleep: it says so by a second name of its own.
+        String asleep = unix + "0000000000000000: 00000002 00000000 00000000 0001 01 6134842 @apps-one-silent\n";
+        check("nor one whose computers say nothing any more, connected as they are", !AppServers.heard(asleep, "apps-one"));
+        check("which is that one's alone", AppServers.heard(asleep + "0000000000000000: 00000003 00000000 00000000 0001 03 6131980 @apps-two\n", "apps-two"));
     }
 
     static void twoServers() throws Exception {

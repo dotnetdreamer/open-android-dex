@@ -45,6 +45,8 @@ access it through the built-in Web viewer in a browser.
 - **Get your messages and calls on your computer**, and reply or answer without picking up your phone
 - **Copy and paste between your phone and computer**, and drag files onto your phone
 - **Send anything from your phone to your computer** from the share menu, and see new photos there as you take them
+- **Open your phone's files in File Explorer or Finder**, and copy files both ways, over the cable or Wi‑Fi
+- **Open your phone's own screen in a window**, and use your phone with your mouse and keyboard
 - **Put your computer online with your phone's internet**, over the cable, with no hotspot to set up and your phone's VPN included
 - **Use your phone as a touchpad** to move the mouse and click
 - **Pull out the cable and keep working** over Wi-Fi
@@ -272,9 +274,10 @@ your computer. No emulator, and nothing to install twice.
   buttons and an **Aim** on top. Drag each one onto the game's button, then
   click it to pick a key. W A S D moves, the mouse aims, and a key
   presses a button for as long as you hold it
-- **Each game remembers its controls.** Once a game has them, F8 turns them
-  on and off in its window (⌘G on a Mac); in every other window F8 and ⌘G
-  stay the app's. **Export** saves them as a small file you can send to
+- **Each game remembers its controls**, in its own window and in the one of
+  [your phone's own screen](#your-phones-own-screen-in-a-window). Once a game
+  has them, F8 turns them on and off there (⌘G on a Mac); everywhere else F8
+  and ⌘G stay the app's. **Export** saves them as a small file you can send to
   someone, and **Import** takes one
 - **Esc always gives your mouse back**
 - **Check the game's rules first.** Some online games do not allow a
@@ -345,6 +348,70 @@ The photos need nothing installed on your phone. *Send to computer* needs
 the Open Android DeX app on it, which the desktop puts there; if you only
 use your apps in windows, the Photos tab has a button for it. How it works:
 [doc/send-to-computer.md](doc/send-to-computer.md).
+
+### Your phone's files, in File Explorer and Finder
+
+Close the Open Android DeX window, and a small icon can stay: by the clock on
+Windows, in the menu bar on a Mac. The icon uses about 3 MB of memory on Windows
+and about 12 MB on a Mac. Click the icon, choose your phone, and your phone's
+files open in File Explorer or Finder like any other folder. The phone's folder
+has the Open Android DeX logo, so you always know which folder is your phone.
+
+- **Copy, paste, drag, rename and delete**, both ways, just like in your other folders
+- **Open a photo, a film or a document straight from your phone.** Save the document, and the new version is on your phone a moment later
+- **Many files travel at the same time**, so a folder full of photos arrives sooner than from Windows' own phone folder
+- **See how far a copy is.** On Windows a small card shows how fast the files travel and how much time is left, with a button to stop. On a Mac the icon fills a bar while files go to your phone
+- **On Windows, drag a photo out and the photo stays on your phone too.** To move a file instead, use Cut and Paste, or hold Shift while you drag
+- **A memory card has a folder of its own**, called *SD card*, beside your phone's folders
+- **Works over the cable and over Wi‑Fi.** Two phones or more can be open at once, each in a folder with the phone's own name
+- **Nothing to install**, on your phone or on your computer, and no administrator password
+
+The first time you close the window, the app asks if the icon should stay.
+You can change your answer later: the switch is called *Keep the icon by the
+clock* (on a Mac, *Keep the icon in the menu bar*), in the app's help menu.
+*Quit* in the icon's menu closes everything.
+
+On a Mac you need macOS 13 or newer. Your phone is in the list at the left of a
+Finder window, under *Locations*. One phone is called *Open Android DeX* there;
+with two phones, each entry also has the phone's own name. The first time, click
+*Enable* at the top of the Finder window that opens. If macOS also asks about devices on your local
+network, click *Allow*: without a cable your phone can only be reached that way.
+How all of this works: [doc/tray-and-files.md](doc/tray-and-files.md).
+
+### Your phone's own screen, in a window
+
+Sometimes you want your phone just as it is, without picking the phone up. Choose
+*Phone screen*, and your phone's own screen opens in a window on your computer.
+Click, scroll and type there with your mouse and keyboard, over the cable or
+over Wi‑Fi. The picture opens at once over the cable, and keeps up with what you
+do, also over a weak Wi‑Fi. *Phone screen* is in three places:
+
+- **In the small icon** by the clock, or in the menu bar on a Mac. The app's window can stay closed
+- **In the app's *Apps* tab**, as the first tile
+- **Inside the desktop**, among the tiles at the top of *Apps*, and in *Start* with the Windows 11 look. Your phone's screen then opens beside the desktop, and you can use both
+
+What you can do in the window:
+
+- **Drag files in.** Drop a photo on a chat, and the chat gets the photo. Drop a file on the bar at the top of the window, and the file goes to the *Download* folder on your phone
+- **Drag files out** of the apps that let you, and drop the files in a folder on your computer. Android's own *Files* app does not let you: open [your phone's files](#your-phones-files-in-file-explorer-and-finder) on your computer instead
+- **Copy and paste.** Text goes both ways. Pictures and files you copy on your phone come to your computer
+- **Choose where the sound plays** with the speaker button in the bar: your computer (Android 11 or newer), your phone, or both (Android 13 or newer)
+- **Turn your phone**, and the window turns with the phone
+- **Play your phone's games with a controller** that is connected to your computer, or with your keyboard and mouse: open the game, then choose *Set up game controls…* in *More*. The controls rest while you look at another app, and are back when you are back in the game. [How they work](#play-your-phones-games-on-your-computer)
+- **Go back** with a right click and home with the middle button. *More* in the bar has your open apps, your notifications and the full screen
+- **Pull out the cable**, and the window stays open and goes on over Wi‑Fi, if your phone is connected over Wi‑Fi too. Plug the cable in again, and the window goes back to the cable
+- **Keep your phone dark while you use it**, with *Phone's own screen off* in *More*. A click wakes a phone that is asleep
+- **Open two phones in two windows**, each with the phone's own name. Choose *Phone screen* again, and the window that is open comes to the front
+
+Dropping files on an app and dragging files out need Android 12 or newer, and the
+Open Android DeX app on your phone. The desktop puts the app there. If you never
+open the desktop, choose *Set up dragging files* in *More*.
+
+On Linux, and on a Mac with macOS 12 or older, the window is a simpler one, without
+the bar. Files you drop there go to the *Download* folder on your phone, and the
+app tells you when the window is open already.
+
+How the window works: [doc/phone-screen.md](doc/phone-screen.md).
 
 ### Your phone's internet on your computer
 
@@ -752,6 +819,16 @@ app is optional, and you can switch back in Android's default-app settings.
 </details>
 
 <details>
+<summary><b>I closed the app, but a small icon is still by the clock or in the menu bar. How do I remove the icon?</b></summary>
+
+Click the icon (on Windows with the right mouse button) and choose *Quit*. To
+stop the icon from staying the next time, untick *Stay here when the app is
+closed* in the same menu, or turn off *Keep the icon by the clock* in the app's
+help menu. Closing the window then closes the whole app. If files are still being
+copied when you choose *Quit*, the copy finishes first.
+</details>
+
+<details>
 <summary><b>Why does it want to read my notifications?</b></summary>
 
 Because that is the only way Android lets an app show them. It is the same
@@ -903,6 +980,9 @@ npm run tauri dev
 `npm run tauri dev` is **the** way to run this. It rebuilds both phone side
 payloads, deploys them, and applies permissions in the order that matters.
 Hand launching scrcpy or sideloading the APK skips all of that.
+
+The very first run compiles everything, which can take half an hour on a busy
+computer. Every run after it only builds what has changed.
 
 ```bash
 npm run tauri build     # Windows -> bundle/nsis/ ; macOS -> bundle/{macos,dmg}/

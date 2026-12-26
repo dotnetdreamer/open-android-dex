@@ -83,6 +83,14 @@ final class Screen {
     }
 
     /**
+     * The phone has slept since: whatever we darkened it lights itself as it
+     * wakes, and there is nothing of ours left to undo.
+     */
+    static synchronized void slept() {
+        forcedOff = false;
+    }
+
+    /**
      * Tokens for the physical displays.
      *
      * Android 14 moved these two lookups out of SurfaceControl and into DisplayControl,

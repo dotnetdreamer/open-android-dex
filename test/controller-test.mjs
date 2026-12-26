@@ -356,10 +356,8 @@ async function main() {
   }
   if (!installed.has(LAUNCHER)) throw new Error("no launcher on the phone: open the desktop once, or a window's More → Use phone as game controller");
   if (!installed.has(A.pkg) || !installed.has(B.pkg)) throw new Error(`needs ${A.pkg || "Files"} and ${B.pkg || "a calculator or a clock"} on the phone`);
-  // Never on a locked phone: its taps would land on the lock screen. Woken first, and asked to
-  // unlock, which a phone with no secure lock does.
+  // Never on a locked phone: its taps would land on the lock screen, and unlocking it is its owner's.
   sh("input keyevent KEYCODE_WAKEUP");
-  sh("wm dismiss-keyguard");
   await sleep(800);
   const locked = locks();
   if (locked) {
@@ -369,8 +367,6 @@ async function main() {
   const overlayBefore = overlay();
   sh(`appops set ${LAUNCHER} SYSTEM_ALERT_WINDOW default`);
   spawnSync(ADB, adbArgs("push", DEX, PHONE_DEX));
-  sh("input keyevent KEYCODE_WAKEUP");
-  sh("wm dismiss-keyguard");
   sh("input keyevent KEYCODE_HOME");
   await sleep(800);
   sh("logcat -c");

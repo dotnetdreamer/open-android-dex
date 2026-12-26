@@ -27,7 +27,10 @@ pub mod meta {
 
 /// Android's KeyEvent.KEYCODE_* for the keys the window sends.
 pub mod code {
+    /// The phone's own keys, for the window of its screen.
+    pub const HOME: u16 = 3;
     pub const BACK: u16 = 4;
+    pub const RECENTS: u16 = 187;
     pub const FORWARD: u16 = 125;
     pub const ENTER: u16 = 66;
     pub const DEL: u16 = 67;

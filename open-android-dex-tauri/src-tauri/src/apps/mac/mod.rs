@@ -36,14 +36,21 @@
 //! the screen, in the middle, as Remote Desktop's does on Windows; while it is
 //! up, a little tab with an arrow there says where it is. Esc leaves.
 //!
+//! A window can show the phone's own screen instead of an app
+//! (doc/phone-screen.md). It is this same window; what differs is in screen.rs.
+//!
 //! Everything AppKit is touched on the main thread, through the main dispatch
 //! queue (which runs during a window's drag and resize as well).
 
+pub mod pads;
+mod screen;
 mod video;
+
+pub use screen::open as open_screen;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -64,6 +71,7 @@ use objc2_app_kit::{
     NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView, NSWindow, NSWindowCollectionBehavior,
     NSWindowDelegate, NSWindowStyleMask, NSWindowTabbingMode, NSWorkspace,
 };
+use objc2_av_foundation::AVSampleBufferDisplayLayer;
 use objc2_foundation::{
     ns_string, NSArray, NSAttributedString, NSAttributedStringKey, NSData, NSError, NSInteger, NSNotFound,
     NSNotification, NSOperationQueue, NSPoint, NSQualityOfService, NSRange, NSRangePointer, NSRect, NSSize, NSString,
@@ -74,16 +82,17 @@ use serde_json::json;
 
 use super::drops;
 use super::fetch::{self, Offer, Taking};
+use super::gamepad;
 use super::game::{self, engine::Event as GameEvent, engine::Input as GameInput, engine::MouseButton, engine::WheelWay};
 use super::keys::{self, mac as mk};
-use super::link::{self, DisplaySize, Event, Host, Link, NetSpec, Refused, Route, Spec, Surface};
+use super::link::{self, DisplaySize, Event, Host, Launcher, Link, NetSpec, Panel, Refused, Room, Route, Screen, Spec, Surface};
+use super::place::At;
 use super::shape;
 use super::sound;
+use super::underway::{self, Underway};
 use super::wire;
 use video::{Fed, Feed};
 
-/// How long a note stays under the title bar once nothing is happening any more.
-const NOTE_MS: u64 = 4500;
 /// The title bar's height a window is fitted to its screen with, in points:
 /// macOS 26's (doc/sharp-desktop.md, "The fit").
 const TITLE_BAR: f64 = 32.0;
@@ -198,6 +207,31 @@ impl Window {
     pub fn game(&self) -> Option<Arc<game::Session>> {
         self.shared.game.clone()
     }
+
+    /// Where the picture of the phone's own screen is on this Mac's, in points
+    /// from the top left of the first one: for the next window to open there.
+    /// None while it is minimised, zoomed or full screen, and in an app's window.
+    #[allow(dead_code)]
+    pub fn place(&self) -> Option<At> {
+        screen::place_of(self.id)
+    }
+
+    /// Wake the phone, if it sleeps.
+    #[allow(dead_code)]
+    pub fn wake(&self) {
+        self.shared.link.wake();
+    }
+}
+
+/// This thread goes before whatever else this Mac is busy with: the link's own
+/// say so, which bring the phone's screen and take the hand on it there.
+pub fn urgent() {
+    unsafe extern "C" {
+        /// libSystem's (pthread/qos.h).
+        fn pthread_set_qos_class_self_np(class: u32, relative: i32) -> i32;
+    }
+    const USER_INTERACTIVE: u32 = 0x21;
+    unsafe { pthread_set_qos_class_self_np(USER_INTERACTIVE, 0) };
 }
 
 /// The scale of the screen the pointer is on — the one a click just opened something from.
@@ -232,8 +266,14 @@ struct Shared {
     /// The key window: the one in front, what the keyboard types into. A
     /// window resigns it when this app stops being the active one, too.
     front: AtomicBool,
-    /// Its game controls (apps/game): an Android app's window's.
+    /// Its game controls (apps/game): an Android app's, or those of whichever
+    /// app is in front on the phone's own screen.
     game: Option<Arc<game::Session>>,
+    /// In a window of the phone's own screen: the room there is for its
+    /// picture, as the main thread last reckoned it (screen.rs). None in an app's.
+    room: Option<Mutex<Room>>,
+    /// There, too: the phone was turned, and no picture has come since (screen.rs).
+    turned: AtomicBool,
 }
 
 /// How the picture has been doing, for the log every ten seconds.
@@ -245,19 +285,60 @@ struct Stats {
 }
 
 impl Shared {
+    fn new(
+        link: Arc<Link>,
+        id: u64,
+        label: &str,
+        device: &str,
+        linux: bool,
+        game: Option<Arc<game::Session>>,
+        room: Option<Mutex<Room>>,
+    ) -> Shared {
+        Shared {
+            link,
+            id,
+            label: Mutex::new(label.to_string()),
+            area: Mutex::new((0, 0)),
+            scale_milli: AtomicU32::new(2000),
+            feed: Mutex::new(Feed::new()),
+            picture: Mutex::new(((0, 0), (0, 0))),
+            linux,
+            asked_close: Mutex::new(None),
+            resized_at: Mutex::new(Instant::now()),
+            stats: Mutex::new(Stats { since: Instant::now(), frames: 0, ages: Vec::new() }),
+            device: device.to_string(),
+            note_seq: Arc::new(AtomicU64::new(0)),
+            front: AtomicBool::new(false),
+            game,
+            room,
+            turned: AtomicBool::new(false),
+        }
+    }
+
     fn scale(&self) -> f64 {
         self.scale_milli.load(Ordering::SeqCst) as f64 / 1000.0
     }
 
     fn ask_size(&self) {
-        self.link.ask_size(Surface::wanted(self));
+        match &self.room {
+            None => self.link.ask_size(Surface::wanted(self)),
+            // Until its first picture the link itself tells the phone what room there is, as it opens and with each new size.
+            Some(_) if self.link.is_live() => self.link.ask_room(Surface::room(self)),
+            Some(_) => {}
+        }
     }
 
     fn shown(&self, pts: u64) {
-        if !self.link.is_live() {
-            with_window(self.id, |_, v| v.say(None));
-        }
+        // The first picture, or in a window of the phone's screen the first
+        // since the phone was lost: none that was still under way as it went.
+        let waiting = !self.link.is_live() || (self.room.is_some() && self.link.is_lost());
         self.link.shown();
+        if waiting && !self.link.is_lost() {
+            with_window(self.id, |_, v| v.phone_is_back());
+        }
+        if self.turned.swap(false, Ordering::SeqCst) {
+            with_window(self.id, |_, v| v.last_goes());
+        }
         let mut s = self.stats.lock().unwrap();
         s.frames += 1;
         if let Some(age) = self.link.age_ms(pts) {
@@ -300,17 +381,21 @@ impl Surface for Shared {
         match fed {
             Ok(Fed::Shown) => self.shown(pts),
             Ok(Fed::Nothing) => {}
-            Ok(Fed::WantsKeyFrame) => self.link.send(wire::json(&json!({"t": "keyframe"}))),
+            Ok(Fed::WantsKeyFrame) => self.link.ask_key_frame(),
             Err(e) => {
                 log::warn!("apps: {}: {e}", self.label.lock().unwrap());
                 if !self.link.is_live() {
-                    self.say(Some("This Mac could not show the app's picture.".into()));
+                    let what = if self.room.is_some() { "your phone's screen" } else { "the app's picture" };
+                    self.say(Some(format!("This Mac could not show {what}.")));
                 }
             }
         }
     }
 
     fn format(&self, coded: (u32, u32), content: (u32, u32)) {
+        if self.room.is_some() {
+            return self.make_ready(coded, content);
+        }
         *self.picture.lock().unwrap() = (coded, content);
         with_window(self.id, |_, v| v.lay_out_picture());
     }
@@ -326,7 +411,8 @@ impl Surface for Shared {
             }
             *label = name.to_string();
         }
-        if let Some(g) = &self.game {
+        // In a window of the phone's own screen the name is the phone's, not its game's.
+        if let Some(g) = self.game.as_ref().filter(|_| self.room.is_none()) {
             g.named(name);
         }
         let name = name.to_string();
@@ -348,12 +434,13 @@ impl Surface for Shared {
     fn note(&self, text: Option<String>, busy: bool) {
         let seq = self.note_seq.fetch_add(1, Ordering::SeqCst) + 1;
         let id = self.id;
+        let stays = Duration::from_millis(link::note_ms(text.as_deref().unwrap_or_default()).into());
         with_window(id, move |_, v| v.show_note(text.as_deref()));
         if busy {
             return;
         }
         let latest = self.note_seq.clone();
-        if let Ok(when) = DispatchTime::try_from(Duration::from_millis(NOTE_MS)) {
+        if let Ok(when) = DispatchTime::try_from(stays) {
             let _ = DispatchQueue::main().after(when, move || {
                 if latest.load(Ordering::SeqCst) == seq {
                     with_window(id, |_, v| v.show_note(None));
@@ -381,6 +468,48 @@ impl Surface for Shared {
 
     fn dragged(&self, offer: Option<Offer>) {
         with_window(self.id, move |_, v| v.carry_out(offer));
+    }
+
+    fn screen(&self, screen: Screen) {
+        with_window(self.id, move |_, v| v.phone_is(screen.shape()));
+        // Turned, its game has its other set of controls, or none (apps/game).
+        if let Some(g) = &self.game {
+            g.follow();
+        }
+    }
+
+    fn front(&self, app: Option<link::App>) {
+        if let Some(g) = &self.game {
+            g.in_front(app);
+        }
+    }
+
+    fn room(&self) -> Room {
+        self.room.as_ref().map(|r| *r.lock().unwrap()).unwrap_or_default()
+    }
+
+    /// The phone's own screen: its last picture stays, dimmed, under a line that says so, until the next
+    /// one comes ([`shown`](Shared::shown)). Over an app the app around the window has a note for it.
+    fn lost(&self) {
+        with_window(self.id, |_, v| {
+            v.no_drag_of_the_phones();
+            v.phone_is_away();
+        });
+    }
+
+    /// Unless its connection went as well: then a picture on the next one takes the line away (shown).
+    fn heard(&self) {
+        if self.link.is_live() && !self.link.is_lost() {
+            with_window(self.id, |_, v| v.phone_is_back());
+        }
+    }
+
+    fn dark(&self, on: bool, can: bool) {
+        with_window(self.id, move |_, v| v.panel_is(on, can));
+    }
+
+    fn launcher(&self, state: Launcher) {
+        with_window(self.id, move |_, v| v.launcher_is(state));
     }
 }
 
@@ -446,6 +575,22 @@ fn with_window(id: u64, f: impl FnOnce(&NSWindow, &AppView) + Send + 'static) {
         let parts = OPEN.with(|o| o.borrow().get(&id).map(|p| (p.window.clone(), p.view.clone())));
         if let Some((w, v)) = parts {
             f(&w, &v);
+        }
+    });
+}
+
+/// Let go of window `id`, closed, once AppKit is done closing it. One that
+/// closes from outside while its menu is open or a drag out of it under way is
+/// kept until that is over: AppKit, and what called it, go on with the view then.
+fn forget(id: u64) {
+    DispatchQueue::main().exec_async(move || {
+        let busy = |p: &Parts| p.view.ivars().menu.borrow().is_some() || p.view.ivars().out.get() == Out::Dragging;
+        if !OPEN.with(|o| o.borrow().get(&id).is_some_and(busy)) {
+            // Out of the table first: what goes with the window may look into that.
+            let gone = OPEN.with(|o| o.borrow_mut().remove(&id));
+            drop(gone);
+        } else if let Ok(when) = DispatchTime::try_from(Duration::from_millis(200)) {
+            let _ = DispatchQueue::main().after(when, move || forget(id));
         }
     });
 }
@@ -615,13 +760,18 @@ fn warp(p: NSPoint, mtm: MainThreadMarker) {
     let _ = objc2_core_graphics::CGWarpMouseCursorPosition(NSPoint::new(p.x, top - p.y));
 }
 
-/// What the main thread needs to make the window.
+/// What the main thread needs to make a window.
 struct Look {
     id: u64,
     label: String,
-    device: String,
-    via: &'static str,
+    subtitle: String,
+    /// The line in it until its picture comes.
+    waiting: String,
     icon_png: Option<Vec<u8>>,
+}
+
+/// Where an app's window opens, and how large.
+struct Opens {
     cascade: u32,
     size: Option<(u32, u32)>,
     /// How its app's last window closed (shape.rs).
@@ -631,59 +781,24 @@ struct Look {
 /// Open a window for `spec`; it runs until it is closed. The window shows at
 /// once, with the app's name, and the picture follows.
 pub fn open(spec: Spec, host: Arc<dyn Host>) -> Result<Arc<Window>, String> {
+    video::warm_up();
     let (link, out_rx) = Link::new(spec.clicked, host);
-    let shared = Arc::new(Shared {
-        link,
-        id: spec.id,
-        label: Mutex::new(spec.label.clone()),
-        area: Mutex::new((0, 0)),
-        scale_milli: AtomicU32::new(2000),
-        feed: Mutex::new(Feed::new()),
-        picture: Mutex::new(((0, 0), (0, 0))),
-        linux: spec.linux.is_some(),
-        asked_close: Mutex::new(None),
-        resized_at: Mutex::new(Instant::now()),
-        stats: Mutex::new(Stats { since: Instant::now(), frames: 0, ages: Vec::new() }),
-        device: spec.device.clone(),
-        note_seq: Arc::new(AtomicU64::new(0)),
-        front: AtomicBool::new(false),
-        game: spec.game.clone(),
-    });
+    let linux = spec.linux.is_some();
+    let shared = Arc::new(Shared::new(link, spec.id, &spec.label, &spec.device, linux, spec.game.clone(), None));
     if let Some(g) = &shared.game {
         g.attach(shared.link.clone(), shared.clone());
     }
     let look = Look {
         id: spec.id,
         label: spec.label.clone(),
-        device: spec.device.clone(),
-        via: spec.via,
+        subtitle: link::way_line(&spec.device, spec.via),
+        waiting: format!("Opening on {}…", if spec.device.is_empty() { "your phone" } else { &spec.device }),
         icon_png: spec.icon_png.clone(),
-        cascade: spec.cascade,
-        size: spec.size,
-        shape: spec.shape,
     };
-    let (tx, rx) = mpsc::channel::<()>();
-    // Whichever comes first: the main thread starting on the window, or this
-    // giving up on it. One made after would be no one's — its picture never
-    // coming — and the open asked for again beside it.
-    let begun = Arc::new(AtomicBool::new(false));
+    let opens = Opens { cascade: spec.cascade, size: spec.size, shape: spec.shape };
     {
-        let (shared, begun) = (shared.clone(), begun.clone());
-        DispatchQueue::main().exec_async(move || {
-            if begun.swap(true, Ordering::SeqCst) {
-                return;
-            }
-            let mtm = MainThreadMarker::new().expect("the main queue runs on the main thread");
-            make(mtm, &look, &shared);
-            let _ = tx.send(());
-        });
-    }
-    if rx.recv_timeout(Duration::from_secs(10)).is_err() {
-        if !begun.swap(true, Ordering::SeqCst) {
-            return Err("the window did not open".to_string());
-        }
-        // Being made as this gave up: it is moments away.
-        rx.recv().map_err(|_| "the window did not open".to_string())?;
+        let shared = shared.clone();
+        on_main(move |mtm| make(mtm, &look, &opens, &shared))?;
     }
     let net = NetSpec {
         serial: spec.serial.clone(),
@@ -705,28 +820,87 @@ pub fn open(spec: Spec, host: Arc<dyn Host>) -> Result<Arc<Window>, String> {
     }))
 }
 
-/// The window, on the screen the pointer is on (the one the click was made
+/// Make a window on the main thread, and wait until it is made.
+fn on_main(make: impl FnOnce(MainThreadMarker) + Send + 'static) -> Result<(), String> {
+    let (tx, rx) = mpsc::channel::<()>();
+    // Whichever comes first: the main thread starting on the window, or this
+    // giving up on it. One made after would be no one's — its picture never
+    // coming — and the open asked for again beside it.
+    let begun = Arc::new(AtomicBool::new(false));
+    let starting = begun.clone();
+    DispatchQueue::main().exec_async(move || {
+        if starting.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        make(MainThreadMarker::new().expect("the main queue runs on the main thread"));
+        let _ = tx.send(());
+    });
+    if rx.recv_timeout(Duration::from_secs(10)).is_err() {
+        if !begun.swap(true, Ordering::SeqCst) {
+            return Err("the window did not open".to_string());
+        }
+        // Being made as this gave up: it is moments away.
+        rx.recv().map_err(|_| "the window did not open".to_string())?;
+    }
+    Ok(())
+}
+
+/// An app's window, on the screen the pointer is on (the one the click was made
 /// on), cascaded from the windows already open: as its app's last window
 /// closed (shape.rs), a phone's shape the first time, or a Linux window's own
 /// size.
-fn make(mtm: MainThreadMarker, look: &Look, shared: &Arc<Shared>) {
+fn make(mtm: MainThreadMarker, look: &Look, opens: &Opens, shared: &Arc<Shared>) {
     let screen = screen_under_pointer(mtm);
     let (visible, scale) = screen
         .as_ref()
         .map(|s| (s.visibleFrame(), s.backingScaleFactor()))
         .unwrap_or((NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1440.0, 900.0)), 2.0));
     let room = (visible.size.width, visible.size.height);
-    let (w, h, zoomed) = match look.size {
+    let (w, h, zoomed) = match opens.size {
         // A Linux window asked for its size, in pixels.
         Some((pw, ph)) => {
             let (w, h) = shape::fit(((pw.max(160) as f64) / scale, (ph.max(120) as f64) / scale), room, TITLE_BAR);
             (w, h, false)
         }
-        None => shape::opening(look.shape, room, TITLE_BAR),
+        None => shape::opening(opens.shape, room, TITLE_BAR),
     };
     let (w, h) = (w.round(), h.round());
-    let content = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(w, h));
+    let (window, view) = build(mtm, look, NSSize::new(w, h), shared, None);
+    window.setContentMinSize(NSSize::new(240.0, 320.0));
+    let frame = window.frame();
+    let step = 28.0 * (opens.cascade % 8) as f64;
+    let x = visible.origin.x + (visible.size.width - frame.size.width) / 2.0 + step;
+    let y = visible.origin.y + (visible.size.height - frame.size.height) / 2.0 - step / 2.0;
+    // Cascaded, but kept on the screen: a window as large as it, kept so, is where it fits.
+    let x = x.min(visible.origin.x + visible.size.width - frame.size.width).max(visible.origin.x);
+    let y = y.min(visible.origin.y + visible.size.height - frame.size.height).max(visible.origin.y);
+    window.setFrameOrigin(NSPoint::new(x, y));
+    view.placed(&window);
+    // The size it is zoomed from, and what its app's next window opens at until it is resized.
+    view.ivars().windowed.set(NSSize::new(w, h));
+    window.makeKeyAndOrderFront(None);
+    if zoomed {
+        window.zoom(None);
+    }
+    activate(mtm);
+    OPEN.with(|o| o.borrow_mut().insert(look.id, Parts { window, view }));
+    watch_the_session();
+}
 
+/// A window of the phone's, its picture `size` points big, not on the screen
+/// yet: its bar, the view of its picture, and the line over that until one
+/// comes. With `stand` it is one of the phone's own screen (screen.rs), else an
+/// app's.
+fn build(
+    mtm: MainThreadMarker,
+    look: &Look,
+    size: NSSize,
+    shared: &Arc<Shared>,
+    stand: Option<screen::Stand>,
+) -> (Retained<NSWindow>, Retained<AppView>) {
+    let (w, h) = (size.width, size.height);
+    let content = NSRect::new(NSPoint::new(0.0, 0.0), size);
+    let phone = stand.is_some();
     let style = NSWindowStyleMask::Titled
         | NSWindowStyleMask::Closable
         | NSWindowStyleMask::Miniaturizable
@@ -743,7 +917,7 @@ fn make(mtm: MainThreadMarker, look: &Look, shared: &Arc<Shared>) {
     // Held in OPEN, and let go of there: AppKit must not release it as well.
     unsafe { window.setReleasedWhenClosed(false) };
     window.setTitle(&NSString::from_str(&look.label));
-    window.setSubtitle(&NSString::from_str(&link::way_line(&look.device, look.via)));
+    window.setSubtitle(&NSString::from_str(&look.subtitle));
     // Each app its own window, never a tab of another's.
     window.setTabbingMode(NSWindowTabbingMode::Disallowed);
     // Minimised, it is the app's own icon in the Dock.
@@ -753,33 +927,24 @@ fn make(mtm: MainThreadMarker, look: &Look, shared: &Arc<Shared>) {
             window.setMiniwindowImage(Some(&icon));
         }
     }
-    window.setContentMinSize(NSSize::new(240.0, 320.0));
     window.setCollectionBehavior(NSWindowCollectionBehavior::FullScreenPrimary);
-    let frame = window.frame();
-    let step = 28.0 * (look.cascade % 8) as f64;
-    let x = visible.origin.x + (visible.size.width - frame.size.width) / 2.0 + step;
-    let y = visible.origin.y + (visible.size.height - frame.size.height) / 2.0 - step / 2.0;
-    // Cascaded, but kept on the screen: a window as large as it, kept so, is where it fits.
-    let x = x.min(visible.origin.x + visible.size.width - frame.size.width).max(visible.origin.x);
-    let y = y.min(visible.origin.y + visible.size.height - frame.size.height).max(visible.origin.y);
-    window.setFrameOrigin(NSPoint::new(x, y));
 
     // The content: the app's view, and a line over it until its picture comes.
     let container = NSView::initWithFrame(NSView::alloc(mtm), content);
     container.setWantsLayer(true);
-    let view = AppView::new(mtm, content, shared.clone());
+    if let (true, Some(layer)) = (phone, container.layer()) {
+        // Before its first picture, beside it full screen, and under it while it is dimmed.
+        layer.setBackgroundColor(Some(&NSColor::blackColor().CGColor()));
+    }
+    let view = AppView::new(mtm, content, shared.clone(), stand);
     view.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
     container.addSubview(&view);
     // Wrapping: "Your phone stopped answering…" is wider than a phone-shaped window.
-    let message = NSTextField::wrappingLabelWithString(
-        &NSString::from_str(&format!(
-            "Opening on {}…",
-            if look.device.is_empty() { "your phone" } else { &look.device }
-        )),
-        mtm,
-    );
+    let message = NSTextField::wrappingLabelWithString(&NSString::from_str(&look.waiting), mtm);
+    only_to_read(&message);
     message.setAlignment(NSTextAlignment::Center);
-    message.setTextColor(Some(&NSColor::secondaryLabelColor()));
+    let ink = if phone { NSColor::whiteColor() } else { NSColor::secondaryLabelColor() };
+    message.setTextColor(Some(&ink));
     message.setFrame(NSRect::new(NSPoint::new(16.0, h / 2.0 - 30.0), NSSize::new((w - 32.0).max(40.0), 60.0)));
     message.setAutoresizingMask(
         NSAutoresizingMaskOptions::ViewWidthSizable
@@ -806,18 +971,9 @@ fn make(mtm: MainThreadMarker, look: &Look, shared: &Arc<Shared>) {
     window.makeFirstResponder(Some(&view));
     add_title_buttons(mtm, &window, &view);
     add_sound_button(mtm, &window, &view);
-
-    shared.scale_milli.store((window.backingScaleFactor() * 1000.0) as u32, Ordering::SeqCst);
-    view.resized(false);
-    // The size it is zoomed from, and what its app's next window opens at until it is resized.
-    view.ivars().windowed.set(NSSize::new(w, h));
-    window.makeKeyAndOrderFront(None);
-    if zoomed {
-        window.zoom(None);
-    }
-    activate(mtm);
-    OPEN.with(|o| o.borrow_mut().insert(look.id, Parts { window, view }));
-    watch_the_session();
+    // A file let go on the bar, which the view does not cover, is for the phone too. The window hands it on to its delegate.
+    window.registerForDraggedTypes(&NSArray::from_slice(&[unsafe { NSPasteboardTypeFileURL }]));
+    (window, view)
 }
 
 /// A borderless button showing one of the system's symbols, which `target` answers.
@@ -839,17 +995,36 @@ fn symbol_button(
     Some(button)
 }
 
+/// The buttons at the left of a window's bar, each 28 points wide from
+/// [`BUTTONS_FROM`] on: Back and More, and between them Home on the phone's
+/// own screen, which a Mac's keyboard has no key for.
+fn left_buttons(view: &AppView) -> Vec<(&'static str, &'static str, &'static str, Sel)> {
+    let mut buttons = vec![
+        ("chevron.backward", "Back", "Back (⌘[)", sel!(goBack:)),
+        ("line.3.horizontal", "More", "More", sel!(showMore:)),
+    ];
+    if view.stand().is_some() {
+        buttons.insert(1, ("house", "Home", "Home", sel!(goHome:)));
+    }
+    buttons
+}
+
+const BUTTONS_FROM: f64 = 4.0;
+
+/// In the middle of the bar, which is a little higher than a button from macOS 26 on.
+const MIDDLE: NSAutoresizingMaskOptions =
+    NSAutoresizingMaskOptions::ViewMinYMargin.union(NSAutoresizingMaskOptions::ViewMaxYMargin);
+
 /// Back and More, in the title bar beside the window's own buttons.
 fn add_title_buttons(mtm: MainThreadMarker, window: &NSWindow, view: &AppView) {
     let target: &AnyObject = view;
-    let holder = NSView::initWithFrame(NSView::alloc(mtm), NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(64.0, 28.0)));
-    let buttons = [
-        (4.0, "chevron.backward", "Back", "Back (⌘[)", sel!(goBack:)),
-        (32.0, "line.3.horizontal", "More", "More", sel!(showMore:)),
-    ];
-    for (x, symbol, name, tip, action) in buttons {
+    let buttons = left_buttons(view);
+    let wide = 2.0 * BUTTONS_FROM + 28.0 * buttons.len() as f64;
+    let holder = NSView::initWithFrame(NSView::alloc(mtm), NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(wide, 28.0)));
+    for (i, (symbol, name, tip, action)) in buttons.into_iter().enumerate() {
         if let Some(button) = symbol_button(mtm, symbol, name, tip, action, target) {
-            button.setFrame(NSRect::new(NSPoint::new(x, 0.0), NSSize::new(28.0, 28.0)));
+            button.setFrame(NSRect::new(NSPoint::new(BUTTONS_FROM + 28.0 * i as f64, 0.0), NSSize::new(28.0, 28.0)));
+            button.setAutoresizingMask(MIDDLE);
             holder.addSubview(&button);
         }
     }
@@ -872,6 +1047,7 @@ fn add_sound_button(mtm: MainThreadMarker, window: &NSWindow, view: &AppView) {
     button.setBordered(false);
     button.setToolTip(Some(ns_string!("Where the sound plays")));
     button.setFrame(NSRect::new(NSPoint::new(4.0, 0.0), NSSize::new(28.0, 28.0)));
+    button.setAutoresizingMask(MIDDLE);
     view.ivars().sound_buttons.borrow_mut().push(button.clone());
     let holder = NSView::initWithFrame(NSView::alloc(mtm), NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(36.0, 28.0)));
     holder.addSubview(&button);
@@ -902,8 +1078,8 @@ const HANDLE_H: f64 = 14.0;
 const HANDLE_ROUND: f64 = 7.0;
 
 /// The bar a full-screen window brings down from the top of the screen, as
-/// Remote Desktop's does: small and in the middle, with Back and More, the
-/// app's name, where the sound plays, leaving full screen, and closing.
+/// Remote Desktop's does: small and in the middle, with Back and More (and
+/// Home), the window's name, where the sound plays, leaving full screen, and closing.
 struct Bar {
     view: Retained<NSVisualEffectView>,
     title: Retained<NSTextField>,
@@ -950,14 +1126,16 @@ fn make_handle(mtm: MainThreadMarker, view: &AppView) -> Retained<NSVisualEffect
 fn make_bar(mtm: MainThreadMarker, view: &AppView, label: &str) -> Bar {
     let bar = top_piece(mtm, NSSize::new(BAR_W, BAR_H + BAR_ROUND), BAR_ROUND);
     let target: &AnyObject = view;
-    let buttons = [
-        (4.0, "chevron.backward", "Back", "Back (⌘[)", sel!(goBack:)),
-        (32.0, "line.3.horizontal", "More", "More", sel!(showMore:)),
-        (BAR_W - 88.0, "speaker.wave.2", "Sound", "Where the sound plays", sel!(soundMenu:)),
-        (BAR_W - 60.0, "arrow.down.right.and.arrow.up.left", "Exit full screen", "Exit full screen (Esc)", sel!(switchFullScreen:)),
-        (BAR_W - 32.0, "xmark", "Close", "Close", sel!(closeWindow:)),
+    let left = left_buttons(view).into_iter().enumerate().map(|(i, b)| (BUTTONS_FROM + 28.0 * i as f64, b));
+    let right = [
+        (BAR_W - 88.0, ("speaker.wave.2", "Sound", "Where the sound plays", sel!(soundMenu:))),
+        (
+            BAR_W - 60.0,
+            ("arrow.down.right.and.arrow.up.left", "Exit full screen", "Exit full screen (Esc)", sel!(switchFullScreen:)),
+        ),
+        (BAR_W - 32.0, ("xmark", "Close", "Close", sel!(closeWindow:))),
     ];
-    for (x, symbol, name, tip, action) in buttons {
+    for (x, (symbol, name, tip, action)) in left.chain(right) {
         if let Some(button) = symbol_button(mtm, symbol, name, tip, action, target) {
             button.setFrame(NSRect::new(NSPoint::new(x, (BAR_H - 24.0) / 2.0), NSSize::new(28.0, 24.0)));
             if action == sel!(soundMenu:) {
@@ -977,8 +1155,9 @@ fn make_bar(mtm: MainThreadMarker, view: &AppView, label: &str) -> Bar {
 }
 
 /// A note's strip, just under the title bar — full screen, under where the
-/// bar comes down — over the top of the picture: a line, or two for a longer
-/// note, the second cut short if it must, as Windows draws it (render.rs).
+/// bar comes down — over the top of the picture: a line, or up to four for a
+/// longer note in a window the shape of a phone, the last cut short if it must,
+/// as Windows draws it (render.rs).
 struct NoteStrip {
     view: Retained<NSVisualEffectView>,
     text: Retained<NSTextField>,
@@ -995,10 +1174,11 @@ fn make_note(mtm: MainThreadMarker, width: f64) -> NoteStrip {
     view.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewMinYMargin);
     view.setHidden(true);
     let text = NSTextField::wrappingLabelWithString(&NSString::from_str(""), mtm);
+    only_to_read(&text);
     text.setFont(Some(&NSFont::systemFontOfSize(12.0)));
     text.setTextColor(Some(&NSColor::labelColor()));
     text.setAlignment(NSTextAlignment::Center);
-    text.setMaximumNumberOfLines(2);
+    text.setMaximumNumberOfLines(4);
     if let Some(cell) = text.cell() {
         cell.setTruncatesLastVisibleLine(true);
     }
@@ -1006,10 +1186,24 @@ fn make_note(mtm: MainThreadMarker, width: f64) -> NoteStrip {
     NoteStrip { view, text }
 }
 
+/// A label that wraps is one whose text can be selected, unless it is told
+/// not to be: a click on it would take the keyboard from the phone, and a right
+/// click bring up macOS's own menu for text over the picture.
+fn only_to_read(label: &NSTextField) {
+    label.setSelectable(false);
+}
+
 /// Android's MotionEvent.BUTTON_* bits.
 const BUTTON_PRIMARY: u8 = 1;
 const BUTTON_SECONDARY: u8 = 2;
 const BUTTON_TERTIARY: u8 = 4;
+/// Where a mouse's side buttons stand among the keys held: macOS numbers a keyboard's below this.
+const BUTTON_KEYS: u16 = 0x100;
+
+/// Android's KEYCODE_* of the letters that do the menu bar's Edit with Ctrl, beside C and V (keys.rs).
+const SELECT_ALL: u16 = 29; // A
+const CUT: u16 = 52; // X
+const UNDO: u16 = 54; // Z
 
 /// A trackpad scrolls in points; a mouse wheel's notch is about this many.
 const POINTS_PER_NOTCH: f64 = 10.0;
@@ -1041,6 +1235,8 @@ struct Ui {
     /// Keys sent to the phone as keys, by macOS's code, with the code each went
     /// as: their release goes too.
     keys_down: RefCell<HashMap<u16, u16>>,
+    /// The last ⌘V went to the phone, and so do its repeats.
+    pastes: Cell<bool>,
     /// An input method's text, while it is being composed.
     marked: RefCell<String>,
     /// Where the pointer last went down, in the view: where an input method's
@@ -1048,7 +1244,10 @@ struct Ui {
     caret: Cell<NSPoint>,
     /// The picture, inside a layer that crops off the phone's padding.
     clip: Retained<CALayer>,
-    picture: Retained<objc2_av_foundation::AVSampleBufferDisplayLayer>,
+    picture: RefCell<Retained<AVSampleBufferDisplayLayer>>,
+    /// The layer with the last picture from before the phone was turned, under
+    /// that one until it has a picture as well (screen.rs).
+    last_picture: RefCell<Option<Retained<AVSampleBufferDisplayLayer>>>,
     message: RefCell<Option<Retained<NSTextField>>>,
     /// The note under the title bar, while there is one.
     note: RefCell<Option<NoteStrip>>,
@@ -1076,8 +1275,8 @@ struct Ui {
     /// The bar is due to go back up; a new `bar_hide` calls that off.
     bar_leaving: Cell<bool>,
     bar_hide: Cell<u64>,
-    /// More's menu or the sound menu is open: the bar stays until it closes.
-    menu_open: Cell<bool>,
+    /// More's menu or the sound menu, while it is open: the bar stays until it closes.
+    menu: RefCell<Option<Retained<NSMenu>>>,
     /// Esc took the window out of full screen: its repeats go nowhere either.
     esc_held: Cell<bool>,
     /// Closing because the phone said the app had gone: the phone is not told.
@@ -1089,9 +1288,6 @@ struct Ui {
     /// What the phone handed over, its files already on their way, until
     /// this Mac's own drag starts.
     ready: RefCell<Option<(Offer, Arc<Taking>)>>,
-    /// What the last drag carried out promised its files with: a receiver
-    /// holds them weakly, and asks for each as it is dropped.
-    promised: RefCell<Vec<Retained<PhoneFile>>>,
     /// Keys handed to the game controls, by macOS's code: their let-go goes
     /// there too. With each, whether the keyboard's own state has said it is
     /// down (game::released).
@@ -1103,6 +1299,8 @@ struct Ui {
     captured_from: Cell<Option<NSPoint>>,
     /// A trackpad's scrolling, added up into notches for a control bound to the wheel.
     wheel: Cell<f64>,
+    /// How a window of the phone's own screen stands (screen.rs); None in an app's.
+    screen: Option<screen::Stand>,
 }
 
 define_class!(
@@ -1168,11 +1366,16 @@ define_class!(
 
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, event: &NSEvent) {
-            if self.ivars().out.get() == Out::Refused {
+            // Whatever became of the last drag out: this press is another one's. Of one
+            // that is ready the files are here, and its next move takes them on.
+            if self.ivars().out.get() != Out::Ready {
                 self.ivars().out.set(Out::No);
             }
-            // Not while game controls are on: Control may be a game's key, and the click its fire.
-            let control = event.modifierFlags().contains(NSEventModifierFlags::Control) && self.game_on().is_none();
+            // Not while game controls are on: Control may be a game's key, and the click its fire. Nor on
+            // the phone's own screen, where a finger with Control held is two.
+            let control = event.modifierFlags().contains(NSEventModifierFlags::Control)
+                && self.game_on().is_none()
+                && self.stand().is_none();
             self.ivars().control_click.set(control);
             self.press(event, if control { BUTTON_SECONDARY } else { BUTTON_PRIMARY }, true);
         }
@@ -1253,13 +1456,22 @@ define_class!(
             // Out over the top of the screen (into the strip beside a camera
             // notch, or onto a screen above) is as good as touching it.
             self.track(self.convertPoint_fromView(event.locationInWindow(), None));
-            if self.ivars().buttons.get() == 0 && self.game_on().is_none() {
+            if self.ivars().buttons.get() == 0 && self.game_on().is_none() && self.stand().is_none() {
                 self.ivars().shared.link.send(wire::json(&json!({"t": "leave"})));
             }
         }
 
+        /// A pinch on the trackpad: two fingers, on the phone's own screen.
+        #[unsafe(method(magnifyWithEvent:))]
+        fn magnify(&self, event: &NSEvent) {
+            self.pinch(event);
+        }
+
         #[unsafe(method(scrollWheel:))]
         fn scroll_wheel(&self, event: &NSEvent) {
+            if self.stand().is_some() && self.game_on().is_none() {
+                return self.scroll_phone(event);
+            }
             // A trackpad's and a Magic Mouse's are in points, a wheel's in
             // notches; the content-follows-fingers direction is the Mac's own.
             let (mut h, mut v) = (-event.scrollingDeltaX(), event.scrollingDeltaY());
@@ -1305,8 +1517,9 @@ define_class!(
             let plain = event.charactersIgnoringModifiers().map(|s| s.to_string()).unwrap_or_default();
             match mk::press(kvk, &plain, mods(event)) {
                 mk::Press::Key(code, meta) => {
-                    self.key(code, meta, event.isARepeat());
-                    self.ivars().keys_down.borrow_mut().insert(kvk, code);
+                    if self.key(code, meta, event.isARepeat()) {
+                        self.ivars().keys_down.borrow_mut().insert(kvk, code);
+                    }
                 }
                 mk::Press::Text => self.interpretKeyEvents(&NSArray::from_slice(&[event])),
                 mk::Press::Nothing => {}
@@ -1348,9 +1561,45 @@ define_class!(
         /// The title bar's Back, and the full-screen bar's.
         #[unsafe(method(goBack:))]
         fn go_back(&self, _sender: Option<&AnyObject>) {
-            let link = &self.ivars().shared.link;
-            link.send(wire::key(true, 0, keys::code::BACK, 0));
-            link.send(wire::key(false, 0, keys::code::BACK, 0));
+            self.press_key(keys::code::BACK);
+        }
+
+        /// Home, on the phone's own screen.
+        #[unsafe(method(goHome:))]
+        fn go_home(&self, _sender: Option<&AnyObject>) {
+            self.press_key(keys::code::HOME);
+        }
+
+        /// More's "Recent apps", on the phone's own screen.
+        #[unsafe(method(showRecents:))]
+        fn show_recents(&self, _sender: Option<&AnyObject>) {
+            self.press_key(keys::code::RECENTS);
+        }
+
+        /// More's "Notifications", pulled down on the phone's own screen.
+        #[unsafe(method(showNotifications:))]
+        fn show_notifications(&self, _sender: Option<&AnyObject>) {
+            self.pull_down(Panel::Notifications);
+        }
+
+        /// More's "Quick settings", likewise.
+        #[unsafe(method(showQuickSettings:))]
+        fn show_quick_settings(&self, _sender: Option<&AnyObject>) {
+            self.pull_down(Panel::QuickSettings);
+        }
+
+        /// More's "Phone's own screen off", where the phone can be dark while its screen goes on here.
+        #[unsafe(method(switchPanel:))]
+        fn switch_panel_off_or_on(&self, _sender: Option<&AnyObject>) {
+            self.switch_panel();
+        }
+
+        /// More's "Set up dragging files": this app puts the launcher on the
+        /// phone. How far that is and how it went are notes under the title bar.
+        #[unsafe(method(setUpFiles:))]
+        fn set_up_files(&self, _sender: Option<&AnyObject>) {
+            let shared = self.ivars().shared.clone();
+            shared.link.host().set_up_files(shared.clone());
         }
 
         /// The title bar's speaker: where the phone's sound plays.
@@ -1383,17 +1632,46 @@ define_class!(
         /// file — and the window says so, or that nothing was.
         #[unsafe(method(copyFromPhone:))]
         fn copy_from_phone(&self, _sender: Option<&AnyObject>) {
-            let shared = self.ivars().shared.clone();
-            shared.link.host().copying(shared.clone());
-            self.key(keys::code::C, keys::meta::CTRL, false);
-            shared.link.send(wire::key(false, 0, keys::code::C, keys::meta::CTRL));
+            self.copy();
         }
 
         /// More's Paste: this Mac's clipboard into the app, as ⌘V pastes it.
         #[unsafe(method(pasteToPhone:))]
         fn paste_to_phone(&self, _sender: Option<&AnyObject>) {
-            self.key(keys::code::V, keys::meta::CTRL, false);
-            self.ivars().shared.link.send(wire::key(false, 0, keys::code::V, keys::meta::CTRL));
+            self.paste();
+        }
+
+        // The menu bar's Edit, picked with the mouse: what ⌘ with each one's
+        // key does, which comes to the view before it comes to a menu.
+
+        #[unsafe(method(copy:))]
+        fn edit_copy(&self, _sender: Option<&AnyObject>) {
+            self.copy();
+        }
+
+        #[unsafe(method(paste:))]
+        fn edit_paste(&self, _sender: Option<&AnyObject>) {
+            self.paste();
+        }
+
+        #[unsafe(method(cut:))]
+        fn edit_cut(&self, _sender: Option<&AnyObject>) {
+            self.key_once(CUT, keys::meta::CTRL);
+        }
+
+        #[unsafe(method(selectAll:))]
+        fn edit_select_all(&self, _sender: Option<&AnyObject>) {
+            self.key_once(SELECT_ALL, keys::meta::CTRL);
+        }
+
+        #[unsafe(method(undo:))]
+        fn edit_undo(&self, _sender: Option<&AnyObject>) {
+            self.key_once(UNDO, keys::meta::CTRL);
+        }
+
+        #[unsafe(method(redo:))]
+        fn edit_redo(&self, _sender: Option<&AnyObject>) {
+            self.key_once(UNDO, keys::meta::CTRL | keys::meta::SHIFT);
         }
 
         /// More's Phone size: the window a phone's shape (shape.rs).
@@ -1615,14 +1893,47 @@ define_class!(
 
         #[unsafe(method(windowDidEndLiveResize:))]
         fn window_did_end_live_resize(&self, _notification: &NSNotification) {
+            self.pulled();
             self.ivars().shared.ask_size();
             self.held_still();
+        }
+
+        /// Pulled at an edge: a window of the phone's screen grows no larger than its screen has room for.
+        #[unsafe(method(windowWillResize:toSize:))]
+        fn window_will_resize(&self, window: &NSWindow, frame: NSSize) -> NSSize {
+            self.no_larger(window, frame)
+        }
+
+        /// Given another size by macOS (a tile, a smaller screen), rather than by a hand on its edge.
+        #[unsafe(method(windowDidResize:))]
+        fn window_did_resize(&self, _notification: &NSNotification) {
+            if self.window().is_some_and(|w| !w.inLiveResize()) {
+                self.pulled();
+            }
+        }
+
+        /// As large as its screen lets it be, and back: AppKit's own way, but
+        /// for a window of the phone's screen, which has a shape to keep.
+        #[unsafe(method(windowShouldZoom:toFrame:))]
+        fn window_should_zoom(&self, window: &NSWindow, _frame: NSRect) -> bool {
+            let apps = self.stand().is_none();
+            if !apps {
+                self.switch_zoom(window);
+            }
+            apps
         }
 
         /// Moved (a tiling shortcut, Stage Manager, another screen): a taken pointer goes with the picture.
         #[unsafe(method(windowDidMove:))]
         fn window_did_move(&self, _notification: &NSNotification) {
             self.recentre();
+            self.moved();
+        }
+
+        /// On another screen, which may show more pictures a second and have another size.
+        #[unsafe(method(windowDidChangeScreen:))]
+        fn window_did_change_screen(&self, _notification: &NSNotification) {
+            self.moved();
         }
 
         /// macOS's full screen, with the menu bar kept away — and the title bar,
@@ -1645,6 +1956,7 @@ define_class!(
             // A size asked for as an earlier full screen failed to end is no one's now.
             ui.layout_after.set(None);
             ui.full_screen.set(true);
+            self.goes_full_screen();
         }
 
         #[unsafe(method(windowDidEnterFullScreen:))]
@@ -1661,6 +1973,7 @@ define_class!(
 
         #[unsafe(method(windowWillExitFullScreen:))]
         fn window_will_exit_full_screen(&self, _notification: &NSNotification) {
+            self.leaves_full_screen(true);
             self.out_of_full_screen();
         }
 
@@ -1671,23 +1984,26 @@ define_class!(
             if let (Some(layout), Some(window)) = (self.ivars().layout_after.take(), self.window()) {
                 self.shape_to(&window, layout);
             }
+            self.left_full_screen();
         }
 
         /// Full screen did not end: a size picked there waits for nothing.
         #[unsafe(method(windowDidFailToExitFullScreen:))]
         fn window_did_fail_to_exit_full_screen(&self, _window: &NSWindow) {
             self.ivars().layout_after.set(None);
+            self.leaves_full_screen(false);
         }
 
         #[unsafe(method(windowDidFailToEnterFullScreen:))]
         fn window_did_fail_to_enter_full_screen(&self, _window: &NSWindow) {
             self.out_of_full_screen();
+            self.left_full_screen();
         }
     }
 );
 
 impl AppView {
-    fn new(mtm: MainThreadMarker, frame: NSRect, shared: Arc<Shared>) -> Retained<Self> {
+    fn new(mtm: MainThreadMarker, frame: NSRect, shared: Arc<Shared>, stand: Option<screen::Stand>) -> Retained<Self> {
         let picture = video::new_layer();
         let clip = CALayer::new();
         clip.setMasksToBounds(true);
@@ -1698,10 +2014,12 @@ impl AppView {
             buttons: Cell::new(0),
             control_click: Cell::new(false),
             keys_down: RefCell::new(HashMap::new()),
+            pastes: Cell::new(false),
             marked: RefCell::new(String::new()),
             caret: Cell::new(NSPoint::new(0.0, 0.0)),
             clip,
-            picture,
+            picture: RefCell::new(picture),
+            last_picture: RefCell::new(None),
             message: RefCell::new(None),
             note: RefCell::new(None),
             tracking: RefCell::new(None),
@@ -1716,19 +2034,19 @@ impl AppView {
             bar_down: Cell::new(false),
             bar_leaving: Cell::new(false),
             bar_hide: Cell::new(0),
-            menu_open: Cell::new(false),
+            menu: RefCell::new(None),
             esc_held: Cell::new(false),
             gone: Cell::new(false),
             closed: Cell::new(false),
             phone_drag: Cell::new(false),
             out: Cell::new(Out::No),
             ready: RefCell::new(None),
-            promised: RefCell::new(Vec::new()),
             game_keys: RefCell::new(HashMap::new()),
             reconciling: Cell::new(false),
             captured: Cell::new(false),
             captured_from: Cell::new(None),
             wheel: Cell::new(0.0),
+            screen: stand,
         });
         let view: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: frame] };
         view.setWantsLayer(true);
@@ -1809,14 +2127,24 @@ impl AppView {
         let ui = self.ivars();
         let b = button.bounds();
         let y = if button.isFlipped() { b.size.height + 4.0 } else { -4.0 };
-        ui.menu_open.set(true);
+        *ui.menu.borrow_mut() = Some(menu.retain());
+        // Whatever the main thread is asked for meanwhile is done in there, the window's closing too (forget).
         menu.popUpMenuPositioningItem_atLocation_inView(None, NSPoint::new(0.0, y), Some(button));
-        ui.menu_open.set(false);
+        ui.menu.take();
+        if ui.closed.get() {
+            return;
+        }
         // The menu's loop had the keyboard: a game key let go meanwhile is let go now.
         self.after_menu();
         if let Some(w) = self.window() {
             self.track(self.convertPoint_fromView(w.mouseLocationOutsideOfEventStream(), None));
         }
+    }
+
+    /// The window is on its screen now, or will be there: its scale is that one's.
+    fn placed(&self, window: &NSWindow) {
+        self.ivars().shared.scale_milli.store((window.backingScaleFactor() * 1000.0) as u32, Ordering::SeqCst);
+        self.resized(false);
     }
 
     /// The view changed size or scale: the picture follows at once, and the
@@ -1832,6 +2160,8 @@ impl AppView {
         self.place_note();
         // The picture moved under a taken pointer (F11, a zoom): the pointer back in its middle.
         self.recentre();
+        self.reckon_room();
+        self.name_fits();
         if !settle {
             return;
         }
@@ -1861,8 +2191,11 @@ impl AppView {
             let scale = ui.shared.scale();
             let px = |points: f64| (points * scale).round() as u32;
             let (view_w, view_h) = (px(bounds.size.width), px(bounds.size.height));
-            let (x, y, w, h) = shape::place(app_w, app_h, view_w, view_h);
-            let (x, y, w, h) = (x as f64, y as f64, w as f64, h as f64);
+            let place = match self.shape_of_phone() {
+                Some(phone) => screen::picture_in((app_w, app_h), phone, (view_w, view_h)),
+                None => shape::place(app_w, app_h, view_w, view_h),
+            };
+            let (x, y, w, h) = (place.0 as f64, place.1 as f64, place.2 as f64, place.3 as f64);
             // From pixels to points; layers count from the bottom, and the app's corner is the top left.
             let rect = |x: f64, y: f64, w: f64, h: f64| {
                 NSRect::new(NSPoint::new(x / scale, y / scale), NSSize::new(w / scale, h / scale))
@@ -1873,7 +2206,7 @@ impl AppView {
         CATransaction::begin();
         CATransaction::setDisableActions(true);
         ui.clip.setFrame(clip);
-        ui.picture.setFrame(picture);
+        ui.picture.borrow().setFrame(picture);
         CATransaction::commit();
     }
 
@@ -1888,10 +2221,12 @@ impl AppView {
             }
         }
         // A picture that stopped is dimmed under what is said about it: the
-        // line is unreadable over a light app's last frame otherwise.
+        // line is unreadable over a light app's last frame otherwise. Over
+        // black, as a phone's screen is, less of that does.
+        let dimmed = if self.stand().is_some() { 0.35 } else { 0.15 };
         CATransaction::begin();
         CATransaction::setDisableActions(true);
-        self.ivars().picture.setOpacity(if text.is_some() { 0.15 } else { 1.0 });
+        self.ivars().clip.setOpacity(if text.is_some() { dimmed } else { 1.0 });
         CATransaction::commit();
     }
 
@@ -1899,7 +2234,8 @@ impl AppView {
     /// the keyboard does too, a phone's or a tablet's size for the app (a
     /// tick on the one the window is now), then full screen, with the Mac's
     /// own keys for each beside it, the phone as the touchpad, and the app
-    /// kept in the Dock — a Mac pins applications, not windows.
+    /// kept in the Dock — a Mac pins applications, not windows. A window of the
+    /// phone's own screen has what a phone's edges give instead (screen.rs).
     fn more(&self, button: &NSView) {
         let ui = self.ivars();
         let mtm = self.mtm();
@@ -1944,9 +2280,43 @@ impl AppView {
         };
         unsafe { pad.setTarget(Some(target)) };
         let menu = NSMenu::new(mtm);
+        // Game controls (apps/game): ⌘G is caught by the view itself, shown here — once the game
+        // has controls set up; until then ⌘G is the app's.
+        let game_items = |g: &game::Session| {
+            let on = edit("Game controls", sel!(gameControls:), if g.shortcut_is_ours() { "g" } else { "" });
+            if g.is_on() {
+                on.setState(NSControlStateValueOn);
+            }
+            menu.addItem(&on);
+            menu.addItem(&edit("Set up game controls…", sel!(setUpGameControls:), ""));
+        };
         menu.addItem(&copy);
         menu.addItem(&paste);
         menu.addItem(&NSMenuItem::separatorItem(mtm));
+        if self.stand().is_some() {
+            for (title, action) in screen::entries() {
+                menu.addItem(&edit(title, action, ""));
+            }
+            menu.addItem(&NSMenuItem::separatorItem(mtm));
+            menu.addItem(&item);
+            if let Some(dark) = self.panel_dark() {
+                let panel = edit("Phone's own screen off", sel!(switchPanel:), "");
+                if dark {
+                    panel.setState(NSControlStateValueOn);
+                }
+                menu.addItem(&panel);
+            }
+            // For the app that is in front there, while one is.
+            if let Some(g) = ui.shared.game.as_ref().filter(|g| g.app().is_some()) {
+                menu.addItem(&NSMenuItem::separatorItem(mtm));
+                game_items(g);
+            }
+            if self.files_want_launcher() {
+                menu.addItem(&NSMenuItem::separatorItem(mtm));
+                menu.addItem(&edit("Set up dragging files", sel!(setUpFiles:), ""));
+            }
+            return self.pop_up(&menu, button);
+        }
         // An Android app's: a Linux app's window is the size its app asks for.
         if !ui.shared.linux {
             let tablet = Surface::wanted(&*ui.shared).tablet();
@@ -1964,15 +2334,9 @@ impl AppView {
         }
         menu.addItem(&item);
         menu.addItem(&pad);
-        // Game controls, an Android app's (apps/game): ⌘G is caught by the view itself, shown
-        // here — once the game has controls set up; until then ⌘G is the app's.
+        // An Android app's.
         if let Some(g) = &ui.shared.game {
-            let on = edit("Game controls", sel!(gameControls:), if g.shortcut_is_ours() { "g" } else { "" });
-            if g.is_on() {
-                on.setState(NSControlStateValueOn);
-            }
-            menu.addItem(&on);
-            menu.addItem(&edit("Set up game controls…", sel!(setUpGameControls:), ""));
+            game_items(g);
             // The phone's own screen as a controller for its windows here (apps/controller.rs).
             menu.addItem(&edit("Use phone as game controller", sel!(usePhoneController:), ""));
         }
@@ -2133,6 +2497,17 @@ impl AppView {
         }
     }
 
+    /// The way to the phone went, and a drag there with it: no answer comes to
+    /// what the phone was asked, and the pointer is the window's again. A drag
+    /// that is this Mac's own already goes on.
+    fn no_drag_of_the_phones(&self) {
+        let ui = self.ivars();
+        ui.phone_drag.set(false);
+        if matches!(ui.out.get(), Out::Asked | Out::LetGo) {
+            ui.out.set(Out::No);
+        }
+    }
+
     /// The window's note, as a taking of files says it.
     fn noting(&self) -> fetch::Note {
         let shared = self.ivars().shared.clone();
@@ -2177,7 +2552,7 @@ impl AppView {
             return;
         }
         log::info!("apps: {}: this Mac's drag of {} item(s) begins", ui.shared.label(), items.len());
-        *ui.promised.borrow_mut() = promised;
+        PROMISED.replace(promised);
         ui.out.set(Out::Dragging);
         let session =
             self.beginDraggingSessionWithItems_event_source(&NSArray::from_retained_slice(&items), event, ProtocolObject::from_ref(self));
@@ -2279,7 +2654,7 @@ impl AppView {
             }
             ui.bar_leaving.set(false);
             // Not from under an open menu: the bar is looked at again once it closes.
-            if !ui.menu_open.get() {
+            if ui.menu.borrow().is_none() {
                 view.bar_down(false);
             }
         });
@@ -2356,7 +2731,7 @@ impl AppView {
             return false;
         }
         let plain = event.charactersIgnoringModifiers().map(|s| s.to_string()).unwrap_or_default();
-        // ⌘G: game controls on and off, in an Android app's window whose game has them set up
+        // ⌘G: game controls on and off, for an Android app that has them set up
         // (or has them on); elsewhere it goes to the app as Ctrl+G, as before. The key that
         // types g — by G's place only on a layout whose key there types no Latin letter.
         if let Some(g) = &self.ivars().shared.game {
@@ -2372,8 +2747,9 @@ impl AppView {
         }
         match mk::press(event.keyCode(), &plain, m) {
             mk::Press::Key(code, meta) => {
-                self.key(code, meta, event.isARepeat());
-                self.ivars().shared.link.send(wire::key(false, 0, code, meta));
+                if self.key(code, meta, event.isARepeat()) {
+                    self.ivars().shared.link.send(wire::key(false, 0, code, meta));
+                }
                 true
             }
             _ => false,
@@ -2405,9 +2781,12 @@ impl AppView {
         }
         // The mouse back from game controls, before anything else goes.
         self.capture(false);
+        if self.stand().is_some() {
+            gamepad::in_front(false);
+        }
         let shared = &ui.shared;
         // An Android app's next window opens as this one closes.
-        if let (false, Some(w)) = (shared.linux, self.window()) {
+        if let (false, Some(w)) = (shared.linux || self.stand().is_some(), self.window()) {
             shared.link.host().keep_shape(self.shape(&w));
         }
         shared.link.close(!ui.gone.get());
@@ -2416,11 +2795,11 @@ impl AppView {
         if let Some(w) = self.window() {
             w.setDelegate(None);
         }
-        let id = shared.id;
-        // Let go of the window once AppKit is done closing it.
-        DispatchQueue::main().exec_async(move || {
-            OPEN.with(|o| o.borrow_mut().remove(&id));
-        });
+        // Closed from outside, with one of its menus open: that goes with it.
+        if let Some(menu) = ui.menu.borrow().as_ref() {
+            menu.cancelTrackingWithoutAnimation();
+        }
+        forget(shared.id);
         shared.link.event(Event::Closed);
     }
 
@@ -2434,6 +2813,12 @@ impl AppView {
         let size = self.bounds().size;
         let shared = &self.ivars().shared;
         let s = shared.scale();
+        if self.stand().is_some() {
+            // The phone's own screen is where its picture is: full screen there is black beside that.
+            let r = self.ivars().clip.frame();
+            let area = ((r.size.width * s).round() as u32, (r.size.height * s).round() as u32);
+            return shared.link.to_display((p.x - r.origin.x) * s, (r.origin.y + r.size.height - p.y) * s, area);
+        }
         // A view counts from the bottom; the phone from the top.
         let area = *shared.area.lock().unwrap();
         shared.link.to_display(p.x * s, (size.height - p.y) * s, area)
@@ -2485,6 +2870,14 @@ impl AppView {
 
     /// Whether `p`, in the view, is on the picture.
     fn on_picture(&self, p: NSPoint) -> bool {
+        if self.stand().is_some() {
+            // Counted from the bottom, the top row is at the top edge.
+            let r = self.ivars().clip.frame();
+            return p.x >= r.origin.x
+                && p.x < r.origin.x + r.size.width
+                && p.y > r.origin.y
+                && p.y <= r.origin.y + r.size.height;
+        }
         let b = self.bounds();
         p.x >= 0.0 && p.y >= 0.0 && p.x < b.size.width && p.y < b.size.height
     }
@@ -2500,12 +2893,22 @@ impl AppView {
             }
             return;
         }
+        if self.stand().is_some() {
+            // A finger is there only while it is down.
+            if self.finger_is_down() {
+                self.finger(event);
+            }
+            return;
+        }
         let (x, y) = self.on_display(event);
         let link = &self.ivars().shared.link;
         link.send(wire::pointer(self.ivars().buttons.get(), x, y, mods(event).meta()));
     }
 
     fn press(&self, event: &NSEvent, bit: u8, down: bool) {
+        if self.is_for_phone(bit, down) {
+            return self.touch(event, bit, down);
+        }
         let ui = self.ivars();
         if down {
             let p = self.convertPoint_fromView(event.locationInWindow(), None);
@@ -2523,10 +2926,18 @@ impl AppView {
                 BUTTON_SECONDARY => MouseButton::Right,
                 _ => MouseButton::Middle,
             };
-            self.game_button(&g, button, down, Some(event));
+            // A click with the pointer free is a finger where it is: full screen that may be on the
+            // black beside the phone's picture, where it touches nothing.
+            let beside = self.stand().is_some() && !g.captured() && !self.on_picture(self.convertPoint_fromView(event.locationInWindow(), None));
+            if !(down && beside && button == MouseButton::Left) {
+                self.game_button(&g, button, down, Some(event));
+            }
             return;
         }
-        self.pointer(event);
+        // Pressed for controls that have gone off since, the phone's own screen never heard of it.
+        if self.stand().is_none() {
+            self.pointer(event);
+        }
     }
 
     /// A mouse button for game controls: a left click with the pointer free is
@@ -2555,26 +2966,70 @@ impl AppView {
         }
         match event.buttonNumber() {
             2 => self.press(event, BUTTON_TERTIARY, down),
-            3 => self.ivars().shared.link.send(wire::key(down, 0, keys::code::BACK, 0)),
-            4 => self.ivars().shared.link.send(wire::key(down, 0, keys::code::FORWARD, 0)),
+            3 => self.side_button(BUTTON_KEYS + 3, keys::code::BACK, down),
+            4 => self.side_button(BUTTON_KEYS + 4, keys::code::FORWARD, down),
             _ => {}
         }
     }
 
-    fn key(&self, code: u16, meta: u32, repeat: bool) {
-        let link = &self.ivars().shared.link;
-        if code == 50 && meta & keys::meta::CTRL != 0 && !repeat {
-            // ⌘V: what this Mac copied reaches the phone first.
-            link.hand_clipboard_over();
+    /// One of a mouse's side buttons as the key it is, held with the keyboard's and let go with them.
+    fn side_button(&self, button: u16, code: u16, down: bool) {
+        let held = &self.ivars().keys_down;
+        if down {
+            if self.key(code, 0, false) {
+                held.borrow_mut().insert(button, code);
+            }
+        } else if held.borrow_mut().remove(&button).is_some() {
+            self.ivars().shared.link.send(wire::key(false, 0, code, 0));
+        }
+    }
+
+    /// A key down on the phone. False if it does not go there, and nor may its release.
+    fn key(&self, code: u16, meta: u32, repeat: bool) -> bool {
+        if !self.answers() {
+            return false;
+        }
+        let ui = self.ivars();
+        let link = &ui.shared.link;
+        if code == keys::code::V && meta & keys::meta::CTRL != 0 {
+            // ⌘V: what this Mac copied reaches the phone first. Where that does not go to a
+            // phone the window says so, and neither the key nor its repeats do.
+            if !repeat {
+                ui.pastes.set(link.hand_clipboard_over());
+            }
+            if !ui.pastes.get() {
+                return false;
+            }
         }
         link.send(wire::key(true, repeat as u8, code, meta));
+        true
+    }
+
+    /// A key of the phone's pressed and let go: what a menu does.
+    fn key_once(&self, code: u16, meta: u32) {
+        if self.key(code, meta, false) {
+            self.ivars().shared.link.send(wire::key(false, 0, code, meta));
+        }
+    }
+
+    /// What the app copies now comes to this Mac's clipboard, and the window says so.
+    fn copy(&self) {
+        if self.answers() {
+            let shared = self.ivars().shared.clone();
+            shared.link.host().copying(shared.clone());
+            self.key_once(keys::code::C, keys::meta::CTRL);
+        }
+    }
+
+    fn paste(&self) {
+        self.key_once(keys::code::V, keys::meta::CTRL);
     }
 
     fn type_text(&self, text: &str) {
         // Not control characters, nor the private ones AppKit names keys by
         // (F13, Clear…), which no layout types.
         let text: String = text.chars().filter(|c| !c.is_control() && !('\u{F700}'..='\u{F8FF}').contains(c)).collect();
-        if !text.is_empty() {
+        if !text.is_empty() && self.answers() {
             self.ivars().shared.link.send(wire::text(&text));
         }
     }
@@ -2590,9 +3045,13 @@ impl AppView {
         if shared.front.load(Ordering::SeqCst) || SCREEN_LOCKED.load(Ordering::SeqCst) {
             return;
         }
-        shared.link.hand_clipboard_over();
+        shared.link.in_front();
         shared.link.send(wire::json(&json!({"t": "focus"})));
         shared.front.store(true, Ordering::SeqCst);
+        // Game controllers are read for an app's window while it is open; for the phone's screen only in front.
+        if self.stand().is_some() {
+            gamepad::in_front(true);
+        }
     }
 
     /// The window is not the one the person uses — another has the keyboard,
@@ -2602,11 +3061,15 @@ impl AppView {
     fn front_lost(&self) {
         let ui = self.ivars();
         ui.shared.front.store(false, Ordering::SeqCst);
+        if self.stand().is_some() {
+            gamepad::in_front(false);
+        }
         self.capture(false);
         ui.game_keys.borrow_mut().clear();
         if let Some(g) = &ui.shared.game {
             g.blur();
         }
+        self.let_go_of_pinch();
         let link = &ui.shared.link;
         for (_, code) in ui.keys_down.borrow_mut().drain() {
             link.send(wire::key(false, 0, code, 0));
@@ -2975,6 +3438,11 @@ struct Promise {
 }
 
 thread_local! {
+    /// What the last drag carried out promised its files with: a receiver holds
+    /// them weakly, and asks for each as it is dropped, when the window it came
+    /// from may be closed already. Main thread only.
+    static PROMISED: RefCell<Vec<Retained<PhoneFile>>> = const { RefCell::new(Vec::new()) };
+
     /// Where promised files are written as they are dropped: a queue of
     /// their own, off the main thread, since a write waits for the phone.
     static PROMISES: Retained<NSOperationQueue> = {
@@ -3008,21 +3476,26 @@ define_class!(
             done: &block2::DynBlock<dyn Fn(*mut NSError)>,
         ) {
             let p = self.ivars();
+            // Until it is all there: the window may be closed before.
+            let way = underway::begin();
             let written = match url.path() {
                 None => Err("there was nowhere to write it".to_string()),
                 Some(to) => p
                     .taking
                     .wait(p.i, Duration::from_secs(600))
-                    .and_then(|from| std::fs::copy(from, to.to_string()).map(|_| ()).map_err(|e| e.to_string())),
+                    .and_then(|from| put_there(&from, Path::new(&to.to_string()), &way).map_err(|e| e.to_string())),
             };
             match written {
                 Ok(()) => {
-                    log::info!("apps: {} dragged out of its window, written where it was dropped", p.name);
+                    // Never by its name: the log is not for a person's files.
+                    log::info!("apps: a file dragged out of its window, written where it was dropped");
                     done.call((std::ptr::null_mut(),))
                 }
                 Err(e) => {
-                    log::warn!("apps: {} dragged out of its window: {e}", p.name);
-                    (p.say)(Some(format!("{} couldn't be copied: {e}", fetch::short(&p.name))), false);
+                    log::warn!("apps: a file dragged out of its window: {e}");
+                    let said = format!("{} couldn't be copied: {e}", fetch::short(&p.name));
+                    way.went(&said);
+                    (p.say)(Some(said), false);
                     let err = unsafe { NSError::errorWithDomain_code_userInfo(ns_string!("OpenAndroidDeX"), 1, None) };
                     done.call((Retained::as_ptr(&err) as *mut NSError,));
                 }
@@ -3043,10 +3516,31 @@ impl PhoneFile {
     }
 }
 
+/// The phone's file to where it was dropped. That is another disk perhaps,
+/// where it takes minutes: as long as it grows there it is on its way.
+fn put_there(from: &Path, to: &Path, way: &Underway) -> std::io::Result<()> {
+    let (copying, copied) = mpsc::channel::<()>();
+    std::thread::scope(|s| {
+        s.spawn(move || {
+            let mut size = 0;
+            while copied.recv_timeout(Duration::from_secs(1)) == Err(mpsc::RecvTimeoutError::Timeout) {
+                let now = std::fs::metadata(to).map_or(0, |m| m.len());
+                if now != size {
+                    size = now;
+                    way.moved();
+                }
+            }
+        });
+        let done = std::fs::copy(from, to).map(|_| ());
+        drop(copying);
+        done
+    })
+}
+
 /// A file's type as a Mac names it, for those whose receivers care — Photos
 /// takes pictures and films only; anything else is data.
 fn file_type(mime: &str, name: &str) -> &'static str {
-    let ext = std::path::Path::new(name).extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    let ext = Path::new(name).extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     match (mime, ext.as_str()) {
         ("image/jpeg", _) | (_, "jpg" | "jpeg") => "public.jpeg",
         ("image/png", _) | (_, "png") => "public.png",
@@ -3071,7 +3565,7 @@ fn file_type(mime: &str, name: &str) -> &'static str {
 /// What an item looks like while it is dragged: the Mac's own icon for its kind.
 fn icon_of(item: &fetch::Item) -> Retained<NSImage> {
     let ext = if item.file {
-        std::path::Path::new(&item.name).extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default()
+        Path::new(&item.name).extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default()
     } else {
         "txt".into()
     };

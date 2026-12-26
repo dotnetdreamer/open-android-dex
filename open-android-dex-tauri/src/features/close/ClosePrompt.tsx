@@ -3,12 +3,13 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { warn as logWarn } from "@tauri-apps/plugin-log";
-import { THIS_COMPUTER } from "../../lib/host";
+import { IS_MAC, THIS_COMPUTER } from "../../lib/host";
 import type { DeviceInfo } from "../../lib/types";
 import { Icon } from "../../ui/Icon";
 import { Dialog } from "../../ui/kit";
 import { deviceName } from "../desktop/model";
 import { closeRow, type Sharing } from "../tether/model";
+import { BY_THE_CLOCK, FILE_MANAGER, TAKES } from "./tray";
 
 /** What quitting now would end, as the Rust side reads it (quit.rs). */
 interface Open {
@@ -24,7 +25,12 @@ interface Open {
    * through" the phone while the apps go another way.
    */
   internet?: Sharing | null;
+  /** Nobody has said yet what a close does: whether the icon by the clock stays is the question then. */
+  first?: boolean;
 }
+
+/** The window stays, everything ends, or the icon by the clock is what is left (quit.rs). */
+type Answer = "keep" | "quit" | "tray";
 
 /** "Clock", "Clock and Maps", "Clock, Maps and Chrome", "Clock, Maps, Chrome and 2 more". */
 export function listOf(names: string[], most = 3): string {
@@ -41,17 +47,22 @@ export function listOf(names: string[], most = 3): string {
  * Rust side holds the close and asks here first; with nothing open it closes
  * without a word, as it always did. This says it has the question at once,
  * before it is drawn: the Rust side quits anyway if a page never says so.
+ *
+ * The very first close asks something else: whether a small icon is to stay by
+ * the clock. With a yes no close is ever asked about again, as none ends anything.
  */
 export function ClosePrompt({ devices }: { devices: DeviceInfo[] }) {
   const [asked, setAsked] = useState<Open | null>(null);
   const [nudge, setNudge] = useState(0);
-  const [closing, setClosing] = useState(false);
+  const [closing, setClosing] = useState<Answer | null>(null);
+  const [failed, setFailed] = useState("");
   const showing = useRef(false);
   const keep = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     const un = listen<Open>("app:close-asked", (e) => {
       invoke("app_close_seen").catch(() => {});
+      setFailed("");
       setAsked(e.payload);
       if (showing.current) setNudge((n) => n + 1);
       showing.current = true;
@@ -61,26 +72,35 @@ export function ClosePrompt({ devices }: { devices: DeviceInfo[] }) {
     };
   }, []);
 
-  const answer = useCallback((close: boolean) => {
-    if (close) {
-      setClosing(true);
-    } else {
-      setAsked(null);
-      showing.current = false;
-    }
-    invoke("app_close_answer", { close }).catch((e) => {
-      logWarn(`close: the answer did not reach the app — ${String(e)}`);
-      setClosing(false);
-    });
-  }, []);
+  const first = asked?.first ?? false;
+  const answer = useCallback(
+    (how: Answer) => {
+      const done = () => {
+        setAsked(null);
+        setClosing(null);
+        showing.current = false;
+      };
+      if (how === "keep") done();
+      else setClosing(how);
+      invoke("app_close_answer", { answer: how, first })
+        // With something still open the window is only hidden: the next time it is seen, without this.
+        .then(() => how === "tray" && done())
+        .catch((e) => {
+          logWarn(`close: ${how} did not work — ${String(e)}`);
+          setClosing(null);
+          setFailed(String(e));
+        });
+    },
+    [first],
+  );
 
   const keepOpen = useCallback(() => {
-    if (!closing) answer(false);
+    if (!closing) answer("keep");
   }, [answer, closing]);
 
   /** What the ✕ may have been meant for: out of the way, everything still running. */
   const minimize = useCallback(() => {
-    answer(false);
+    answer("keep");
     getCurrentWindow()
       .minimize()
       .catch(() => {});
@@ -104,6 +124,55 @@ export function ClosePrompt({ devices }: { devices: DeviceInfo[] }) {
     if (asked.internet) rows.push({ icon: "globe", text: closeRow(asked.internet, THIS_COMPUTER) });
   }
   const some = rows.length > 1 || (asked?.apps.length ?? 0) > 1 || (asked?.desktops.length ?? 0) > 1;
+  const list = (
+    <ul className="dialog-list">
+      {rows.map((r) => (
+        <li key={r.icon}>
+          <Icon name={r.icon} size={16} />
+          <span className="min-w-0">{r.text}</span>
+        </li>
+      ))}
+    </ul>
+  );
+
+  if (first) {
+    return (
+      <Dialog
+        open
+        title={`Keep Open Android DeX ${BY_THE_CLOCK}?`}
+        onDismiss={keepOpen}
+        initialFocus={keep}
+        nudge={nudge}
+        actions={
+          <>
+            <button type="button" className="btn btn-quiet mr-auto" onClick={keepOpen} disabled={!!closing}>
+              Cancel
+            </button>
+            <button type="button" className="btn btn-secondary" onClick={() => answer("quit")} disabled={!!closing}>
+              {closing === "quit" ? "Quitting…" : "Quit"}
+            </button>
+            <button ref={keep} type="button" className="btn btn-primary" onClick={() => answer("tray")} disabled={!!closing}>
+              Keep it there
+            </button>
+          </>
+        }
+      >
+        <p>
+          This window closes and a small icon stays. Your phone's files in {FILE_MANAGER}, its screen and this window are
+          one click away, and the icon takes about {TAKES} of memory.
+        </p>
+        <Corner />
+        {rows.length > 0 && (
+          <>
+            <p className="mt-3">Still open, and closed only if you quit:</p>
+            {list}
+          </>
+        )}
+        {failed && <p className="mt-3 select-text text-[var(--bad)]">{failed}</p>}
+        <p className="dialog-note">You can change this any time in the icon's menu.</p>
+      </Dialog>
+    );
+  }
 
   return (
     <Dialog
@@ -114,31 +183,42 @@ export function ClosePrompt({ devices }: { devices: DeviceInfo[] }) {
       nudge={nudge}
       actions={
         <>
-          <button ref={keep} type="button" className="btn btn-secondary" onClick={keepOpen} disabled={closing}>
+          <button ref={keep} type="button" className="btn btn-secondary" onClick={keepOpen} disabled={!!closing}>
             Cancel
           </button>
-          <button type="button" className="btn btn-danger" onClick={() => answer(true)} disabled={closing}>
+          <button type="button" className="btn btn-danger" onClick={() => answer("quit")} disabled={!!closing}>
             {closing ? "Closing…" : "Close"}
           </button>
         </>
       }
     >
       <p>{some ? "These close with it:" : "This closes with it:"}</p>
-      <ul className="dialog-list">
-        {rows.map((r) => (
-          <li key={r.icon}>
-            <Icon name={r.icon} size={16} />
-            <span className="min-w-0">{r.text}</span>
-          </li>
-        ))}
-      </ul>
+      {list}
       <p className="dialog-note">
         To keep {some ? "them" : "it"} running,{" "}
-        <button type="button" className="link" onClick={minimize} disabled={closing}>
+        <button type="button" className="link" onClick={minimize} disabled={!!closing}>
           minimize this window
         </button>{" "}
         instead.
       </p>
     </Dialog>
+  );
+}
+
+/** Where the icon is found: the end of the taskbar, or of a Mac's menu bar. */
+function Corner() {
+  const time = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return (
+    <div className={`corner ${IS_MAC ? "corner-mac" : ""}`} aria-hidden="true">
+      <span className="corner-hint">Files · Phone screen · Open the app · Quit</span>
+      <div className="corner-bar">
+        <span className="corner-icon">
+          <img src="/logo.svg" alt="" width={18} height={18} draggable={false} />
+        </span>
+        <Icon name="wifi" size={14} />
+        <Icon name="speaker" size={14} />
+        <span className="tabular-nums">{time}</span>
+      </div>
+    </div>
   );
 }

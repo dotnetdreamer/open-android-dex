@@ -62,6 +62,20 @@ import java.util.Map;
  * presentation be that came only at the hand-over: Android 17 tells no window
  * that comes while a drag is under way that it started (tried, 2026-10-31).
  *
+ * <p>The phone's own screen, shown in a window on the computer
+ * (doc/phone-screen.md), is a display like any other here, with two
+ * differences. It takes no presentation, so the pixel is an overlay there on
+ * every Android. And its corner lies under the status bar, which would have the
+ * drop: the server says where the pixel goes instead. Every event and answer
+ * that the pointer follows says where the pixel is, as Android has laid it out.
+ *
+ * <p>Two servers may watch at once: the app's, and the one of a window of the
+ * phone's own screen, or those of two computers that both show that screen.
+ * Every event is numbered and kept for a while, and each server says how far it
+ * has heard, so none takes a drag from another; a display's pixel stays until
+ * the last server that watches it is through with it, or has gone without a
+ * word ({@link #SILENT_MS}).
+ *
  * <p>What is dropped is handed on, not kept: each content URI granted to the
  * shell (for {@link #GRANT_MS}, then taken back), which reads it itself, and
  * the items — with their names and sizes, which this app may ask for — said
@@ -97,6 +111,8 @@ final class PcDrags {
     /** How long the shell may read what was dropped: the computer copies it as it is dropped there. */
     private static final long GRANT_MS = 15 * 60_000L;
     private static final int EVENTS_MAX = 64;
+    /** A server that has not asked for this long is no more: a living one asks every 10 s. */
+    static final long SILENT_MS = 30_000;
 
     private static PcDrags instance;
 
@@ -104,7 +120,16 @@ final class PcDrags {
     private final Handler main = new Handler(Looper.getMainLooper());
     /** By display id. Changed on the main thread; the server's calls list it. */
     private final Map<Integer, Catcher> catchers = new java.util.concurrent.ConcurrentHashMap<>();
+    /** What the drags did last, each with its number, {@code n}. */
     private final ArrayDeque<JSONObject> events = new ArrayDeque<>();
+    /** The last event's number. They begin where those of this app's process before this one cannot have come. Under {@code events}. */
+    private long last = SystemClock.elapsedRealtime();
+    /** The last one given to a server from before the numbers. Under {@code events}. */
+    private long given = last;
+    /** How many displays have been watched so far: a server that waits for events asks again, of the new one too. Under {@code events}. */
+    private int watched;
+    /** When each server last asked for anything, by the name it gives itself; one from before the names has none. */
+    private final Map<String, Long> askedAt = new java.util.concurrent.ConcurrentHashMap<>();
     /** What was granted to the shell, and until when. Main thread. */
     private final List<Grant> grants = new ArrayList<>();
 
@@ -143,19 +168,35 @@ final class PcDrags {
     }
 
     /**
-     * A catcher on {@code displayId}, if it has none yet. Main thread. Null
-     * when it is there, else why not.
+     * A catcher on {@code displayId} for the server {@code by}, its pixel at
+     * ({@code x}, {@code y}); one that is there already goes to that place.
+     * Main thread. Null when it is there, else why not.
      */
-    String watch(int displayId) {
+    String watch(int displayId, int x, int y, String by) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return "dragging out needs Android 12";
-        if (catchers.containsKey(displayId)) return null;
+        synchronized (events) {
+            watched++;
+            events.notifyAll();
+        }
+        asks(by);
+        Catcher there = catchers.get(displayId);
+        if (there != null) {
+            there.servers.add(by);
+            if (there.lp.x != x || there.lp.y != y) {
+                there.lp.x = x;
+                there.lp.y = y;
+                relayout(there);
+            }
+            return null;
+        }
         Display d = app.getSystemService(DisplayManager.class).getDisplay(displayId);
         if (d == null) return "no display " + displayId;
         String refused = null;
         // A presentation window first: no permission to ask for. Where it is
         // refused, an overlay, if this app may draw over others. From Android
         // 17 an overlay only: a presentation there hides the window's own app.
-        boolean overlayOnly = Build.VERSION.SDK_INT >= OVERLAY_ONLY_FROM;
+        // And on the phone's own screen, which takes no presentation.
+        boolean overlayOnly = Build.VERSION.SDK_INT >= OVERLAY_ONLY_FROM || displayId == Display.DEFAULT_DISPLAY;
         int[] types = overlayOnly
                 ? new int[]{WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY}
                 : new int[]{TYPE_PRESENTATION, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY};
@@ -173,12 +214,15 @@ final class PcDrags {
                                 | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
                                 | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
                         PixelFormat.TRANSLUCENT);
-                lp.gravity = Gravity.TOP | Gravity.START;
+                at(lp, x, y);
                 lp.alpha = 0f;
                 lp.setTitle("Open Android DeX drop");
                 Catcher c = new Catcher(window, displayId, wm, lp);
                 wm.addView(c, lp);
+                c.servers.add(by);
                 catchers.put(displayId, c);
+                main.removeCallbacks(forget);
+                main.postDelayed(forget, SILENT_MS);
                 DexLog.step("drags", "catching drags on display " + displayId
                         + (type == TYPE_PRESENTATION ? "" : ", as an overlay"));
                 return null;
@@ -190,10 +234,40 @@ final class PcDrags {
         return refused != null ? refused : "this app may not put a window there";
     }
 
-    /** The display's window has closed. Main thread. */
-    void unwatch(int displayId) {
-        Catcher c = catchers.remove(displayId);
+    /** At that point of the whole screen, a camera's cut-out and all: not of what Android leaves an app beside it. */
+    private static void at(WindowManager.LayoutParams lp, int x, int y) {
+        lp.gravity = Gravity.TOP | Gravity.LEFT;
+        lp.x = x;
+        lp.y = y;
+        lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+    }
+
+    /** The display's window has closed, for the server {@code by}. Its pixel goes with the last server's. Main thread. */
+    void unwatch(int displayId, String by) {
+        Catcher c = catchers.get(displayId);
         if (c == null) return;
+        c.servers.remove(by);
+        takeDownUnwatched(c);
+    }
+
+    /** Servers whose process was ended unwatch nothing: they are looked for as long as there is a pixel. */
+    private final Runnable forget = new Runnable() {
+        @Override
+        public void run() {
+            for (Catcher c : new ArrayList<>(catchers.values())) takeDownUnwatched(c);
+            if (!catchers.isEmpty()) main.postDelayed(this, SILENT_MS);
+        }
+    };
+
+    private void asks(String by) {
+        askedAt.put(by, SystemClock.uptimeMillis());
+    }
+
+    private void takeDownUnwatched(Catcher c) {
+        long silentSince = SystemClock.uptimeMillis() - SILENT_MS;
+        askedAt.values().removeIf(at -> at < silentSince);
+        c.servers.retainAll(askedAt.keySet());
+        if (!c.servers.isEmpty() || !catchers.remove(c.display, c)) return;
         removeSource(c);
         try {
             c.wm.removeViewImmediate(c);
@@ -262,7 +336,7 @@ final class PcDrags {
                             | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
                             | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
                     PixelFormat.TRANSLUCENT);
-            lp.gravity = Gravity.TOP | Gravity.START;
+            at(lp, c.lp.x, c.lp.y);
             lp.setTitle("Open Android DeX drop in");
             Source s = new Source(window, c, wm);
             wm.addView(s, lp);
@@ -285,24 +359,47 @@ final class PcDrags {
         }
     }
 
-    /** What happened since the last call, waiting up to {@code waitMs} for something to. Any thread but the main one. */
-    JSONArray takeEvents(long waitMs) {
-        JSONArray out = new JSONArray();
+    /**
+     * What happened on {@code displays} (null: on all) after the event numbered
+     * {@code after}, put into {@code out}, waiting up to {@code waitMs} for
+     * something to. The last event's number: how far the server {@code by} has
+     * heard now, and says next time. Any thread but the main one. One that says
+     * no number (below 0) has heard what was given to one like it.
+     */
+    long events(String by, java.util.Set<Integer> displays, long after, long waitMs, JSONArray out) {
         long until = SystemClock.uptimeMillis() + waitMs;
-        synchronized (events) {
-            while (events.isEmpty()) {
-                long left = until - SystemClock.uptimeMillis();
-                if (left <= 0) break;
-                try {
-                    events.wait(left);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    break;
+        asks(by);
+        try {
+            synchronized (events) {
+                int then = watched;
+                long heard = after < 0 ? given : after;
+                while (true) {
+                    for (JSONObject e : events) {
+                        if (e.optLong("n") <= heard) continue;
+                        if (displays == null || displays.contains(e.optInt("display", -1))) out.put(e);
+                    }
+                    heard = last;
+                    if (after < 0) given = last;
+                    long left = until - SystemClock.uptimeMillis();
+                    if (out.length() > 0 || left <= 0 || watched != then) return last;
+                    try {
+                        events.wait(left);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        return last;
+                    }
                 }
             }
-            while (!events.isEmpty()) out.put(events.pollFirst());
+        } finally {
+            asks(by);
         }
-        return out;
+    }
+
+    /** The last event's number: a server that begins to watch now hears what comes after it. */
+    long last() {
+        synchronized (events) {
+            return last;
+        }
     }
 
     /** The displays this app has a window on: one ended with this app's process is asked for again. */
@@ -312,9 +409,13 @@ final class PcDrags {
         return a;
     }
 
-    private void event(JSONObject j) {
+    void event(JSONObject j) {
         synchronized (events) {
-            // Nobody asking: the oldest go, never this app's memory.
+            try {
+                j.put("n", ++last);
+            } catch (org.json.JSONException ignored) {
+                // a whole number is always taken
+            }
             while (events.size() >= EVENTS_MAX) events.pollFirst();
             events.addLast(j);
             events.notifyAll();
@@ -335,12 +436,25 @@ final class PcDrags {
         try {
             JSONArray mimes = new JSONArray();
             for (int i = 0; desc != null && i < desc.getMimeTypeCount(); i++) mimes.put(desc.getMimeType(i));
-            j.put("k", "started").put("display", c.display).put("mimes", mimes);
+            j.put("k", "started").put("display", c.display).put("mimes", mimes).put("at", place(c));
             if (desc != null && desc.getLabel() != null) j.put("label", desc.getLabel().toString());
             if (c.ours) j.put("ours", true);
         } catch (Exception ignored) {
         }
         event(j);
+    }
+
+    /** Where {@code v} is on its display, as Android laid it out: [x, y]. */
+    private static JSONArray place(View v) {
+        int[] at = new int[2];
+        v.getLocationOnScreen(at);
+        return new JSONArray().put(at[0]).put(at[1]);
+    }
+
+    /** Where the press goes that starts the drag armed on {@code displayId} ({@link #arm}); null with none. Main thread. */
+    JSONArray armedAt(int displayId) {
+        Catcher c = catchers.get(displayId);
+        return c == null || c.armed == null ? null : place(c.source != null ? c.source : c);
     }
 
     private void ended(Catcher c, boolean result) {
@@ -487,6 +601,8 @@ final class PcDrags {
         final int display;
         final WindowManager wm;
         final WindowManager.LayoutParams lp;
+        /** The servers that watch this display, by name. */
+        final java.util.Set<String> servers = new java.util.HashSet<>();
         boolean dragging;
         /** The computer's files, for a drag the next press starts ({@link #arm}). */
         ClipData armed;

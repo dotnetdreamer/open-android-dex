@@ -1,0 +1,47 @@
+diff --git a/server/src/main/java/com/genymobile/scrcpy/control/Controller.java b/server/src/main/java/com/genymobile/scrcpy/control/Controller.java
+index a39b4dc..149521c 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/control/Controller.java
++++ b/server/src/main/java/com/genymobile/scrcpy/control/Controller.java
+@@ -83,6 +83,9 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+     private Thread thread;
+     private Thread keepActiveThread;
+ 
++    // Open Android DeX: the click that woke the phone is still held (wakesPhone).
++    private boolean wakingClick;
++
+     private UhidManager uhidManager;
+ 
+     private final boolean camera;
+@@ -515,7 +518,32 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+         return Pair.create(point, targetDisplayId);
+     }
+ 
++    /**
++     * Open Android DeX: a click into the window of a sleeping phone wakes it. Upstream does that for the
++     * right button alone, which nobody guesses in front of a black window. The click itself goes no
++     * further, down to its release: whoever made it saw nothing to click on. WAKEUP, not POWER, so a
++     * phone that wakes in the same moment is not put to sleep again.
++     */
++    private boolean wakesPhone(int action) {
++        if (displayId != 0) {
++            return false;
++        }
++        if (action == MotionEvent.ACTION_DOWN && !wakingClick && !Device.isScreenOn(0)) {
++            wakingClick = true;
++            Device.pressReleaseKeycode(KeyEvent.KEYCODE_WAKEUP, 0, Device.INJECT_MODE_ASYNC);
++        }
++        boolean wakes = wakingClick;
++        if (action == MotionEvent.ACTION_UP) {
++            wakingClick = false;
++        }
++        return wakes;
++    }
++
+     private boolean injectTouch(int action, long pointerId, Position position, float pressure, int actionButton, int buttons) {
++        if (wakesPhone(action)) {
++            return true;
++        }
++
+         long now = SystemClock.uptimeMillis();
+ 
+         Pair<Point, Integer> pair = getEventPointAndDisplayId(position);

@@ -1,5 +1,7 @@
 package com.ccrstech.openandroiddex.wmd;
 
+import android.os.SystemClock;
+
 import org.json.JSONObject;
 
 import java.io.EOFException;
@@ -7,6 +9,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.function.BooleanSupplier;
 
 /**
  * The app windows' wire: one socket per window, one more for the phone as a
@@ -48,7 +51,7 @@ final class Wire {
     static final byte TOUCH = 0x24;
     static final byte GAMEPAD = 0x25;
 
-    /** Nothing the computer sends is near this; a key frame the phone sends can be. */
+    /** Nothing the computer means the phone to have is near this: a longer message is read past ({@link #read}). */
     private static final int MAX_IN = 4 * 1024 * 1024;
 
     /** One message read. */
@@ -71,20 +74,45 @@ final class Wire {
     private final byte[] head = new byte[5];
     /** Grown to the largest message sent so far, so a frame is one write. */
     private byte[] buf = new byte[64 * 1024];
+    /** When anything last came: a long message on a thin link says from its first byte on that there is somebody. */
+    volatile long heardAt = SystemClock.uptimeMillis();
 
     Wire(InputStream in, OutputStream out) {
         this.in = in;
         this.out = out;
     }
 
-    /** The next message, or null at the end of the stream. */
+    /**
+     * The next message, or null at the end of the stream. One too long to be
+     * meant (a computer's clipboard can hold a whole log) is left out, and the
+     * connection goes on with what follows it: its end would take the picture
+     * from the person, who only copied something large. A length no stream has
+     * is no message at all, and ends it.
+     */
     Msg read() throws IOException {
-        if (!fill(head, 5, true)) return null;
-        int len = ((head[1] & 0xff) << 24) | ((head[2] & 0xff) << 16) | ((head[3] & 0xff) << 8) | (head[4] & 0xff);
-        if (len < 0 || len > MAX_IN) throw new IOException("a message of " + len + " bytes");
-        byte[] data = new byte[len];
-        fill(data, len, false);
-        return new Msg(head[0], data);
+        while (fill(head, 5, true)) {
+            int len = ((head[1] & 0xff) << 24) | ((head[2] & 0xff) << 16) | ((head[3] & 0xff) << 8) | (head[4] & 0xff);
+            if (len < 0) throw new IOException("a message of " + (len & 0xffffffffL) + " bytes");
+            if (len > MAX_IN) {
+                byte[] past = new byte[64 * 1024];
+                for (int left = len; left > 0; ) {
+                    int n = Math.min(left, past.length);
+                    fill(past, n, false);
+                    left -= n;
+                }
+                AppServer.log("a message of " + len + " bytes (type " + head[0] + ") from the computer is too long: left out");
+                continue;
+            }
+            byte[] data = new byte[len];
+            fill(data, len, false);
+            return new Msg(head[0], data);
+        }
+        return null;
+    }
+
+    /** Whether {@code bytes} of what comes next are here already: to be read without waiting for them. */
+    boolean waiting(int bytes) throws IOException {
+        return in.available() >= bytes;
     }
 
     private boolean fill(byte[] b, int len, boolean eofOk) throws IOException {
@@ -95,6 +123,7 @@ final class Wire {
                 if (eofOk && at == 0) return false;
                 throw new EOFException();
             }
+            heardAt = SystemClock.uptimeMillis();
             at += n;
         }
         return true;
@@ -106,7 +135,18 @@ final class Wire {
     }
 
     /** A message of {@code type}: {@code pre} (its first {@code preLen} bytes) then {@code body}'s first {@code len}. */
-    synchronized void send(byte type, byte[] pre, int preLen, byte[] body, int len) throws IOException {
+    void send(byte type, byte[] pre, int preLen, byte[] body, int len) throws IOException {
+        send(type, pre, preLen, body, len, null);
+    }
+
+    /**
+     * As above, unless {@code still} says no when its turn on the wire has
+     * come: a slow link holds a message back behind the ones before it.
+     *
+     * @return whether it went
+     */
+    synchronized boolean send(byte type, byte[] pre, int preLen, byte[] body, int len, BooleanSupplier still) throws IOException {
+        if (still != null && !still.getAsBoolean()) return false;
         int total = preLen + len;
         int need = 5 + total;
         if (buf.length < need) buf = new byte[Math.max(need, buf.length * 2)];
@@ -119,6 +159,7 @@ final class Wire {
         if (len > 0) System.arraycopy(body, 0, buf, 5 + preLen, len);
         out.write(buf, 0, need);
         out.flush();
+        return true;
     }
 
     static int u16(byte[] d, int at) {

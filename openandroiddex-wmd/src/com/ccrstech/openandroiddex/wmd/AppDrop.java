@@ -3,6 +3,7 @@ package com.ccrstech.openandroiddex.wmd;
 import android.net.LocalSocket;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Process;
 import android.os.SystemClock;
 
 import org.json.JSONObject;
@@ -13,6 +14,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.function.BooleanSupplier;
 
 /**
  * A file dropped on one of the computer's app windows (doc/apps-on-pc.md,
@@ -43,6 +45,8 @@ final class AppDrop {
     static final String DOWNLOAD = "/sdcard/Download";
     /** Where an APK waits for the installer: the shell's own folder, emptied once it is in. */
     private static final String STAGING = "/data/local/tmp";
+    /** What an APK waiting there is called, before the number of the process that waits. */
+    private static final String APK = "oadx-drop-";
     private static final int INSTALL_TIMEOUT_S = 180;
     /** How often the computer hears how far a file is: enough for a bar, not a message per read. */
     private static final long GOT_EVERY_BYTES = 512 * 1024;
@@ -53,11 +57,14 @@ final class AppDrop {
     private final LocalSocket sock;
     private final Wire wire;
     private final JSONObject put;
+    private final Runnable coming;
 
-    AppDrop(LocalSocket sock, Wire wire, JSONObject put) {
+    /** @param coming run as its bytes arrive */
+    AppDrop(LocalSocket sock, Wire wire, JSONObject put, Runnable coming) {
         this.sock = sock;
         this.wire = wire;
         this.put = put;
+        this.coming = coming;
     }
 
     /**
@@ -78,12 +85,17 @@ final class AppDrop {
     /**
      * APKs a server stopped mid-install left waiting for the installer: an
      * install still runs when its server must end, and nothing after that
-     * runs to tidy it. Ours alone, by their name.
+     * runs to tidy it. Ours alone, by their name, which says whose each is:
+     * one that another server on this phone is installing now stays.
      */
     static void sweep() {
-        File[] left = new File(STAGING).listFiles((dir, name) -> name.startsWith("oadx-drop-") && name.endsWith(".apk"));
+        File[] left = new File(STAGING).listFiles((dir, name) -> name.startsWith(APK) && name.endsWith(".apk"));
         if (left == null) return;
+        String mine = String.valueOf(Process.myPid());
         for (File f : left) {
+            String pid = f.getName().substring(APK.length()).split("-")[0];
+            // This process has installed nothing yet: a file with its number is an older one's.
+            if (!pid.equals(mine) && AppServers.running(pid)) continue;
             if (f.delete()) AppServer.log("swept " + f.getName() + ", left by a server stopped mid-install");
         }
     }
@@ -94,9 +106,8 @@ final class AppDrop {
         try {
             result = put.optBoolean("install") ? install() : put.has("stage") ? stage() : save();
         } catch (Exception e) {
-            String why = e.getMessage() == null ? e.toString() : e.getMessage();
-            AppServer.log("a file from the computer, " + put.optString("name") + ": " + why);
-            result = failed(why);
+            AppServer.log("a file from the computer: " + nameless(e, put.optString("name")));
+            result = failed(told(e));
         }
         try {
             wire.json(result);
@@ -107,6 +118,29 @@ final class AppDrop {
             sock.close();
         } catch (IOException ignored) {
         }
+    }
+
+    /**
+     * Why a file is not on the phone, for the person at the computer, who reads
+     * it after the file's name. What Android says of it is for the log
+     * ({@link #nameless}): it holds folders and error codes.
+     */
+    static String told(Throwable e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            String m = String.valueOf(t.getMessage());
+            if (m.contains("ENOSPC") || m.contains("No space left")) return "the phone is out of space";
+        }
+        return "it couldn't be saved";
+    }
+
+    /**
+     * {@code why} for the log, which no person's file is named in: an error
+     * may say its path or its content URI, and keeps only where that begins.
+     */
+    static String nameless(Object why, String name) {
+        String s = String.valueOf(why).replaceAll("(content://[^/\\s]+/)[^\\s,)]*", "$1…")
+                .replaceAll("((?:/sdcard|/storage|/data)/)[^:]*", "$1…");
+        return name == null || name.isEmpty() ? s : s.replace(name, "…");
     }
 
     private JSONObject save() throws Exception {
@@ -135,7 +169,7 @@ final class AppDrop {
         try {
             w = Content.write(uri);
         } catch (IOException | RuntimeException e) {
-            AppServer.log("a file for an app: the launcher took none (" + e + "): to Download instead");
+            AppServer.log("a file for an app: the launcher took none (" + nameless(e, name) + "): to Download instead");
             return save();
         }
         try (Content.Writing staged = w) {
@@ -165,33 +199,42 @@ final class AppDrop {
             part = new File(target.getPath() + ".part");
             if (!part.createNewFile()) throw new IOException("cannot write in " + dir);
         }
-        bytes.into(part);
+        boolean whole = false;
+        try {
+            bytes.into(part);
+            whole = true;
+        } finally {
+            // Also where the file could not even be begun: its name was claimed before.
+            if (!whole) part.delete();
+        }
         if (!part.renameTo(target)) {
             part.delete();
-            throw new IOException("cannot name it " + target.getName());
+            // Its name may be a numbered one, which nobody would know to leave out of the log.
+            throw new IOException("cannot give it its name");
         }
         // From Android 11 the phone's storage tells the media store itself, as
         // the file closes; before it, a file written by path stays invisible
         // to the gallery and the file pickers until it is scanned.
         if (Build.VERSION.SDK_INT < 30) scan(target);
-        AppServer.log("a file from the computer: " + target.getPath() + " (" + target.length() + " bytes)");
+        AppServer.log("a file from the computer: " + target.length() + " bytes, in Download"
+                + (subdir == null || subdir.isEmpty() ? "" : ", in a folder"));
         return new JSONObject().put("t", "put").put("ok", true)
                 .put("name", target.getName()).put("path", target.getPath());
     }
 
     /** An APK installed, as {@code adb install} would install it, and deleted. What the computer is told. */
     static JSONObject install(String name, Bytes bytes) throws Exception {
-        File apk = new File(STAGING, "oadx-drop-" + SystemClock.elapsedRealtimeNanos() + ".apk");
+        File apk = new File(STAGING, APK + Process.myPid() + "-" + SystemClock.elapsedRealtimeNanos() + ".apk");
         try {
             bytes.into(apk);
             // pm is `cmd package` from Android 7: a binder call, not a JVM.
             String out = AppTasks.exec(INSTALL_TIMEOUT_S, "pm", "install", "-r", apk.getPath()).trim();
             if (!out.contains("Success")) {
                 String why = installerSaid(out);
-                AppServer.log("installing " + name + ": " + why);
+                AppServer.log("an app from the computer is not installed: " + nameless(why, name));
                 return failed(why);
             }
-            AppServer.log("installed " + name);
+            AppServer.log("an app from the computer is installed");
             return new JSONObject().put("t", "put").put("ok", true).put("name", name);
         } finally {
             apk.delete();
@@ -248,6 +291,7 @@ final class AppDrop {
         while (got < size) {
             int n = in.read(buf, 0, (int) Math.min(buf.length, size - got));
             if (n < 0) throw new IOException("the computer stopped sending");
+            coming.run();
             out.write(buf, 0, n);
             got += n;
             long now = SystemClock.uptimeMillis();
@@ -260,12 +304,15 @@ final class AppDrop {
         wire.json(new JSONObject().put("t", "got").put("bytes", got));
     }
 
-    /** All of {@code in} into {@code into}, made whole on the storage, or nothing left there. */
-    static void copy(InputStream in, File into) throws IOException {
+    /** All of {@code in} into {@code into}, made whole on the storage, or nothing left there: so too once {@code stopped}. */
+    static void copy(InputStream in, File into, BooleanSupplier stopped) throws IOException {
         boolean whole = false;
         try (FileOutputStream out = new FileOutputStream(into)) {
             byte[] buf = new byte[256 * 1024];
-            for (int n; (n = in.read(buf)) >= 0; ) out.write(buf, 0, n);
+            for (int n; (n = in.read(buf)) >= 0; ) {
+                if (stopped.getAsBoolean()) throw new IOException("the server is stopping");
+                out.write(buf, 0, n);
+            }
             out.getFD().sync();
             whole = true;
         } finally {

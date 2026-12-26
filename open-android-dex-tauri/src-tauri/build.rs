@@ -14,6 +14,12 @@ fn main() {
             "cargo:rustc-link-arg=/MANIFESTDEPENDENCY:type='win32' name='Microsoft.Windows.Common-Controls' \
              version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'"
         );
+        // Windows' N editions come without Media Foundation: a program that
+        // imports it does not start there, with a window of Windows' own that
+        // names the missing file. Looked for when a picture is to be decoded
+        // instead (apps/win/render.rs), it is only that which fails.
+        println!("cargo:rustc-link-arg=/DELAYLOAD:mfplat.dll");
+        println!("cargo:rustc-link-arg=delayimp.lib");
         let windows = tauri_build::WindowsAttributes::new_without_app_manifest();
         if let Err(error) = tauri_build::try_build(tauri_build::Attributes::new().windows_attributes(windows)) {
             println!("{error:#}");

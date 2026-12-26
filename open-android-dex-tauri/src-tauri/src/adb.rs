@@ -26,6 +26,19 @@ pub fn bin_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(resources_dir(app)?.join("bin"))
 }
 
+/// Whoever runs the adb that came with it: the app, and the small program that
+/// shows a phone's own screen (apps/screen), which has no `AppHandle`.
+pub trait HasAdb: Clone + Send + 'static {
+    /// The folder adb lies in, and the phone's half of the app beside it.
+    fn adb_folder(&self) -> Result<PathBuf, String>;
+}
+
+impl HasAdb for tauri::AppHandle {
+    fn adb_folder(&self) -> Result<PathBuf, String> {
+        bin_dir(self)
+    }
+}
+
 /// Drop Windows' `\\?\` verbatim prefix.
 ///
 /// `resource_dir()` canonicalises, which on Windows hands back a verbatim
@@ -192,8 +205,8 @@ pub fn warn_if_not_executable(_path: &std::path::Path) {}
 
 /// A `Command` for the bundled adb (PATH fallback on dev machines), with
 /// the console window suppressed.
-pub fn adb_command(app: &tauri::AppHandle) -> Command {
-    let bundled = bin_dir(app).map(|d| d.join(exe_name("adb")));
+pub fn adb_command(app: &impl HasAdb) -> Command {
+    let bundled = app.adb_folder().map(|d| d.join(exe_name("adb")));
     let mut cmd = match bundled {
         Ok(p) if p.exists() => Command::new(p),
         _ => Command::new(exe_name("adb")),
@@ -225,19 +238,19 @@ const INSTALL_TIMEOUT: Duration = Duration::from_secs(240);
 /// Longer than this and the log says so, even for calls that succeed.
 const SLOW_CALL: Duration = Duration::from_millis(1500);
 
-pub fn run_adb(app: &tauri::AppHandle, args: &[&str]) -> Result<String, String> {
+pub fn run_adb(app: &impl HasAdb, args: &[&str]) -> Result<String, String> {
     run_adb_full(app, args, ADB_TIMEOUT, true)
 }
 
 /// Like [`run_adb`], but only writes to the log when the call fails or drags.
 /// For the device poll, which runs every 2.5s forever and would otherwise be
 /// the only thing in the file.
-pub fn run_adb_quiet(app: &tauri::AppHandle, args: &[&str]) -> Result<String, String> {
+pub fn run_adb_quiet(app: &impl HasAdb, args: &[&str]) -> Result<String, String> {
     run_adb_full(app, args, ADB_TIMEOUT, false)
 }
 
 pub fn run_adb_timeout(
-    app: &tauri::AppHandle,
+    app: &impl HasAdb,
     args: &[&str],
     timeout: Duration,
 ) -> Result<String, String> {
@@ -246,7 +259,7 @@ pub fn run_adb_timeout(
 
 /// Both at once: for a question asked of the phone every few seconds, which
 /// must neither fill the log nor wait long for a phone that does not answer.
-pub fn run_adb_quiet_timeout(app: &tauri::AppHandle, args: &[&str], timeout: Duration) -> Result<String, String> {
+pub fn run_adb_quiet_timeout(app: &impl HasAdb, args: &[&str], timeout: Duration) -> Result<String, String> {
     run_adb_full(app, args, timeout, false)
 }
 
@@ -279,7 +292,7 @@ fn trunc(text: &str) -> String {
 /// phone that has stopped talking to adb is exactly when we most need to give
 /// up and say so.
 fn run_adb_full(
-    app: &tauri::AppHandle,
+    app: &impl HasAdb,
     args: &[&str],
     timeout: Duration,
     verbose: bool,
@@ -1984,8 +1997,10 @@ pub fn restore_phone(app: &tauri::AppHandle, serial: &str) {
     //
     //     Only `.Server` is killed: scrcpy's own `CleanUp` process is what puts
     //     the phone's settings back when the server dies, so it must outlive it.
-    //     Bracketed for the same reason as the daemon above.
-    script.push_str("pkill -f '[c]om.genymobile.scrcpy.Server'; ");
+    //     Bracketed for the same reason as the daemon above. And only one of a
+    //     desktop, an app's window or their sound: the phone's own screen in a
+    //     window has no display to leave behind, and stays open (scrcpy.rs).
+    script.push_str(&format!("pkill -f '{}'; ", crate::scrcpy::OUR_SERVERS));
 
     // 5. the launcher, and the phone's own home screen in front. Killing the
     //    launcher is what actually releases top-display focus — an empty virtual
@@ -2189,7 +2204,23 @@ fn install_restricted_help(err: &str) -> String {
     )
 }
 
-/// `adb install -r -d`, normalising the two ways adb reports a rejected install.
+/// `adb install`, normalising the two ways it reports a rejected install.
+/// `how` is its flags: [`ITS_PLACE`], or [`OVER_AN_OLDER`].
+fn install_apk(app: &impl HasAdb, serial: &str, how: &[&str], apk: &str) -> Result<(), String> {
+    let line: Vec<&str> = ["-s", serial, "install"].iter().chain(how).copied().chain([apk]).collect();
+    match run_adb_timeout(app, &line, INSTALL_TIMEOUT) {
+        Err(e) => Err(e),
+        // Modern adb exits non-zero ("adb: failed to install …"), but it also
+        // has a long history of printing `Failure [INSTALL_FAILED_…]` on
+        // *stdout* with exit code 0. Treating only the exit code as truth makes
+        // a failed install look like a success, and the real error then
+        // surfaces much later as a missing launcher, so check the text as well.
+        Ok(out) if out.contains("Failure [") || out.contains("failed to install") => Err(out),
+        Ok(_) => Ok(()),
+    }
+}
+
+/// The launcher this build ships with, whatever is there.
 ///
 /// `-d` is INSTALL_ALLOW_DOWNGRADE. The desktop always deploys the launcher it
 /// ships with (see the "always reinstall" note at the call site), so a phone
@@ -2197,19 +2228,10 @@ fn install_restricted_help(err: &str) -> String {
 /// running an older release after a newer one fails with nothing but a pm
 /// error code to go on. Not every framework honours the flag, which is what
 /// is_version_downgrade above is for.
-///
-/// Modern adb exits non-zero ("adb: failed to install …"), but it also has a
-/// long history of printing `Failure [INSTALL_FAILED_…]` on *stdout* with exit
-/// code 0. Treating only the exit code as truth makes a failed install look
-/// like a success, and the real error then surfaces much later as a missing
-/// launcher, so check the text as well.
-fn install_apk(app: &tauri::AppHandle, serial: &str, apk: &str) -> Result<(), String> {
-    match run_adb_timeout(app, &["-s", serial, "install", "-r", "-d", apk], INSTALL_TIMEOUT) {
-        Err(e) => Err(e),
-        Ok(out) if out.contains("Failure [") || out.contains("failed to install") => Err(out),
-        Ok(_) => Ok(()),
-    }
-}
+const ITS_PLACE: [&str; 2] = ["-r", "-d"];
+/// Never over a newer one, for what is not worth taking anything back for.
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+const OVER_AN_OLDER: [&str; 1] = ["-r"];
 
 /// Install the bundled launcher, recovering from a signing-key conflict by
 /// removing the incompatible copy first.
@@ -2236,7 +2258,7 @@ fn install_launcher(app: &tauri::AppHandle, serial: &str, apk: &str) -> Result<(
 }
 
 fn install_launcher_once(app: &tauri::AppHandle, serial: &str, apk: &str) -> Result<(), String> {
-    let err = match install_apk(app, serial, apk) {
+    let err = match install_apk(app, serial, &ITS_PLACE, apk) {
         Ok(()) => return Ok(()),
         Err(e) => e,
     };
@@ -2295,7 +2317,7 @@ fn install_launcher_once(app: &tauri::AppHandle, serial: &str, apk: &str) -> Res
     // Retry once. A second signature conflict means something put the package
     // back — a work-profile clone or an app-cloning feature — and looping would
     // not help, so report it with the same guidance.
-    install_apk(app, serial, apk).map_err(|e| {
+    install_apk(app, serial, &ITS_PLACE, apk).map_err(|e| {
         if is_signature_conflict(&e) {
             format!(
                 "{LAUNCHER_PACKAGE} was removed but the install still conflicts — another \
@@ -2369,30 +2391,100 @@ pub(crate) fn ensure_launcher_for_send(app: &tauri::AppHandle, serial: &str) -> 
 /// [`ensure_launcher`]'s body: `what` it is for, in the log; `linux`, the
 /// sentence while the phone's Linux runs; `failed`, how a failure starts.
 fn ensure_launcher_with(app: &tauri::AppHandle, serial: &str, what: &str, linux: &str, failed: &str) -> Result<(), String> {
-    let apk = bin_dir(app)?.join("openandroiddex-launcher.apk");
+    put_launcher(app, serial, what, install_launcher, phone_asks(app, serial)).map_err(|e| e.said(linux, failed))
+}
+
+/// Why the launcher is not on the phone, or not this build's.
+pub(crate) enum NotPut {
+    /// This copy of the app came without it.
+    NoApk,
+    /// Its Linux is running, which an install would end.
+    LinuxRuns,
+    /// The phone has a question for its owner, and no answer yet, or a no.
+    Asked,
+    /// What adb said.
+    Failed(String),
+}
+
+impl NotPut {
+    /// For the person: `linux`, the sentence while the phone's Linux runs;
+    /// `failed`, how a failure starts.
+    pub(crate) fn said(self, linux: &str, failed: &str) -> String {
+        match self {
+            NotPut::NoApk => "This copy of Open Android DeX has no phone app to install.".into(),
+            NotPut::LinuxRuns => linux.into(),
+            NotPut::Asked => "Your phone is asking about installing Open Android DeX. Answer it on the phone, then try again.".into(),
+            NotPut::Failed(e) => not_installed(&e, failed),
+        }
+    }
+
+    /// The phone itself said no: it will say so again, whatever the way to it.
+    #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+    pub(crate) fn is_the_phones_no(&self) -> bool {
+        match self {
+            NotPut::Asked => true,
+            NotPut::Failed(e) => e.contains("INSTALL_") || e.contains("Failure ["),
+            NotPut::NoApk | NotPut::LinuxRuns => false,
+        }
+    }
+}
+
+/// This build's launcher on the phone, by `install`, unless it is there
+/// already; `what` it is for, in the log. `asks` is called if the phone puts a
+/// question about it to its owner.
+pub(crate) fn put_launcher<A: HasAdb>(
+    app: &A,
+    serial: &str,
+    what: &str,
+    install: impl Fn(&A, &str, &str) -> Result<(), String>,
+    asks: impl FnOnce() + Send + 'static,
+) -> Result<(), NotPut> {
+    let apk = app.adb_folder().map_err(NotPut::Failed)?.join("openandroiddex-launcher.apk");
     if !apk.exists() {
-        return Err("This copy of Open Android DeX has no phone app to install.".into());
+        return Err(NotPut::NoApk);
     }
     let (this_build, linux_running) = installed_launcher(app, serial, &apk);
     if this_build {
         return Ok(());
     }
     if linux_running {
-        return Err(linux.into());
+        return Err(NotPut::LinuxRuns);
     }
     log::info!("installing {} for {what}", apk.display());
     let (done, asked) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
-    watch_for_install_prompt(app, serial, done.clone(), asked.clone());
-    let installed = install_launcher(app, serial, &apk.to_string_lossy());
+    watch_for_install_prompt(app, serial, done.clone(), asked.clone(), asks);
+    let installed = install(app, serial, &apk.to_string_lossy());
     done.store(true, Ordering::SeqCst);
     installed.map_err(|e| {
-        if asked.load(Ordering::SeqCst) {
-            "Your phone is asking about installing Open Android DeX. Answer it on the phone, then try again.".into()
-        } else {
-            log::warn!("{LAUNCHER_PACKAGE} did not install for {what}: {e}");
-            not_installed(&e, failed)
-        }
+        log::warn!("{LAUNCHER_PACKAGE} did not install for {what}: {e}");
+        if asked.load(Ordering::SeqCst) { NotPut::Asked } else { NotPut::Failed(e) }
     })
+}
+
+/// [`put_launcher`]'s `install` for what the phone can do without: over an
+/// older launcher, or where there is none, and otherwise nothing. The desktop
+/// takes away a copy with another key, and its settings with it, because it
+/// does not open without its own ([`install_launcher`]); a window of the
+/// phone's screen is not worth that.
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+pub(crate) fn install_over(app: &impl HasAdb, serial: &str, apk: &str) -> Result<(), String> {
+    install_apk(app, serial, &OVER_AN_OLDER, apk)
+}
+
+/// Whether the launcher is at something on the phone that an install would
+/// end: its Linux, a desktop, whatever it shows a notice for (a transfer,
+/// remote access), or being looked at. A phone that does not answer is taken
+/// for a busy one.
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+pub(crate) fn launcher_at_work(app: &impl HasAdb, serial: &str) -> bool {
+    let ask = format!(
+        "pidof {LAUNCHER_PACKAGE}:linux >/dev/null && echo busy; \
+         pgrep -f '[W]mDaemon' >/dev/null && echo busy; \
+         dumpsys activity services {LAUNCHER_PACKAGE} | grep -q isForeground=true && echo busy; \
+         dumpsys activity activities | grep ResumedActivity | grep -q {LAUNCHER_PACKAGE}/ && echo busy; \
+         echo asked"
+    );
+    !run_adb_quiet(app, &["-s", serial, "shell", &ask]).is_ok_and(|said| said.contains("asked") && !said.contains("busy"))
 }
 
 /// Why the launcher did not install, as the one line a window's note has —
@@ -2415,7 +2507,7 @@ fn not_installed(err: &str, failed: &str) -> String {
 /// What the phone has of the launcher: whether its installed APK is this very
 /// build, and whether its Linux is running. One round trip; any doubt answers
 /// no, which is the plain install.
-fn installed_launcher(app: &tauri::AppHandle, serial: &str, apk: &std::path::Path) -> (bool, bool) {
+fn installed_launcher(app: &impl HasAdb, serial: &str, apk: &std::path::Path) -> (bool, bool) {
     let out = run_adb(
         app,
         &[
@@ -2456,7 +2548,13 @@ const INSTALL_PROMPTS: [&str; 4] = [
 /// that hung. Seen on a Galaxy A13 — Play Protect asked about the launcher
 /// with nobody at the phone, and the desktop gave up after 45s with "took too
 /// long to start" while the answer it was waiting for was on the phone.
-fn watch_for_install_prompt(app: &tauri::AppHandle, serial: &str, done: Arc<AtomicBool>, asked: Arc<AtomicBool>) {
+fn watch_for_install_prompt(
+    app: &impl HasAdb,
+    serial: &str,
+    done: Arc<AtomicBool>,
+    asked: Arc<AtomicBool>,
+    asks: impl FnOnce() + Send + 'static,
+) {
     let (app, serial) = (app.clone(), serial.to_string());
     thread::spawn(move || {
         thread::sleep(Duration::from_secs(3));
@@ -2466,12 +2564,20 @@ fn watch_for_install_prompt(app: &tauri::AppHandle, serial: &str, done: Arc<Atom
             if INSTALL_PROMPTS.iter().any(|p| front.contains(p)) && !done.load(Ordering::SeqCst) {
                 log::warn!("{serial}: the phone is asking its owner about the install — {}", front.trim());
                 asked.store(true, Ordering::SeqCst);
-                let _ = app.emit("launch:phone-asks", serde_json::json!({ "serial": serial }));
+                asks();
                 return;
             }
             thread::sleep(Duration::from_secs(2));
         }
     });
+}
+
+/// The phone's question, told to the main window's page.
+fn phone_asks(app: &tauri::AppHandle, serial: &str) -> impl FnOnce() + Send + 'static {
+    let (app, serial) = (app.clone(), serial.to_string());
+    move || {
+        let _ = app.emit("launch:phone-asks", serde_json::json!({ "serial": serial }));
+    }
 }
 
 /// Install (or update) the bundled Open Android DeX launcher APK and start
@@ -2520,7 +2626,7 @@ pub fn adb_start_launcher(
         let apk_str = apk.to_string_lossy().to_string();
         log::info!("installing {}", apk.display());
         let (done, asked) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
-        watch_for_install_prompt(&app, &serial, done.clone(), asked.clone());
+        watch_for_install_prompt(&app, &serial, done.clone(), asked.clone(), phone_asks(&app, &serial));
         let installed = install_launcher(&app, &serial, &apk_str);
         done.store(true, Ordering::SeqCst);
         installed.map_err(|e| {

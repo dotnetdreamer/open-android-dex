@@ -512,6 +512,18 @@
     border-radius: 30%;
     background: var(--surface-3);
   }
+  /* A tile of ours among the phone's apps: the phone's own screen. */
+  .app-icon-own {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+    border-radius: 30%;
+    color: var(--accent-ink);
+    background: var(--accent-soft);
+    box-shadow: inset 0 0 0 1px var(--accent-line);
+  }
   /* The phone's own launcher marks its Linux apps the same way. */
   .app-badge {
     position: absolute;
@@ -1483,6 +1495,63 @@
     margin-top: 10px;
     font-size: 12px;
     color: var(--ink-3);
+  }
+
+  /* The end of the taskbar with the icon that stays there, in the question
+     that asks for it. On a Mac it is the menu bar: the same, upside down. */
+  .corner {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    justify-content: flex-end;
+    gap: 9px;
+    margin-top: 14px;
+    padding-top: 14px;
+    overflow: hidden;
+    border-radius: var(--r-md);
+    background:
+      radial-gradient(90% 130% at 74% 100%, var(--accent-soft), transparent 70%),
+      var(--surface-1);
+    box-shadow: inset 0 0 0 1px var(--line);
+  }
+  .corner-mac {
+    flex-direction: column-reverse;
+    padding: 0 0 14px;
+  }
+  .corner-hint {
+    margin-right: 62px;
+    padding: 5px 10px;
+    border-radius: var(--r-sm);
+    background: var(--bg-overlay);
+    box-shadow:
+      0 0 0 1px var(--line-2),
+      0 6px 18px rgba(0, 0, 0, 0.35);
+    font-size: 11.5px;
+    color: var(--ink-2);
+    animation: rise-in 460ms 180ms var(--ease-out) both;
+  }
+  .corner-bar {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 13px;
+    width: 100%;
+    height: 38px;
+    padding: 0 14px;
+    background: var(--bg-raised);
+    box-shadow: 0 0 0 1px var(--line);
+    font-size: 11.5px;
+    color: var(--ink-3);
+  }
+  .corner-icon {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border-radius: var(--r-xs);
+    background: var(--accent-soft);
+    box-shadow: inset 0 0 0 1px var(--accent-line);
   }
 
   /* ── Motion helpers ───────────────────────────────────────────────── */

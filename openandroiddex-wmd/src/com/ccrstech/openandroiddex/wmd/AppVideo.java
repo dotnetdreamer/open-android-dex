@@ -28,7 +28,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * One app window's display as H.264, at the pace the computer's link takes it.
@@ -106,6 +108,46 @@ final class AppVideo {
     }
 
     private static final String MIME = MediaFormat.MIMETYPE_VIDEO_AVC;
+    /**
+     * The pictures a second an {@link #eager} encoder is asked to be ready for,
+     * however many come: it is done with each sooner, by 1.5 ms with those of
+     * 496x1112 straight from the display and by 2.4 ms with paced ones (a
+     * DOOGEE N55). A higher number changed nothing more.
+     */
+    private static final int HURRY = 240;
+
+    /**
+     * What carries the pictures to the computer, and so how fine one may be
+     * made, and one that stands alone (the first of an encoder's), as the
+     * encoder measures it: a higher number is coarser.
+     */
+    enum Link {
+        /** Bits cost nothing there: as fine as the encoder likes. */
+        CABLE(0, 0),
+        /**
+         * While a page rests, the encoder goes on refining it, and then spends
+         * as much on the next pictures: a page of text that began to move was
+         * 180 KB after 160 on an N55, instead of 5, and a link that carried
+         * 1 Mb/s stood still for 1.5 s. So fine nobody sees the difference
+         * (0.4 dB, at 446x998), and that page is less than half as much.
+         */
+        WIFI(24, 28),
+        /**
+         * One that has shown it carries less than a window starts with: there
+         * the first picture after a turn (105 KB) is most of a second, and one
+         * that is sharp a moment later is the better one.
+         */
+        NARROW(28, 36);
+
+        final int finest;
+        final int finestWhole;
+
+        Link(int finest, int finestWhole) {
+            this.finest = finest;
+            this.finestWhole = finestWhole;
+        }
+    }
+
     /** A window is drawn smaller than it is only where the encoder would make fewer frames a second than this. */
     private static final int FEWEST_FPS = 30;
     /** EGL_RECORDABLE_ANDROID: a config an encoder's input surface takes. */
@@ -115,6 +157,12 @@ final class AppVideo {
     private final Handler gl;
     /** The display draws into the encoder itself: no texture, no pace (a cable). */
     final boolean direct;
+    /**
+     * Each picture as soon as the encoder can, and, {@link #direct}, more of
+     * them than it promises. Whoever opened this watches whether it keeps up
+     * (AppScreen).
+     */
+    private final boolean eager;
 
     // ── the GL thread's ──
     private EGLDisplay egl = EGL14.EGL_NO_DISPLAY;
@@ -133,6 +181,8 @@ final class AppVideo {
     private final float[] matrix = new float[16];
     private int srcW;
     private int srcH;
+    /** What the encoder there is now is made for ({@link #start}). */
+    private Link link = Link.CABLE;
     private Codec codec;
     private Gate gate;
     /** A frame has come off the display that the encoder has not had. */
@@ -148,8 +198,9 @@ final class AppVideo {
     /** Frames the display composed, for the stats. */
     private volatile long composed;
 
-    private AppVideo(String name, int w, int h, boolean direct) {
+    private AppVideo(String name, int w, int h, boolean direct, boolean eager) {
         this.direct = direct;
+        this.eager = eager;
         srcW = w;
         srcH = h;
         float[] v = {
@@ -167,12 +218,12 @@ final class AppVideo {
 
     /** The texture a display of {@code w}x{@code h} draws into, ready. */
     static AppVideo open(String name, int w, int h) throws IOException {
-        return open(name, w, h, false);
+        return open(name, w, h, false, false);
     }
 
-    /** As {@link #open(String, int, int)}, or, {@code direct}, with nothing between the display and each encoder. */
-    static AppVideo open(String name, int w, int h, boolean direct) throws IOException {
-        AppVideo v = new AppVideo(name, w, h, direct);
+    /** As {@link #open(String, int, int)}, or, {@code direct}, with nothing between the display and each encoder, {@link #eager} or not. */
+    static AppVideo open(String name, int w, int h, boolean direct, boolean eager) throws IOException {
+        AppVideo v = new AppVideo(name, w, h, direct, eager);
         if (!direct) {
             v.call(() -> {
                 v.setUp();
@@ -205,10 +256,11 @@ final class AppVideo {
      * on the display goes in at once, so the computer is not left waiting for
      * something in the app to move.
      */
-    Encoder start(int bitrate, int fps, Gate gate, LinuxStreamEncoder.Output out) throws IOException {
+    Encoder start(int bitrate, int fps, Link link, Gate gate, LinuxStreamEncoder.Output out) throws IOException {
         return call(() -> {
             release();
-            Codec c = direct ? newDirectCodec(bitrate, fps, out) : newCodec(bitrate, fps, out);
+            this.link = link;
+            Codec c = newCodec(bitrate, fps, out);
             codec = c;
             this.gate = gate;
             pending = anyFrame;
@@ -539,58 +591,81 @@ final class AppVideo {
         }
     }
 
+    /**
+     * The first encoder that takes the display's picture. An eager window
+     * hurries the phone's own, and asks it again without that: some count what
+     * they would have to do as they start, and refuse. Android's own, made of
+     * the phone's processor, is none to be eager with straight from the display.
+     */
     private Codec newCodec(int bitrate, int fps, LinuxStreamEncoder.Output out) throws IOException {
         List<String> tried = new ArrayList<>();
         for (MediaCodecInfo info : LinuxStreamEncoder.candidates()) {
-            MediaCodecInfo.VideoCapabilities vc;
-            try {
-                vc = info.getCapabilitiesForType(MIME).getVideoCapabilities();
-            } catch (Exception e) {
-                continue;
-            }
-            int[] size = sharpest(vc, srcW, srcH);
-            if (size == null) {
-                tried.add(info.getName() + " (no size)");
-                continue;
-            }
-            MediaCodec media = null;
-            Surface input = null;
-            EGLSurface surface = EGL14.EGL_NO_SURFACE;
-            try {
-                media = MediaCodec.createByCodecName(info.getName());
-                int bps = vc.getBitrateRange().clamp(bitrate);
-                int attempt = LinuxStreamEncoder.configure(media, info, size[0], size[1], bps, fps);
-                input = media.createInputSurface();
-                surface = EGL14.eglCreateWindowSurface(egl, config, input, new int[]{EGL14.EGL_NONE}, 0);
-                if (surface == EGL14.EGL_NO_SURFACE) {
-                    throw new RuntimeException("eglCreateWindowSurface: 0x" + Integer.toHexString(EGL14.eglGetError()));
-                }
-                media.start();
-                makeCurrent(surface);
-                // Swap whenever asked, never held for a vsync: the encoder is the only consumer.
-                EGL14.eglSwapInterval(egl, 0);
-                boolean scaled = size[0] < srcW || size[1] < srcH;
-                Encoder e = new Encoder(info.getName(), LinuxStreamEncoder.isHardware(info), size[0], size[1],
-                        srcW, srcH, scaled, bps, vc.getBitrateRange().getUpper(), fps, attempt == 0);
-                Codec c = new Codec(media, input, surface, e, out);
-                c.drain.start();
-                return c;
-            } catch (Exception ex) {
-                tried.add(info.getName() + " (" + ex.getClass().getSimpleName() + ": " + ex.getMessage() + ")");
-                if (surface != EGL14.EGL_NO_SURFACE) {
-                    makeCurrent(idle);
-                    EGL14.eglDestroySurface(egl, surface);
-                }
-                if (input != null) input.release();
-                if (media != null) {
-                    try {
-                        media.release();
-                    } catch (Exception ignored) {
-                    }
-                }
-            }
+            boolean phones = LinuxStreamEncoder.isHardware(info);
+            if (eager && direct && !phones) continue;
+            Codec c = eager && phones ? newCodec(info, HURRY, bitrate, fps, out, tried) : null;
+            if (c == null) c = newCodec(info, 0, bitrate, fps, out, tried);
+            if (c != null) return c;
         }
-        throw new IOException("no H.264 encoder takes " + srcW + "x" + srcH + ": " + tried);
+        throw new IOException("no H.264 encoder takes " + srcW + "x" + srcH + (direct ? " straight from the display" : "") + ": " + tried);
+    }
+
+    /** {@code info}'s, ready for {@code hurry} pictures a second (0: for those that come), or null, and why not in {@code tried}. */
+    private Codec newCodec(MediaCodecInfo info, int hurry, int bitrate, int fps, LinuxStreamEncoder.Output out, List<String> tried) {
+        MediaCodecInfo.VideoCapabilities vc;
+        try {
+            vc = info.getCapabilitiesForType(MIME).getVideoCapabilities();
+        } catch (Exception e) {
+            return null;
+        }
+        return direct ? newDirectCodec(info, vc, hurry, bitrate, fps, out, tried) : newPacedCodec(info, vc, hurry, bitrate, fps, out, tried);
+    }
+
+    /** An encoder the texture is drawn into. */
+    private Codec newPacedCodec(MediaCodecInfo info, MediaCodecInfo.VideoCapabilities vc, int hurry, int bitrate, int fps,
+                                LinuxStreamEncoder.Output out, List<String> tried) {
+        int[] size = sharpest(vc, srcW, srcH);
+        if (size == null) {
+            tried.add(info.getName() + " (no size)");
+            return null;
+        }
+        MediaCodec media = null;
+        Surface input = null;
+        EGLSurface surface = EGL14.EGL_NO_SURFACE;
+        try {
+            media = make(info.getName());
+            int bps = vc.getBitrateRange().clamp(bitrate);
+            int attempt = LinuxStreamEncoder.configure(media, info, size[0], size[1], bps, fps,
+                    LinuxStreamEncoder.KEY_FRAME_EVERY_S, hurry, link.finest, link.finestWhole);
+            input = media.createInputSurface();
+            surface = EGL14.eglCreateWindowSurface(egl, config, input, new int[]{EGL14.EGL_NONE}, 0);
+            if (surface == EGL14.EGL_NO_SURFACE) {
+                throw new RuntimeException("eglCreateWindowSurface: 0x" + Integer.toHexString(EGL14.eglGetError()));
+            }
+            media.start();
+            makeCurrent(surface);
+            // Swap whenever asked, never held for a vsync: the encoder is the only consumer.
+            EGL14.eglSwapInterval(egl, 0);
+            boolean scaled = size[0] < srcW || size[1] < srcH;
+            Encoder e = new Encoder(info.getName(), LinuxStreamEncoder.isHardware(info), size[0], size[1],
+                    srcW, srcH, scaled, bps, vc.getBitrateRange().getUpper(), fps, attempt == 0);
+            Codec c = new Codec(media, input, surface, e, out);
+            c.drain.start();
+            return c;
+        } catch (Exception ex) {
+            tried.add(info.getName() + (hurry > 0 ? " (hurried, " : " (") + ex.getClass().getSimpleName() + ": " + ex.getMessage() + ")");
+            if (surface != EGL14.EGL_NO_SURFACE) {
+                makeCurrent(idle);
+                EGL14.eglDestroySurface(egl, surface);
+            }
+            if (input != null) input.release();
+            if (media != null) {
+                try {
+                    media.release();
+                } catch (Exception ignored) {
+                }
+            }
+            return null;
+        }
     }
 
     /** The sizes tried, in parts of the window's own: all of it, then a 16th less each time, to a quarter. */
@@ -634,50 +709,83 @@ final class AppVideo {
         return measured == null ? limit : Math.max(limit, measured.getLower());
     }
 
-    /** An encoder whose input surface the display draws into itself: no GL at all. */
-    private Codec newDirectCodec(int bitrate, int fps, LinuxStreamEncoder.Output out) throws IOException {
-        List<String> tried = new ArrayList<>();
-        for (MediaCodecInfo info : LinuxStreamEncoder.candidates()) {
-            MediaCodecInfo.VideoCapabilities vc;
+    /** An encoder made while the server starts, for the first window that needs one. */
+    private static final AtomicReference<FutureTask<MediaCodec>> ahead = new AtomicReference<>();
+
+    /**
+     * The list of encoders and the best of them, on a thread of their own: a
+     * server started for the phone's screen makes them beside everything else,
+     * and the window that is waiting does not wait for them any more.
+     */
+    static void ahead() {
+        FutureTask<MediaCodec> t = new FutureTask<>(
+                () -> MediaCodec.createByCodecName(LinuxStreamEncoder.candidates().get(0).getName()));
+        ahead.set(t);
+        new Thread(t, "encoder-ahead").start();
+    }
+
+    /** Waits until that one is there, or is not to be had. */
+    static void madeAhead() {
+        FutureTask<MediaCodec> t = ahead.get();
+        try {
+            if (t != null) t.get(2, TimeUnit.SECONDS);
+        } catch (Exception e) {
+            // the window finds out
+        }
+    }
+
+    private static MediaCodec make(String name) throws IOException {
+        FutureTask<MediaCodec> t = ahead.getAndSet(null);
+        if (t != null) {
             try {
-                vc = info.getCapabilitiesForType(MIME).getVideoCapabilities();
+                MediaCodec c = t.get();
+                if (c.getName().equals(name)) return c;
+                c.release();
             } catch (Exception e) {
-                continue;
-            }
-            // The display draws at its own size into whatever surface it has, and
-            // nothing holds it to the encoder's speed: one that is slower falls
-            // behind, by 390 ms on an N55 given 60 frames a second at 1920x1080,
-            // where it makes 45. Those go through the texture, paced.
-            int[] own = coded(vc, srcW, srcH, STEPS);
-            if (!vc.areSizeAndRateSupported(own[0], own[1], fps)) {
-                tried.add(info.getName() + " (not at " + fps + " fps)");
-                continue;
-            }
-            MediaCodec media = null;
-            Surface input = null;
-            try {
-                media = MediaCodec.createByCodecName(info.getName());
-                int bps = vc.getBitrateRange().clamp(bitrate);
-                int attempt = LinuxStreamEncoder.configure(media, info, srcW, srcH, bps, fps);
-                input = media.createInputSurface();
-                media.start();
-                Encoder e = new Encoder(info.getName(), LinuxStreamEncoder.isHardware(info), srcW, srcH,
-                        srcW, srcH, false, bps, vc.getBitrateRange().getUpper(), fps, attempt == 0);
-                Codec c = new Codec(media, input, EGL14.EGL_NO_SURFACE, e, out);
-                c.drain.start();
-                return c;
-            } catch (Exception ex) {
-                tried.add(info.getName() + " (" + ex.getClass().getSimpleName() + ": " + ex.getMessage() + ")");
-                if (input != null) input.release();
-                if (media != null) {
-                    try {
-                        media.release();
-                    } catch (Exception ignored) {
-                    }
-                }
+                // made now, then
             }
         }
-        throw new IOException("no H.264 encoder takes " + srcW + "x" + srcH + " straight from the display: " + tried);
+        return MediaCodec.createByCodecName(name);
+    }
+
+    /** An encoder whose input surface the display draws into itself: no GL at all. */
+    private Codec newDirectCodec(MediaCodecInfo info, MediaCodecInfo.VideoCapabilities vc, int hurry, int bitrate, int fps,
+                                 LinuxStreamEncoder.Output out, List<String> tried) {
+        // The display draws at its own size into whatever surface it has, and
+        // nothing holds it to the encoder's speed: one that is slower falls
+        // behind, by 390 ms on an N55 given 60 frames a second at 1920x1080,
+        // where it makes 45. Those go through the texture, paced. But many
+        // make more than they promise, and an eager window tries.
+        int[] own = coded(vc, srcW, srcH, STEPS);
+        if (eager ? !vc.isSizeSupported(own[0], own[1]) : !vc.areSizeAndRateSupported(own[0], own[1], fps)) {
+            tried.add(info.getName() + (eager ? " (not that size)" : " (not at " + fps + " fps)"));
+            return null;
+        }
+        MediaCodec media = null;
+        Surface input = null;
+        try {
+            media = make(info.getName());
+            int bps = vc.getBitrateRange().clamp(bitrate);
+            int attempt = LinuxStreamEncoder.configure(media, info, srcW, srcH, bps, fps,
+                    LinuxStreamEncoder.KEY_FRAME_EVERY_S, hurry);
+            input = media.createInputSurface();
+            media.start();
+            Encoder e = new Encoder(info.getName(), LinuxStreamEncoder.isHardware(info), srcW, srcH,
+                    srcW, srcH, false, bps, vc.getBitrateRange().getUpper(), fps, attempt == 0);
+            Codec c = new Codec(media, input, EGL14.EGL_NO_SURFACE, e, out);
+            c.drain.start();
+            return c;
+        } catch (Exception ex) {
+            tried.add(info.getName() + (hurry > 0 ? " (hurried, " : " (") + ex.getClass().getSimpleName() + ": " + ex.getMessage() + ")");
+            if (input != null) input.release();
+            if (media != null) {
+                try {
+                    media.release();
+                } catch (Exception ignored) {
+                }
+            }
+            return null;
+        }
     }
 
     /** Let the current encoder go, if there is one. GL thread. */

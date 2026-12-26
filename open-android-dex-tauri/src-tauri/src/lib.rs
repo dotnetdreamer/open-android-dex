@@ -1,5 +1,6 @@
 mod adb;
 mod apps;
+mod config;
 mod deskbar;
 mod diag;
 mod display;
@@ -21,6 +22,7 @@ mod shell;
 mod store;
 mod tether;
 mod transfer;
+mod tray;
 mod wireless;
 mod wm;
 
@@ -32,10 +34,36 @@ pub fn app_window_probe(serial: &str, socket: &str, pkg: &str, label: &str, icon
     apps::probe(serial, socket, pkg, label, icon_png)
 }
 
+/// The other program of this crate (src/screen.rs): a phone's own screen in a
+/// window, without the app. It ends the program itself.
+pub fn screen() -> ! {
+    #[cfg(any(windows, target_os = "macos"))]
+    {
+        apps::screen::leave(apps::screen::main())
+    }
+    // A Linux computer has scrcpy's window, as it has for the phone's apps.
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        std::process::exit(3)
+    }
+}
+
 /// `ssh-proxy`: when ssh runs this binary as a phone's ProxyCommand, that is
 /// all it is — see remote::run_cli. `Some(exit code)` when it was that.
 pub fn remote_cli() -> Option<i32> {
     remote::run_cli()
+}
+
+/// `--game-controls`: the window of a phone's own screen has this program show
+/// the page to set up a game's controls, and that is all this run is — see
+/// apps/game/apart.rs. `Some(exit code)` when it was that.
+pub fn game_page() -> Option<i32> {
+    apps::game::apart::is_asked_for().then(|| apps::game::apart::run(context()))
+}
+
+/// The app's settings, its page and its icons, as they were built in (tauri.conf.json).
+fn context() -> tauri::Context {
+    tauri::generate_context!()
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -55,6 +83,10 @@ pub fn run() {
             // note: no window-state plugin — the launcher window is a fixed-size
             // status surface; tauri.conf.json is the single source of truth.
             builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+                // "Quit" in the menu of the icon by the clock.
+                if argv.iter().any(|a| a == "--quit") {
+                    return quit::asked_by_the_tray(app);
+                }
                 // A phone app pinned to the taskbar, clicked: its window, not this one.
                 if apps::open_from_args(app, &argv) {
                     return;
@@ -191,6 +223,10 @@ pub fn run() {
             send::keep::keep_show,
             quit::app_close_seen,
             quit::app_close_answer,
+            tray::tray_state,
+            tray::tray_stays,
+            tray::tray_files,
+            tray::phone_screen,
             // The Internet tab: this computer online through the phone (src/tether).
             tether::net_status,
             tether::net_start,
@@ -231,6 +267,10 @@ pub fn run() {
         })
         .setup(|app| {
             let argv: Vec<String> = std::env::args().collect();
+            // Meant for a run that had just ended by itself: nothing to quit, and nothing to start.
+            if argv.iter().any(|a| a == "--quit") {
+                std::process::exit(0);
+            }
             // The window, made first and shown at once — unless a pinned phone
             // app started this run: then that app's window is all there is to
             // see, and this one waits until it is wanted (apps/pin.rs).
@@ -258,9 +298,15 @@ pub fn run() {
             // The Internet tab's settings and blocks, and a proxy setting a
             // previous run left pointing at a relay that is no longer there.
             tether::init(&app.handle().clone());
+            // "Quit" in the menu bar's icon is for this app as well.
+            #[cfg(target_os = "macos")]
+            tray::hear_quit(app.handle());
+            // An icon that is by the clock is this copy's from now on.
+            #[cfg(windows)]
+            tray::renew(app.handle());
             Ok(())
         })
-        .build(tauri::generate_context!())
+        .build(context())
         .expect("error while running tauri application")
         .run(|app, event| match event {
             // A phone app kept in the Dock, clicked: the URL it hands this app (apps/pin.rs).
@@ -271,6 +317,12 @@ pub fn run() {
             tauri::RunEvent::Reopen { .. } => apps::pin::reopened(app),
             tauri::RunEvent::Exit => {
                 log::info!("── application exiting ──");
+                // On a Mac quitting is for everything, and closing the window is
+                // what leaves the icon: ⌘Q takes the icon along (quit.rs).
+                #[cfg(target_os = "macos")]
+                if !quit::decided() {
+                    tray::leave(app);
+                }
                 // This computer's own proxy setting back before anything else:
                 // every app on it is online through the phone until it is.
                 tether::shutdown();

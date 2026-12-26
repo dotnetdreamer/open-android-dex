@@ -12,6 +12,10 @@
 //! same frame out — and the phone never sends B-frames, so nothing waits on a
 //! frame that comes later. No CPU touches a pixel.
 //!
+//! A computer whose graphics cannot decode video — a virtual one, a missing
+//! driver, some old ones — has it done by its processor: the same decoder
+//! without the GPU, each picture copied up as two textures for the same draw.
+//!
 //! The title bar is part of the same back buffer, put there after the picture,
 //! so the window and its bar are one surface and can never separate. Direct2D
 //! draws it only when it changes (a hover, the window's focus, its width),
@@ -28,8 +32,8 @@
 use std::collections::HashMap;
 use std::mem::ManuallyDrop;
 
-use windows::core::{s, w, Interface, Result, BOOL, GUID, HSTRING, PCSTR, PCWSTR};
-use windows::Win32::Foundation::{HANDLE, HMODULE, HWND, RECT};
+use windows::core::{s, w, Interface, Result, BOOL, GUID, HRESULT, HSTRING, PCSTR, PCWSTR};
+use windows::Win32::Foundation::{HMODULE, HWND, RECT};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_IGNORE, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_RECT_F,
 };
@@ -42,9 +46,9 @@ use windows::Win32::Graphics::Direct2D::{
 };
 use windows::Win32::Graphics::Direct3D::Fxc::{D3DCompile, D3DCOMPILE_OPTIMIZATION_LEVEL3};
 use windows::Win32::Graphics::Direct3D::{
-    ID3DBlob, ID3DInclude, D3D_DRIVER_TYPE_HARDWARE, D3D_FEATURE_LEVEL, D3D_FEATURE_LEVEL_10_0,
-    D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1, D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP,
-    D3D_SRV_DIMENSION_TEXTURE2DARRAY,
+    ID3DBlob, ID3DInclude, D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL,
+    D3D_FEATURE_LEVEL_10_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1,
+    D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP, D3D_SRV_DIMENSION_TEXTURE2DARRAY,
 };
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::DirectWrite::{
@@ -52,11 +56,11 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_NORMAL,
     DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
     DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_METRICS, DWRITE_TRIMMING,
-    DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_TRIMMING_GRANULARITY_WORD, DWRITE_WORD_WRAPPING_NO_WRAP,
+    DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_EMERGENCY_BREAK, DWRITE_WORD_WRAPPING_NO_WRAP,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
-    DXGI_ALPHA_MODE_IGNORE, DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_NV12, DXGI_FORMAT_R8G8_UNORM,
-    DXGI_FORMAT_R8_UNORM, DXGI_FORMAT_UNKNOWN, DXGI_RATIONAL, DXGI_SAMPLE_DESC,
+    DXGI_ALPHA_MODE_IGNORE, DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R8G8_UNORM, DXGI_FORMAT_R8_UNORM,
+    DXGI_FORMAT_UNKNOWN, DXGI_RATIONAL, DXGI_SAMPLE_DESC,
 };
 use windows::Win32::Graphics::Dwm::{DwmGetCompositionTimingInfo, DWM_TIMING_INFO};
 use windows::Win32::Graphics::Dxgi::{
@@ -65,13 +69,16 @@ use windows::Win32::Graphics::Dxgi::{
     DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT, DXGI_SWAP_EFFECT_FLIP_DISCARD,
     DXGI_USAGE_RENDER_TARGET_OUTPUT,
 };
+use windows::Win32::Graphics::Gdi::{
+    GetSysColor, COLOR_GRAYTEXT, COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT, COLOR_WINDOW, COLOR_WINDOWTEXT, SYS_COLOR_INDEX,
+};
 use windows::Win32::Graphics::Imaging::{
     CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICImagingFactory, WICBitmapDitherTypeNone,
     WICBitmapPaletteTypeMedianCut, WICDecodeMetadataCacheOnDemand,
 };
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
-use windows::Win32::System::Threading::WaitForSingleObject;
+use windows::Win32::System::LibraryLoader::{LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
 
 use super::frame::{self, Bar, Hit, TopBar};
 use super::super::shape;
@@ -95,17 +102,61 @@ pub struct Look<'a> {
     pub top_bar: f32,
     /// The phone's sound is muted: the speakers in the bars are crossed out.
     pub muted: bool,
+    /// A window of the phone's own screen: its bars have Home, and room for little more.
+    pub phone: bool,
+    /// The shape of the phone's own screen, once the phone has said it.
+    pub shape: Option<(u32, u32)>,
+    /// One of Windows' contrast themes is on, and the window has its colours.
+    pub contrast: bool,
+    /// The phone is away: its last picture is darkened, and this is said on it.
+    pub away: Option<&'a str>,
 }
 
 /// One decoded picture, held until the next replaces it — the window is
 /// redrawn from it on a resize or a hover without asking the phone.
 struct Picture {
-    texture: ID3D11Texture2D,
-    slice: u32,
-    /// The decoder's sample, kept so its surface is not reused under us.
-    _sample: Option<IMFSample>,
+    decoded: Decoded,
     /// The part of it that is the phone's display (the rest is the encoder's padding).
     content: (u32, u32),
+}
+
+/// A decoded picture, where the decoder left it.
+enum Decoded {
+    /// On the GPU: one slice of the decoder's NV12 texture.
+    Surface {
+        texture: ID3D11Texture2D,
+        slice: u32,
+        /// The decoder's sample, kept so its surface is not reused under us.
+        _sample: IMFSample,
+    },
+    /// In memory, by the processor: copied up to the GPU.
+    Planes(Planes),
+}
+
+/// A picture the processor decoded: its luma and its chroma, in a plain texture
+/// each. One NV12 texture would do on a GPU that knows the format; graphics
+/// without a video decoder are the ones that may not, and to the shader the two
+/// are the same.
+#[derive(Clone)]
+struct Planes {
+    luma: ID3D11Texture2D,
+    chroma: ID3D11Texture2D,
+    views: Views,
+    size: (u32, u32),
+}
+
+/// A picture's luma and chroma, as the shader samples them.
+type Views = [Option<ID3D11ShaderResourceView>; 2];
+
+/// What became of a unit of the stream.
+pub enum Unit {
+    /// There is a new picture to show.
+    Picture,
+    /// None by itself: how the stream is made, or the decoder waits for more.
+    Nothing,
+    /// It could not be decoded, and so neither can those after it, up to the
+    /// next whole picture.
+    Not,
 }
 
 pub struct Renderer {
@@ -113,10 +164,9 @@ pub struct Renderer {
     context: ID3D11DeviceContext,
     /// For DiscardView (D3D11.1, every Windows this app runs on).
     context1: Option<ID3D11DeviceContext1>,
-    video_device: ID3D11VideoDevice,
-    video_context: ID3D11VideoContext,
+    /// The device's side for video. Windows' basic graphics have none: the processor decodes then.
+    video: Option<(ID3D11VideoDevice, ID3D11VideoContext)>,
     swap: IDXGISwapChain2,
-    waitable: HANDLE,
     size: (u32, u32),
     d2d: ID2D1DeviceContext,
     dwrite: IDWriteFactory,
@@ -124,7 +174,7 @@ pub struct Renderer {
     subtle: IDWriteTextFormat,
     glyphs: IDWriteTextFormat,
     big: IDWriteTextFormat,
-    /// A note's: wrapped, two lines at most, and an ellipsis for the rest.
+    /// A note's: wrapped, `NOTE_LINES` at most, and an ellipsis for the rest.
     note_text: IDWriteTextFormat,
     /// The full-screen bar's name, in its middle.
     centred: IDWriteTextFormat,
@@ -144,6 +194,10 @@ pub struct Renderer {
     shading: Option<Shading>,
     /// Said in the log once: which of the two draws the picture.
     said_path: bool,
+    /// Why the picture could not be drawn, as last said there: not again with every frame.
+    said_error: Option<HRESULT>,
+    /// Something failed since that was last asked (`is_gone`).
+    trouble: bool,
     vp: Option<Processor>,
     picture: Option<Picture>,
     /// The phone's display: what the encoder's picture holds, cropped of its padding.
@@ -193,7 +247,7 @@ struct BarKey {
     maximized: bool,
     hover: Hit,
     pressed: Hit,
-    dark: bool,
+    theme: Theme,
     muted: bool,
 }
 
@@ -209,11 +263,15 @@ impl BarKey {
             maximized: look.maximized,
             hover: look.hover,
             pressed: look.pressed,
-            dark: look.dark,
+            theme: Theme::of(look),
             muted: look.muted,
         }
     }
 }
+
+/// The most lines a note takes: one that says what to do about something is a
+/// sentence or two, and the window may be as narrow as a phone.
+const NOTE_LINES: u32 = 4;
 
 /// A note, in a strip of its own just under the bar, drawn once for what it
 /// says and copied each frame as the bar is: a note costs a frame no
@@ -230,7 +288,7 @@ struct NoteKey {
     width: u32,
     scale: u32,
     text: String,
-    dark: bool,
+    theme: Theme,
 }
 
 struct Processor {
@@ -244,32 +302,24 @@ struct Processor {
 impl Renderer {
     pub fn new(hwnd: HWND, width: u32, height: u32, icon_png: Option<&[u8]>) -> Result<Self> {
         unsafe {
-            let mut device = None;
-            let mut context = None;
-            let levels: [D3D_FEATURE_LEVEL; 4] =
-                [D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0];
-            D3D11CreateDevice(
-                None::<&IDXGIAdapter>,
-                D3D_DRIVER_TYPE_HARDWARE,
-                HMODULE::default(),
-                D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
-                Some(&levels),
-                D3D11_SDK_VERSION,
-                Some(&mut device),
-                None,
-                Some(&mut context),
-            )?;
-            let device: ID3D11Device = device.unwrap();
-            let context: ID3D11DeviceContext = context.unwrap();
+            let (device, context) = graphics()?;
             // Media Foundation's decoder uses the device from threads of its own.
             if let Ok(mt) = context.cast::<ID3D11Multithread>() {
                 let _ = mt.SetMultithreadProtected(true);
             }
-            let video_device: ID3D11VideoDevice = device.cast()?;
-            let video_context: ID3D11VideoContext = context.cast()?;
+            let video = device.cast::<ID3D11VideoDevice>().ok().zip(context.cast::<ID3D11VideoContext>().ok());
+            let video = video.filter(|_| !basic_graphics());
 
             let dxgi_device: IDXGIDevice = device.cast()?;
             let adapter = dxgi_device.GetAdapter()?;
+            if let Ok(desc) = adapter.GetDesc() {
+                let name = String::from_utf16_lossy(&desc.Description);
+                log::info!(
+                    "apps: graphics: {}{}",
+                    name.trim_end_matches('\0'),
+                    if video.is_none() { ", which cannot decode video" } else { "" }
+                );
+            }
             let factory: IDXGIFactory2 = adapter.GetParent()?;
             let desc = DXGI_SWAP_CHAIN_DESC1 {
                 Width: width.max(1),
@@ -287,14 +337,19 @@ impl Renderer {
                 Scaling: DXGI_SCALING_STRETCH,
                 SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
                 AlphaMode: DXGI_ALPHA_MODE_IGNORE,
+                // The one kind of swap chain whose latency can be set for itself.
                 Flags: DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT.0 as u32,
             };
             let swap1: IDXGISwapChain1 = factory.CreateSwapChainForHwnd(&device, hwnd, &desc, None, None)?;
             let _ = factory.MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);
             let swap: IDXGISwapChain2 = swap1.cast()?;
             // One frame queued at most: the newest picture, never a backlog.
-            swap.SetMaximumFrameLatency(1)?;
-            let waitable = swap.GetFrameLatencyWaitableObject();
+            // Nobody waits until the screen has taken it: one that is presented
+            // before that takes its place (`draw`), so it is always the newest
+            // the screen shows next, whatever the two rates are.
+            if let Err(e) = swap.SetMaximumFrameLatency(1) {
+                log::warn!("apps: a picture may wait for the one before it: {e}");
+            }
 
             let d2d_factory: ID2D1Factory1 =
                 D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, Some(&D2D1_FACTORY_OPTIONS::default()))?;
@@ -316,7 +371,7 @@ impl Renderer {
 
             let icon = icon_png.and_then(|png| decode_png(&d2d, png).ok());
             let shading = Shading::new(&device)
-                .map_err(|e| log::warn!("apps: no shader for the picture ({e}); the video processor draws it"))
+                .map_err(|e| log::warn!("apps: no shader for the picture ({e}); the video processor draws it, if there is one"))
                 .ok();
             let context1 = context.cast::<ID3D11DeviceContext1>().ok();
 
@@ -324,10 +379,8 @@ impl Renderer {
                 device,
                 context,
                 context1,
-                video_device,
-                video_context,
+                video,
                 swap,
-                waitable,
                 size: (width.max(1), height.max(1)),
                 d2d,
                 dwrite,
@@ -347,6 +400,8 @@ impl Renderer {
                 decoder: None,
                 shading,
                 said_path: false,
+                said_error: None,
+                trouble: false,
                 vp: None,
                 picture: None,
                 content: (0, 0),
@@ -412,20 +467,28 @@ impl Renderer {
         Ok(())
     }
 
+    /// The first decoder, before the phone has said what it sends. It costs
+    /// Windows 30 to 50 ms — its library is loaded, and the GPU's driver for
+    /// video — which the window has while it waits for the phone, and its first
+    /// picture has not.
+    pub fn make_decoder(&mut self) {
+        if self.decoder.is_none() {
+            self.decoder = Decoder::new(&self.device, self.video.is_some()).ok();
+        }
+    }
+
     /// The stream says what it is: its coded size, and the part of it that is the display.
     pub fn video_format(&mut self, coded: (u32, u32), content: (u32, u32)) {
         self.content = content;
-        if let Some(d) = &mut self.decoder {
-            if d.coded != coded {
-                // A new encoder (the window was resized): a new decoder for its size.
-                self.decoder = None;
-            }
+        if self.decoder.as_ref().is_some_and(|d| d.coded == Some(coded)) {
+            return;
         }
-        if self.decoder.is_none() {
-            match Decoder::new(&self.device, coded) {
-                Ok(d) => self.decoder = Some(d),
-                Err(e) => log::error!("apps: no H.264 decoder: {e}"),
-            }
+        // A new encoder (the window was resized): a new decoder for its size.
+        let unused = self.decoder.take().filter(|d| d.coded.is_none()).map(Ok);
+        let made = unused.unwrap_or_else(|| Decoder::new(&self.device, self.video.is_some()));
+        match made.and_then(|d| d.begin(coded)) {
+            Ok(d) => self.decoder = Some(d),
+            Err(e) => log::error!("apps: no H.264 decoder: {e}"),
         }
     }
 
@@ -434,32 +497,73 @@ impl Renderer {
     }
 
     /// One unit of the stream: decoded, and kept as the picture if it made one.
-    /// True if there is a new picture to show.
-    pub fn decode(&mut self, data: &[u8], pts_us: u64, config: bool) -> bool {
-        let Some(d) = self.decoder.as_mut() else { return false };
+    pub fn decode(&mut self, data: &[u8], pts_us: u64, config: bool) -> Unit {
+        let Some(d) = self.decoder.as_mut() else {
+            // Not told yet what the stream is, which only a new connection says: this
+            // is drawn anew after the GPU went away. Told that, no decoder is to be had.
+            return if self.content == (0, 0) { Unit::Not } else { Unit::Nothing };
+        };
         if config {
             d.config = data.to_vec();
-            return false;
+            return Unit::Nothing;
         }
-        match d.feed(data, pts_us) {
-            Ok(Some(out)) => {
+        let mut fed = d.feed(data, pts_us);
+        if let (Err(e), true, false) = (&fed, d.on_gpu, d.has_decoded) {
+            // The GPU said it would decode this and does not: the processor does,
+            // from this very unit on, so that nothing has to be asked for again.
+            log::warn!("apps: the GPU does not decode this stream ({e}); decoding in software");
+            let other = Decoder::new(&self.device, false).and_then(|other| other.begin(d.coded.unwrap_or(self.size)));
+            if let Ok(mut other) = other {
+                other.config = std::mem::take(&mut d.config);
+                *d = other;
+                fed = d.feed(data, pts_us);
+            }
+        }
+        match fed {
+            Ok(Some(decoded)) => {
                 if let Some((m709, full)) = d.colours() {
                     self.bt709 = m709;
                     self.full_range = full;
                 }
-                self.picture = Some(Picture { texture: out.0, slice: out.1, _sample: out.2, content: self.content });
-                true
+                self.picture = Some(Picture { decoded, content: self.content });
+                Unit::Picture
             }
-            Ok(None) => false,
+            Ok(None) => Unit::Nothing,
             Err(e) => {
                 log::warn!("apps: decoding: {e}");
-                false
+                self.trouble = true;
+                Unit::Not
             }
         }
     }
 
+    /// Its end, and the window free for another: DXGI lets go of a window only
+    /// once nothing refers to its buffers any more and what the GPU was given
+    /// to do with them has gone out.
+    pub fn let_go(mut self) {
+        self.target = None;
+        let context = self.context.clone();
+        unsafe {
+            self.d2d.SetTarget(None);
+            context.ClearState();
+            drop(self);
+            context.Flush();
+        }
+    }
+
+    /// The GPU has gone from under the window, as the last failure here showed:
+    /// its driver was replaced, or began anew. Nothing made with it works again.
+    pub fn is_gone(&mut self) -> bool {
+        std::mem::take(&mut self.trouble) && unsafe { self.device.GetDeviceRemovedReason().is_err() }
+    }
+
     pub fn has_picture(&self) -> bool {
         self.picture.is_some()
+    }
+
+    /// How large the picture is that the window shows, in the phone's own pixels for it.
+    pub fn picture_size(&self) -> Option<(u32, u32)> {
+        self.picture.as_ref().map(|p| p.content)
     }
 
     /// DXGI's count of the frame just presented.
@@ -481,21 +585,20 @@ impl Renderer {
         Some((s.PresentCount, s.SyncQPCTime - behind * refresh_period_qpc()))
     }
 
-    /// Wait (up to `ms`) until the swap chain will take a frame without queueing it behind another.
-    pub fn wait_ready(&self, ms: u32) {
-        unsafe {
-            let _ = WaitForSingleObject(self.waitable, ms);
-        }
-    }
-
     /// Draw the window: the picture under the bar, letterboxed to it if their
     /// shapes differ for a moment (a resize the phone has not caught up with),
     /// and the bar over it all. Full screen, the picture is the whole window,
     /// and the full-screen bar is over it as far as it has come down.
     pub fn draw(&mut self, look: &Look) -> Result<()> {
+        let drawn = self.draw_all(look);
+        self.trouble |= drawn.is_err();
+        drawn
+    }
+
+    fn draw_all(&mut self, look: &Look) -> Result<()> {
         let (w, h) = self.size;
-        let bar = frame::bar(w as i32, self.scale);
-        let top = frame::top_bar(w as i32, self.scale);
+        let bar = if look.phone { frame::phone_bar(w as i32, self.scale) } else { frame::bar(w as i32, self.scale) };
+        let top = frame::top_bar(look.phone, w as i32, self.scale);
         // The full-screen bar's rows that are down: its lowest, as it slides.
         let down = if look.full_screen {
             ((look.top_bar.clamp(0.0, 1.0) * top.rect.bottom as f32).round() as u32).min(h)
@@ -513,11 +616,14 @@ impl Renderer {
             }
         }
         match look.note {
-            Some(text) => self.ensure_note(&bar, w, text, look.dark)?,
+            Some(text) => self.ensure_note(&bar, w, text, look)?,
             None => self.note = None,
         }
-        let drew_picture = self.blit(area).unwrap_or_else(|e| {
-            log::warn!("apps: showing the picture: {e}");
+        let drew_picture = self.blit(area, look.shape).unwrap_or_else(|e| {
+            if self.said_error.replace(e.code()) != Some(e.code()) {
+                log::warn!("apps: showing the picture: {e}");
+            }
+            self.trouble = true;
             false
         });
         let Some(target) = &self.target else { return Ok(()) };
@@ -526,6 +632,14 @@ impl Renderer {
                 self.d2d.SetTarget(&target.d2d);
                 self.d2d.BeginDraw();
                 let drew = self.draw_empty(area, look);
+                let done = self.d2d.EndDraw(None, None);
+                self.d2d.SetTarget(None);
+                drew?;
+                done?;
+            } else if let Some(line) = look.away {
+                self.d2d.SetTarget(&target.d2d);
+                self.d2d.BeginDraw();
+                let drew = self.draw_away(area, line);
                 let done = self.d2d.EndDraw(None, None);
                 self.d2d.SetTarget(None);
                 drew?;
@@ -557,7 +671,8 @@ impl Renderer {
                 let rows = D3D11_BOX { left: 0, top: 0, front: 0, right: note.size.0.min(w), bottom: note.size.1.min(below), back: 1 };
                 self.context.CopySubresourceRegion(&target.back, 0, 0, y, 0, &note.texture, 0, Some(&rows));
             }
-            // Presented at once: the compositor shows it at its next refresh.
+            // Presented at once: the compositor shows it at its next refresh,
+            // instead of one before it that has not been shown yet.
             let presented = self.swap.Present(0, DXGI_PRESENT(0)).ok();
             // Every pixel is drawn again next frame (the picture or the empty
             // window, then the bar), so what the buffer holds may go: without
@@ -684,27 +799,28 @@ impl Renderer {
     }
 
     /// The note's strip, drawn again only when what it says, the width, the
-    /// scale or the theme changes: a line, or two for a longer note, lined up
-    /// with the app's name in the bar above it.
-    fn ensure_note(&mut self, bar: &Bar, width: u32, text: &str, dark: bool) -> Result<()> {
-        let key = NoteKey { width, scale: self.scale.to_bits(), text: text.to_string(), dark };
+    /// scale or the theme changes: as many lines as it takes, up to
+    /// `NOTE_LINES`, lined up with the app's name in the bar above it. In a
+    /// window as narrow as a phone it has all of the width.
+    fn ensure_note(&mut self, bar: &Bar, width: u32, text: &str, look: &Look) -> Result<()> {
+        let theme = Theme::of(look);
+        let key = NoteKey { width, scale: self.scale.to_bits(), text: text.to_string(), theme: theme.clone() };
         if self.note.as_ref().is_some_and(|n| n.key == key) {
             return Ok(());
         }
-        let theme = Theme::of(dark);
         let s = self.scale;
-        let left = bar.text_x as f32;
+        let left = if look.phone { (12.0 * s).round() } else { bar.text_x as f32 };
         let pad = (7.0 * s).round();
         let wide: Vec<u16> = text.encode_utf16().collect();
         self.note = None;
         unsafe {
             let max_w = (width as f32 - left - (12.0 * s).round()).max(40.0);
-            // Measured unbounded for its lines; drawn into two at most, the ellipsis ending the second.
+            // Measured unbounded for its lines; drawn into as many as there may be, the ellipsis ending the last.
             let layout = self.dwrite.CreateTextLayout(&wide, &self.note_text, max_w, f32::MAX)?;
             let mut m = DWRITE_TEXT_METRICS::default();
             layout.GetMetrics(&mut m)?;
             let line = m.height / m.lineCount.max(1) as f32;
-            let text_h = (line * m.lineCount.clamp(1, 2) as f32).ceil();
+            let text_h = (line * m.lineCount.clamp(1, NOTE_LINES) as f32).ceil();
             let size = (width.max(1), (text_h + 2.0 * pad) as u32);
             let desc = D3D11_TEXTURE2D_DESC {
                 Width: size.0,
@@ -728,6 +844,7 @@ impl Renderer {
             let rect = D2D_RECT_F { left, top: pad, right: left + max_w, bottom: pad + text_h };
             self.d2d.DrawText(&wide, &self.note_text, &rect, &self.brush(theme.ink)?, D2D1_DRAW_TEXT_OPTIONS_CLIP,
                 DWRITE_MEASURING_MODE_NATURAL);
+            self.underline(&theme, size.0 as i32, size.1 as i32)?;
             let done = self.d2d.EndDraw(None, None);
             self.d2d.SetTarget(None);
             done?;
@@ -736,14 +853,21 @@ impl Renderer {
         Ok(())
     }
 
-    fn blit(&mut self, area: RECT) -> Result<bool> {
+    fn blit(&mut self, area: RECT, shape: Option<(u32, u32)>) -> Result<bool> {
         let Some(pic) = &self.picture else { return Ok(false) };
-        let (texture, slice, content) = (pic.texture.clone(), pic.slice, pic.content);
+        let content = pic.content;
+        // What it is in, and whether the shader can sample that.
+        let (input, surface, planes) = match &pic.decoded {
+            Decoded::Surface { texture, slice, .. } => {
+                let mut desc = D3D11_TEXTURE2D_DESC::default();
+                unsafe { texture.GetDesc(&mut desc) };
+                let sampled = desc.BindFlags & D3D11_BIND_SHADER_RESOURCE.0 as u32 != 0;
+                ((desc.Width, desc.Height), Some((texture.clone(), *slice, sampled)), None)
+            }
+            Decoded::Planes(p) => (p.size, None, Some(p.views.clone())),
+        };
         let area_w = (area.right - area.left).max(1) as u32;
         let area_h = (area.bottom - area.top).max(1) as u32;
-        let mut tdesc = D3D11_TEXTURE2D_DESC::default();
-        unsafe { texture.GetDesc(&mut tdesc) };
-        let input = (tdesc.Width, tdesc.Height);
         let (cw, ch) = if content.0 > 0 && content.1 > 0 {
             (content.0.min(input.0), content.1.min(input.1))
         } else {
@@ -751,16 +875,25 @@ impl Renderer {
         };
         // Fit, keeping the shape: one pixel for one when the display is the area's size, which it is
         // except for the moment a resize takes to reach the phone and come back.
-        let fit = shape::place(cw, ch, area_w, area_h);
+        let fit = match shape {
+            Some(shape) => shape::place_screen(shape, (cw, ch), area_w, area_h),
+            None => shape::place(cw, ch, area_w, area_h),
+        };
         let dest = RECT {
             left: area.left + fit.0,
             top: area.top + fit.1,
             right: area.left + fit.0 + fit.2 as i32,
             bottom: area.top + fit.1 + fit.3 as i32,
         };
-        let sampled = tdesc.BindFlags & D3D11_BIND_SHADER_RESOURCE.0 as u32 != 0;
+        let sampled = surface.as_ref().is_none_or(|(_, _, sampled)| *sampled);
         if self.shading.is_some() && sampled {
-            match self.shade(&texture, slice, input, (cw, ch), dest, area) {
+            let drawn = match (planes, &surface) {
+                (Some(planes), _) => Ok(planes),
+                (None, Some((texture, slice, _))) => self.surface_views(texture, *slice),
+                (None, None) => return Ok(false),
+            }
+            .and_then(|planes| self.shade(&planes, input, (cw, ch), dest, area));
+            match drawn {
                 Ok(()) => {
                     self.say_path("a pixel shader");
                     return Ok(true);
@@ -771,6 +904,10 @@ impl Renderer {
                 }
             }
         }
+        // Pictures in memory have the shader only: nothing without a video decoder has a video processor.
+        let Some((texture, slice, _)) = surface else {
+            return Err(windows::core::Error::new(windows::Win32::Foundation::E_FAIL, "nothing here draws a picture from memory"));
+        };
         self.say_path(if sampled { "the video processor" } else { "the video processor (the decoder's surfaces cannot be sampled)" });
         self.process(&texture, slice, input, (cw, ch), dest, area)?;
         Ok(true)
@@ -783,37 +920,34 @@ impl Renderer {
         }
     }
 
-    /// NV12 to the back buffer in one draw.
-    fn shade(&mut self, texture: &ID3D11Texture2D, slice: u32, input: (u32, u32), (cw, ch): (u32, u32), dest: RECT, area: RECT) -> Result<()> {
+    /// The luma and the chroma of one of the decoder's surfaces, for the shader.
+    fn surface_views(&mut self, texture: &ID3D11Texture2D, slice: u32) -> Result<Views> {
+        let Some(sh) = self.shading.as_mut() else { return Ok([None, None]) };
+        let key = (texture.as_raw() as usize, slice);
+        if let Some(views) = sh.views.get(&key) {
+            return Ok(views.clone());
+        }
+        let views = [
+            plane_view(&self.device, texture, slice, DXGI_FORMAT_R8_UNORM)?,
+            plane_view(&self.device, texture, slice, DXGI_FORMAT_R8G8_UNORM)?,
+        ];
+        // A decoder cycles through a handful of surfaces; more than that means it made new ones.
+        if sh.views.len() > 32 {
+            sh.views.clear();
+        }
+        sh.views.insert(key, views.clone());
+        Ok(views)
+    }
+
+    /// Luma and chroma to the back buffer in one draw.
+    fn shade(&mut self, planes: &Views, input: (u32, u32), (cw, ch): (u32, u32), dest: RECT, area: RECT) -> Result<()> {
         let (w, h) = self.size;
         let rows = ycbcr_rows(self.bt709, self.full_range);
         let (Some(sh), Some(target)) = (self.shading.as_mut(), self.target.as_mut()) else { return Ok(()) };
         unsafe {
-            let key = (texture.as_raw() as usize, slice);
-            if !sh.views.contains_key(&key) {
-                let view = |format: DXGI_FORMAT| -> Result<Option<ID3D11ShaderResourceView>> {
-                    let desc = D3D11_SHADER_RESOURCE_VIEW_DESC {
-                        Format: format,
-                        ViewDimension: D3D_SRV_DIMENSION_TEXTURE2DARRAY,
-                        Anonymous: D3D11_SHADER_RESOURCE_VIEW_DESC_0 {
-                            Texture2DArray: D3D11_TEX2D_ARRAY_SRV { MostDetailedMip: 0, MipLevels: 1, FirstArraySlice: slice, ArraySize: 1 },
-                        },
-                    };
-                    let mut v = None;
-                    self.device.CreateShaderResourceView(texture, Some(&desc), Some(&mut v))?;
-                    Ok(v)
-                };
-                let planes = [view(DXGI_FORMAT_R8_UNORM)?, view(DXGI_FORMAT_R8G8_UNORM)?];
-                // A decoder cycles through a handful of surfaces; more than that means it made new ones.
-                if sh.views.len() > 32 {
-                    sh.views.clear();
-                }
-                sh.views.insert(key, planes);
-            }
             let Some(rtv) = target.rtv.as_ref() else {
                 return Err(windows::core::Error::new(windows::Win32::Foundation::E_FAIL, "no render target view"));
             };
-            let Some(planes) = sh.views.get(&key) else { return Ok(()) };
             let (fw, fh) = (w as f32, h as f32);
             let c = Constants {
                 dest: [
@@ -823,6 +957,7 @@ impl Renderer {
                     1.0 - dest.bottom as f32 / fh * 2.0,
                 ],
                 src: [0.0, 0.0, cw as f32 / input.0 as f32, ch as f32 / input.1 as f32],
+                edge: edges((cw, ch), input),
                 rows,
             };
             let ctx = &self.context;
@@ -857,6 +992,7 @@ impl Renderer {
     /// NV12 to the back buffer through the D3D11 video processor.
     fn process(&mut self, texture: &ID3D11Texture2D, slice: u32, input: (u32, u32), (cw, ch): (u32, u32), dest: RECT, area: RECT) -> Result<()> {
         self.ensure_processor(input, self.size)?;
+        let (video_device, video_context) = self.video.as_ref().ok_or_else(no_video)?;
         let (bt709, full) = (self.bt709, self.full_range);
         let vp = self.vp.as_mut().unwrap();
         let key = (texture.as_raw() as usize, slice);
@@ -870,7 +1006,7 @@ impl Renderer {
             };
             let mut view = None;
             unsafe {
-                self.video_device.CreateVideoProcessorInputView(texture, &vp.enumerator, &desc, Some(&mut view))?;
+                video_device.CreateVideoProcessorInputView(texture, &vp.enumerator, &desc, Some(&mut view))?;
             }
             // A decoder cycles through a handful of surfaces; more than that means it made new ones.
             if vp.views.len() > 32 {
@@ -889,14 +1025,14 @@ impl Renderer {
             };
             let mut out_view = None;
             unsafe {
-                self.video_device.CreateVideoProcessorOutputView(&target.back, &vp.enumerator, &out_desc, Some(&mut out_view))?;
+                video_device.CreateVideoProcessorOutputView(&target.back, &vp.enumerator, &out_desc, Some(&mut out_view))?;
             }
             target.vp_view = Some((made_with, out_view.unwrap()));
         }
         let out_view = target.vp_view.as_ref().unwrap().1.clone();
         let src = RECT { left: 0, top: 0, right: cw as i32, bottom: ch as i32 };
         unsafe {
-            let vc = &self.video_context;
+            let vc = video_context;
             let p = &vp.processor;
             vc.VideoProcessorSetStreamFrameFormat(p, 0, D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE);
             vc.VideoProcessorSetStreamAutoProcessingMode(p, 0, false);
@@ -935,9 +1071,10 @@ impl Renderer {
             OutputHeight: output.1,
             Usage: D3D11_VIDEO_USAGE_PLAYBACK_NORMAL,
         };
+        let (video_device, _) = self.video.as_ref().ok_or_else(no_video)?;
         unsafe {
-            let enumerator = self.video_device.CreateVideoProcessorEnumerator(&desc)?;
-            let processor = self.video_device.CreateVideoProcessor(&enumerator, 0)?;
+            let enumerator = video_device.CreateVideoProcessorEnumerator(&desc)?;
+            let processor = video_device.CreateVideoProcessor(&enumerator, 0)?;
             self.vp = Some(Processor { enumerator, processor, input, output, views: HashMap::new() });
         }
         Ok(())
@@ -947,53 +1084,66 @@ impl Renderer {
         unsafe { self.d2d.CreateSolidColorBrush(&rgb(c), None) }
     }
 
+    /// One of a bar's buttons, with its `sign`: lit while the pointer is on it
+    /// or it is held. One that has no place in this bar is none.
+    unsafe fn draw_button(&self, hit: Hit, sign: u16, r: RECT, look: &Look, theme: &Theme, ink: &ID2D1SolidColorBrush) -> Result<()> {
+        if r.right <= r.left {
+            return Ok(());
+        }
+        let r = rectf(r.left, r.top, r.right, r.bottom);
+        let pressed = look.pressed == hit;
+        let mut on_it = None;
+        unsafe {
+            if pressed || look.hover == hit {
+                let colour = match (hit, pressed) {
+                    (Hit::Close, true) => theme.close_pressed,
+                    (Hit::Close, false) => theme.close,
+                    (_, true) => theme.pressed,
+                    _ => theme.hover,
+                };
+                self.d2d.FillRectangle(&r, &self.brush(colour)?);
+                let lit = if hit == Hit::Close { Some(theme.close_ink) } else { theme.lit_ink };
+                on_it = lit.map(|c| self.brush(c)).transpose()?;
+            }
+            self.d2d.DrawText(&[sign], &self.glyphs, &r, on_it.as_ref().unwrap_or(ink), D2D1_DRAW_TEXT_OPTIONS_NONE,
+                DWRITE_MEASURING_MODE_NATURAL);
+        }
+        Ok(())
+    }
+
+    /// The line under a bar or a note `w` wide and `h` high, in a theme that has one.
+    fn underline(&self, theme: &Theme, w: i32, h: i32) -> Result<()> {
+        if let Some(line) = theme.line {
+            let px = self.scale.round().max(1.0) as i32;
+            unsafe { self.d2d.FillRectangle(&rectf(0, h - px, w, h), &self.brush(line)?) };
+        }
+        Ok(())
+    }
+
     fn draw_bar(&self, bar: &Bar, width: u32, look: &Look) -> Result<()> {
-        let theme = Theme::of(look.dark);
+        let theme = Theme::of(look);
         let s = self.scale;
         unsafe {
             let bg = self.brush(theme.bar)?;
             self.d2d.FillRectangle(&rectf(0, 0, width as i32, bar.h), &bg);
+            self.underline(&theme, width as i32, bar.h)?;
             let ink = self.brush(if look.active { theme.ink } else { theme.ink_inactive })?;
             let dim = self.brush(theme.ink_dim)?;
-            // the buttons' backgrounds, under their glyphs
-            for (hit, r) in [
-                (Hit::Back, bar.back),
-                (Hit::More, bar.more),
-                (Hit::Sound, bar.sound),
-                (Hit::Min, bar.min),
-                (Hit::Max, bar.max),
-                (Hit::Close, bar.close),
+            for (hit, sign, r) in [
+                (Hit::Back, 0xE72B, bar.back),
+                (Hit::Home, 0xE80F, bar.home),
+                (Hit::More, 0xE700, bar.more),
+                (Hit::Sound, sound_glyph(look.muted), bar.sound),
+                (Hit::Min, 0xE921, bar.min),
+                (Hit::Max, if look.maximized { 0xE923 } else { 0xE922 }, bar.max),
+                (Hit::Close, 0xE8BB, bar.close),
             ] {
-                let on = look.hover == hit || look.pressed == hit;
-                if !on {
-                    continue;
-                }
-                let colour = match (hit, look.pressed == hit) {
-                    (Hit::Close, true) => 0xF1707A,
-                    (Hit::Close, false) => 0xC42B1C,
-                    (_, true) => theme.pressed,
-                    _ => theme.hover,
-                };
-                self.d2d.FillRectangle(&rectf(r.left, r.top, r.right, r.bottom), &self.brush(colour)?);
+                self.draw_button(hit, sign, r, look, &theme, &ink)?;
             }
-            let white = self.brush(0xFFFFFF)?;
-            let glyph = |hit: Hit, ch: u16, r: RECT| -> Result<()> {
-                let b = if hit == Hit::Close && (look.hover == hit || look.pressed == hit) { &white } else { &ink };
-                self.d2d.DrawText(&[ch], &self.glyphs, &rectf(r.left, r.top, r.right, r.bottom), b,
-                    D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
-                Ok(())
-            };
-            glyph(Hit::Back, 0xE72B, bar.back)?;
-            glyph(Hit::More, 0xE700, bar.more)?;
-            glyph(Hit::Sound, sound_glyph(look.muted), bar.sound)?;
-            glyph(Hit::Min, 0xE921, bar.min)?;
-            glyph(Hit::Max, if look.maximized { 0xE923 } else { 0xE922 }, bar.max)?;
-            glyph(Hit::Close, 0xE8BB, bar.close)?;
-            if let Some(icon) = &self.icon {
-                let r = rectf(bar.icon.left, bar.icon.top, bar.icon.right, bar.icon.bottom);
-                self.d2d.DrawBitmap(icon, Some(&r), if look.active { 1.0 } else { 0.7 },
-                    D2D1_INTERPOLATION_MODE_LINEAR, None, None);
+            if look.phone {
+                return self.draw_phones_name(bar, look, &ink, &dim);
             }
+            self.draw_icon(bar, look);
             // "<app>" and, dimmer, "<phone>": a person with two phones on the cable can tell them apart.
             let name: Vec<u16> = look.label.encode_utf16().collect();
             let right = bar.sound.left - (8.0 * s) as i32;
@@ -1018,40 +1168,78 @@ impl Renderer {
         Ok(())
     }
 
-    /// The full-screen bar: Back and More, the app's name in the middle, then
-    /// where the sound plays, minimise, leave full screen and close; with an
-    /// edge along its three
-    /// open sides, so it stands apart from a picture of its own colour.
+    fn draw_icon(&self, bar: &Bar, look: &Look) {
+        if let Some(icon) = &self.icon {
+            let r = rectf(bar.icon.left, bar.icon.top, bar.icon.right, bar.icon.bottom);
+            unsafe {
+                self.d2d.DrawBitmap(icon, Some(&r), if look.active { 1.0 } else { 0.7 }, D2D1_INTERPOLATION_MODE_LINEAR, None, None);
+            }
+        }
+    }
+
+    /// How wide `text` is on one line, in whole pixels.
+    fn width_of(&self, text: &str, format: &IDWriteTextFormat) -> Result<i32> {
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        let mut m = DWRITE_TEXT_METRICS::default();
+        unsafe { self.dwrite.CreateTextLayout(&wide, format, f32::MAX, f32::MAX)?.GetMetrics(&mut m)? };
+        Ok(m.widthIncludingTrailingWhitespace.ceil() as i32)
+    }
+
+    /// What the bar of a phone's own screen says between its buttons: the
+    /// phone's name and how it is connected, with its icon. There is little
+    /// room for it in a window as narrow as a phone, so as much goes there as
+    /// is whole, the icon left out first: a name cut off after four letters
+    /// tells nobody anything.
+    fn draw_phones_name(&self, bar: &Bar, look: &Look, ink: &ID2D1SolidColorBrush, dim: &ID2D1SolidColorBrush) -> Result<()> {
+        let s = self.scale;
+        let (gap, right) = ((8.0 * s) as i32, bar.sound.left - (6.0 * s) as i32);
+        let way = if look.device.is_empty() { String::new() } else { format!("·  {}", look.device) };
+        let name_w = self.width_of(look.label, &self.text)?;
+        let both_w = name_w + gap + self.width_of(&way, &self.subtle)?;
+        let beside_icon = bar.icon.right + (8.0 * s) as i32;
+        let mut x = bar.text_x;
+        if self.icon.is_some() && beside_icon + both_w <= right {
+            self.draw_icon(bar, look);
+            x = beside_icon;
+        }
+        let put = |text: &str, format: &IDWriteTextFormat, x: i32, brush: &ID2D1SolidColorBrush| {
+            let wide: Vec<u16> = text.encode_utf16().collect();
+            unsafe {
+                self.d2d.DrawText(&wide, format, &rectf(x, 0, right.max(x), bar.h), brush, D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                    DWRITE_MEASURING_MODE_NATURAL);
+            }
+        };
+        if x + name_w <= right {
+            put(look.label, &self.text, x, ink);
+            if x + both_w <= right {
+                put(&way, &self.subtle, x + name_w + gap, dim);
+            }
+        } else if x + self.width_of(look.device, &self.subtle)? <= right {
+            put(look.device, &self.subtle, x, dim);
+        }
+        Ok(())
+    }
+
+    /// The full-screen bar: Back, for the phone's own screen Home, and More,
+    /// the app's name in the middle, then where the sound plays, minimise,
+    /// leave full screen and close; with an edge along its three open sides, so
+    /// it stands apart from a picture of its own colour.
     fn draw_top_bar(&self, top: &TopBar, look: &Look) -> Result<()> {
-        let theme = Theme::of(look.dark);
+        let theme = Theme::of(look);
         let (w, h) = (top.rect.right - top.rect.left, top.rect.bottom);
         unsafe {
             self.d2d.FillRectangle(&rectf(0, 0, w, h), &self.brush(theme.bar)?);
             let ink = self.brush(theme.ink)?;
-            let white = self.brush(0xFFFFFF)?;
-            let buttons: [(Hit, u16, RECT); 6] = [
+            for (hit, sign, r) in [
                 (Hit::Back, 0xE72B, top.back),
+                (Hit::Home, 0xE80F, top.home),
                 (Hit::More, 0xE700, top.more),
                 (Hit::Sound, sound_glyph(look.muted), top.sound),
                 (Hit::Min, 0xE921, top.min),
                 (Hit::Windowed, 0xE73F, top.windowed),
                 (Hit::Close, 0xE8BB, top.close),
-            ];
-            for (hit, glyph, r) in buttons {
-                let pressed = look.pressed == hit;
-                let on = pressed || look.hover == hit;
-                if on {
-                    let colour = match (hit, pressed) {
-                        (Hit::Close, true) => 0xF1707A,
-                        (Hit::Close, false) => 0xC42B1C,
-                        (_, true) => theme.pressed,
-                        _ => theme.hover,
-                    };
-                    self.d2d.FillRectangle(&rectf(r.left, r.top, r.right, r.bottom), &self.brush(colour)?);
-                }
-                let b = if hit == Hit::Close && on { &white } else { &ink };
-                self.d2d.DrawText(&[glyph], &self.glyphs, &rectf(r.left, r.top, r.right, r.bottom), b,
-                    D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
+            ] {
+                self.draw_button(hit, sign, r, look, &theme, &ink)?;
             }
             if top.label.right > top.label.left {
                 let name: Vec<u16> = look.label.encode_utf16().collect();
@@ -1069,7 +1257,7 @@ impl Renderer {
 
     /// The full-screen bar's tab: an arrow pointing down, with the bar's edge.
     fn draw_handle(&self, (w, h): (u32, u32), look: &Look) -> Result<()> {
-        let theme = Theme::of(look.dark);
+        let theme = Theme::of(look);
         let (w, h) = (w as i32, h as i32);
         unsafe {
             self.d2d.FillRectangle(&rectf(0, 0, w, h), &self.brush(theme.bar)?);
@@ -1087,7 +1275,7 @@ impl Renderer {
 
     /// No picture yet, or none coming: the app's icon and name, and what is happening.
     fn draw_empty(&self, area: RECT, look: &Look) -> Result<()> {
-        let theme = Theme::of(look.dark);
+        let theme = Theme::of(look);
         let s = self.scale;
         unsafe {
             self.d2d.FillRectangle(&rectf(area.left, area.top, area.right, area.bottom), &self.brush(theme.empty)?);
@@ -1103,24 +1291,51 @@ impl Renderer {
             let name: Vec<u16> = look.label.encode_utf16().collect();
             let top = cy + size / 2 + (16.0 * s) as i32;
             let pad = (24.0 * s) as i32;
-            self.d2d.DrawText(&name, &self.big, &rectf(area.left + pad, top, area.right - pad, top + (24.0 * s) as i32),
+            // One line, or more in a window as narrow as a phone.
+            let mut m = DWRITE_TEXT_METRICS::default();
+            self.dwrite.CreateTextLayout(&name, &self.big, (area.right - area.left - 2 * pad).max(1) as f32, f32::MAX)?.GetMetrics(&mut m)?;
+            let name_h = (24.0 * s).max(m.height.ceil()) as i32;
+            self.d2d.DrawText(&name, &self.big, &rectf(area.left + pad, top, area.right - pad, top + name_h),
                 &ink, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
             if let Some(msg) = look.message {
                 let m: Vec<u16> = msg.encode_utf16().collect();
-                let fmt = &self.big;
-                let y = top + (32.0 * s) as i32;
-                let small = text_format(&self.dwrite, w!("Segoe UI"), DWRITE_FONT_WEIGHT_NORMAL, 13.0 * s)?;
-                small.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
-                let _ = fmt;
+                let y = top + name_h + (8.0 * s) as i32;
+                let small = self.small_text()?;
                 self.d2d.DrawText(&m, &small, &rectf(area.left + pad, y, area.right - pad, area.bottom - pad),
                     &dim, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
             }
         }
         Ok(())
     }
+
+    /// What the window itself says in its middle: made when it is said, which is seldom.
+    fn small_text(&self) -> Result<IDWriteTextFormat> {
+        unsafe {
+            let f = text_format(&self.dwrite, w!("Segoe UI"), DWRITE_FONT_WEIGHT_NORMAL, 13.0 * self.scale)?;
+            f.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+            Ok(f)
+        }
+    }
+
+    /// The phone is away: its last picture is dark, and `line` says so in its middle.
+    fn draw_away(&self, area: RECT, line: &str) -> Result<()> {
+        let pad = (20.0 * self.scale) as i32;
+        let wide: Vec<u16> = line.encode_utf16().collect();
+        unsafe {
+            let shade = self.d2d.CreateSolidColorBrush(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.62 }, None)?;
+            self.d2d.FillRectangle(&rectf(area.left, area.top, area.right, area.bottom), &shade);
+            let format = self.small_text()?;
+            format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+            self.d2d.DrawText(&wide, &format, &rectf(area.left + pad, area.top, area.right - pad, area.bottom),
+                &self.brush(0xFFFFFF)?, D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
+        }
+        Ok(())
+    }
 }
 
-/// The window's colours, Windows 11's own caption's: dark or light as the system is.
+/// The window's colours, Windows 11's own caption's: dark or light as the
+/// system is, or those of a contrast theme.
+#[derive(Clone, PartialEq)]
 struct Theme {
     bar: u32,
     /// The full-screen bar's edge.
@@ -1133,14 +1348,55 @@ struct Theme {
     pressed: u32,
     /// The note's strip under the bar: a shade off the bar, so it reads as the bar's.
     note: u32,
+    /// The close button with the pointer on it, held, and its sign then.
+    close: u32,
+    close_pressed: u32,
+    close_ink: u32,
+    /// The sign on any other button that is lit, where it is not the bar's own ink.
+    lit_ink: Option<u32>,
+    /// A line under the bar and under a note, where no shade sets them off from the picture.
+    line: Option<u32>,
 }
 
 impl Theme {
-    fn of(dark: bool) -> Theme {
-        if dark {
-            Theme { bar: 0x202020, edge: 0x404040, empty: 0x161616, ink: 0xFFFFFF, ink_inactive: 0x9A9A9A, ink_dim: 0x9A9A9A, hover: 0x2D2D2D, pressed: 0x292929, note: 0x2B2B2B }
+    fn of(look: &Look) -> Theme {
+        if look.contrast {
+            return Theme::contrast();
+        }
+        let (bar, edge, empty, ink, ink_inactive, ink_dim, hover, pressed, note) = if look.dark {
+            (0x202020, 0x404040, 0x161616, 0xFFFFFF, 0x9A9A9A, 0x9A9A9A, 0x2D2D2D, 0x292929, 0x2B2B2B)
         } else {
-            Theme { bar: 0xF3F3F3, edge: 0xC8C8C8, empty: 0xFAFAFA, ink: 0x1A1A1A, ink_inactive: 0x8A8A8A, ink_dim: 0x707070, hover: 0xE5E5E5, pressed: 0xCCCCCC, note: 0xE8E8E8 }
+            (0xF3F3F3, 0xC8C8C8, 0xFAFAFA, 0x1A1A1A, 0x8A8A8A, 0x707070, 0xE5E5E5, 0xCCCCCC, 0xE8E8E8)
+        };
+        let (close, close_pressed, close_ink) = (0xC42B1C, 0xF1707A, 0xFFFFFF);
+        Theme { bar, edge, empty, ink, ink_inactive, ink_dim, hover, pressed, note, close, close_pressed, close_ink, lit_ink: None, line: None }
+    }
+
+    /// The colours of the contrast theme the person has on: the ones they can
+    /// read by, so no others, and no shades of them.
+    fn contrast() -> Theme {
+        let colour = |which: SYS_COLOR_INDEX| {
+            // 0x00BBGGRR.
+            let c = unsafe { GetSysColor(which) };
+            ((c & 0xFF) << 16) | (c & 0xFF00) | ((c >> 16) & 0xFF)
+        };
+        let (back, ink, grey) = (colour(COLOR_WINDOW), colour(COLOR_WINDOWTEXT), colour(COLOR_GRAYTEXT));
+        let (lit, on_it) = (colour(COLOR_HIGHLIGHT), colour(COLOR_HIGHLIGHTTEXT));
+        Theme {
+            bar: back,
+            edge: ink,
+            empty: back,
+            ink,
+            ink_inactive: grey,
+            ink_dim: ink,
+            hover: lit,
+            pressed: lit,
+            note: back,
+            close: lit,
+            close_pressed: lit,
+            close_ink: on_it,
+            lit_ink: Some(on_it),
+            line: Some(ink),
         }
     }
 }
@@ -1180,6 +1436,69 @@ fn colour_space(ycbcr: bool, bt709: bool, full: bool) -> D3D11_VIDEO_PROCESSOR_C
     D3D11_VIDEO_PROCESSOR_COLOR_SPACE { _bitfield: bits }
 }
 
+// ── this computer's graphics ──
+
+/// The D3D11 device a window is drawn with: this computer's GPU, asked for with
+/// what decoding video needs, then without; where Direct3D finds no GPU, or
+/// none it can use, Windows' own renderer on the processor (WARP). Windows'
+/// basic graphics count as a GPU here — one that cannot decode video.
+fn graphics() -> Result<(ID3D11Device, ID3D11DeviceContext)> {
+    if basic_graphics() {
+        return make_device(D3D_DRIVER_TYPE_WARP, D3D11_CREATE_DEVICE_BGRA_SUPPORT);
+    }
+    make_device(D3D_DRIVER_TYPE_HARDWARE, D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT)
+        .or_else(|_| make_device(D3D_DRIVER_TYPE_HARDWARE, D3D11_CREATE_DEVICE_BGRA_SUPPORT))
+        .or_else(|e| {
+            log::warn!("apps: no GPU to draw with ({e}); the processor draws");
+            make_device(D3D_DRIVER_TYPE_WARP, D3D11_CREATE_DEVICE_BGRA_SUPPORT)
+        })
+}
+
+fn make_device(driver: D3D_DRIVER_TYPE, flags: D3D11_CREATE_DEVICE_FLAG) -> Result<(ID3D11Device, ID3D11DeviceContext)> {
+    const LEVELS: [D3D_FEATURE_LEVEL; 4] =
+        [D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0];
+    let (mut device, mut context) = (None, None);
+    unsafe {
+        D3D11CreateDevice(
+            None::<&IDXGIAdapter>,
+            driver,
+            HMODULE::default(),
+            flags,
+            Some(&LEVELS),
+            D3D11_SDK_VERSION,
+            Some(&mut device),
+            None,
+            Some(&mut context),
+        )?;
+    }
+    Ok((device.unwrap(), context.unwrap()))
+}
+
+/// `OADX_TEST_BASIC_GRAPHICS=1`: a test, on a computer that has a GPU, of one
+/// that has only Windows' basic graphics: WARP draws, and the processor decodes.
+fn basic_graphics() -> bool {
+    std::env::var("OADX_TEST_BASIC_GRAPHICS").is_ok_and(|v| v == "1")
+}
+
+fn no_video() -> windows::core::Error {
+    windows::core::Error::new(windows::Win32::Foundation::E_NOINTERFACE, "these graphics have no video processor")
+}
+
+/// One plane of a picture for the shader: `format` says which of an NV12
+/// texture's two, or is a plain texture's own.
+fn plane_view(device: &ID3D11Device, texture: &ID3D11Texture2D, slice: u32, format: DXGI_FORMAT) -> Result<Option<ID3D11ShaderResourceView>> {
+    let desc = D3D11_SHADER_RESOURCE_VIEW_DESC {
+        Format: format,
+        ViewDimension: D3D_SRV_DIMENSION_TEXTURE2DARRAY,
+        Anonymous: D3D11_SHADER_RESOURCE_VIEW_DESC_0 {
+            Texture2DArray: D3D11_TEX2D_ARRAY_SRV { MostDetailedMip: 0, MipLevels: 1, FirstArraySlice: slice, ArraySize: 1 },
+        },
+    };
+    let mut view = None;
+    unsafe { device.CreateShaderResourceView(texture, Some(&desc), Some(&mut view))? };
+    Ok(view)
+}
+
 // ── the picture through a pixel shader ──
 
 /// NV12 to the window's colours in one draw: the decoder's two planes sampled
@@ -1197,7 +1516,7 @@ struct Shading {
     /// What `constants` holds: written again only when it changes.
     written: Option<Constants>,
     /// The decoder's surfaces as luma and chroma, per (texture, slice).
-    views: HashMap<(usize, u32), [Option<ID3D11ShaderResourceView>; 2]>,
+    views: HashMap<(usize, u32), Views>,
 }
 
 /// The shader's constant buffer, as HLSL lays it out.
@@ -1208,12 +1527,14 @@ struct Constants {
     dest: [f32; 4],
     /// The part of the texture that is the display, 0–1: left, top, right, bottom.
     src: [f32; 4],
+    /// How far right and down the luma and the chroma are sampled (`edges`).
+    edge: [f32; 4],
     /// R, G and B, each from (Y', Cb, Cr, 1).
     rows: [[f32; 4]; 3],
 }
 
 const SHADER: &str = r#"
-cbuffer C : register(b0) { float4 dest; float4 src; float4 r; float4 g; float4 b; };
+cbuffer C : register(b0) { float4 dest; float4 src; float4 edge; float4 r; float4 g; float4 b; };
 struct V { float4 pos : SV_Position; float2 uv : TEXCOORD0; };
 V vs(uint id : SV_VertexID) {
     float2 t = float2(id & 1, id >> 1);
@@ -1226,7 +1547,7 @@ Texture2DArray<float> luma : register(t0);
 Texture2DArray<float2> chroma : register(t1);
 SamplerState linear_clamp : register(s0);
 float4 ps(V i) : SV_Target {
-    float4 ycc = float4(luma.Sample(linear_clamp, float3(i.uv, 0)), chroma.Sample(linear_clamp, float3(i.uv, 0)), 1);
+    float4 ycc = float4(luma.Sample(linear_clamp, float3(min(i.uv, edge.xy), 0)), chroma.Sample(linear_clamp, float3(min(i.uv, edge.zw), 0)), 1);
     return float4(saturate(float3(dot(r, ycc), dot(g, ycc), dot(b, ycc))), 1);
 }
 "#;
@@ -1327,6 +1648,18 @@ impl Shading {
     }
 }
 
+/// The last places of a texture (0–1: right, down, for luma and for chroma)
+/// that are sampled from the display alone. Beyond its last pixel lies the
+/// encoder's padding, which holds anything — nothing at all, where the
+/// processor decoded — and half a pixel of that, mixed into the picture's last
+/// row and column, is a coloured line along the window's edge. Of the chroma,
+/// one sample for two pixels each way, the last that has two of the display's.
+fn edges((cw, ch): (u32, u32), (w, h): (u32, u32)) -> [f32; 4] {
+    let luma = |c: u32, of: u32| (c as f32 - 0.5) / of as f32;
+    let chroma = |c: u32, of: u32| ((c & !1).max(2) - 1) as f32 / of as f32;
+    [luma(cw, w), luma(ch, h), chroma(cw, w), chroma(ch, h)]
+}
+
 /// The compositor's refresh period, in QPC ticks.
 fn refresh_period_qpc() -> i64 {
     static P: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
@@ -1384,14 +1717,15 @@ unsafe fn text_format(
     }
 }
 
-/// A note's text: wrapped at words, and an ellipsis where a third line would begin.
+/// A note's text: wrapped at words, and an ellipsis where it has no more room.
 fn note_format(dwrite: &IDWriteFactory, scale: f32) -> Result<IDWriteTextFormat> {
     unsafe {
         let f = text_format(dwrite, w!("Segoe UI"), DWRITE_FONT_WEIGHT_NORMAL, 12.0 * scale)?;
-        f.SetWordWrapping(windows::Win32::Graphics::DirectWrite::DWRITE_WORD_WRAPPING_WRAP)?;
+        // A file's name may be one word longer than a line: it goes on in the next one.
+        f.SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK)?;
         f.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)?;
         let sign = dwrite.CreateEllipsisTrimmingSign(&f)?;
-        let trim = DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_WORD, delimiter: 0, delimiterCount: 0 };
+        let trim = DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, delimiter: 0, delimiterCount: 0 };
         f.SetTrimming(&trim, &sign)?;
         Ok(f)
     }
@@ -1438,27 +1772,39 @@ fn decode_png(d2d: &ID2D1DeviceContext, png: &[u8]) -> Result<ID2D1Bitmap1> {
 
 fn mf_started() -> bool {
     static STARTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *STARTED.get_or_init(|| unsafe { MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET).is_ok() })
+    // Windows "N" comes without Media Foundation. The library is loaded when it
+    // is first called, and that ends a program that finds none: looked for before.
+    *STARTED.get_or_init(|| unsafe {
+        LoadLibraryExW(w!("mfplat.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).is_ok()
+            && MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET).is_ok()
+    })
 }
 
-/// Media Foundation's own H.264 decoder, on the window's device.
+/// Media Foundation's own H.264 decoder, on the window's device — or on the
+/// processor, where that cannot decode.
 pub struct Decoder {
     mft: IMFTransform,
     _manager: Option<IMFDXGIDeviceManager>,
-    coded: (u32, u32),
+    /// The size of the stream it is for, once it has begun one.
+    coded: Option<(u32, u32)>,
     /// SPS and PPS, sent once per encoder ahead of its first frame: given to the decoder with that frame.
     config: Vec<u8>,
     /// The decoder hands out its own samples (it is on the GPU); else this side makes them.
     provides: bool,
     out_size: u32,
     typed: bool,
-    software: bool,
-    staging: Option<ID3D11Texture2D>,
+    /// It has the GPU to decode with. It may use the processor all the same, for a stream the GPU does not take.
+    on_gpu: bool,
+    /// It has made a picture.
+    has_decoded: bool,
+    /// Where a picture decoded in memory goes on the GPU: the same two textures for each.
+    planes: Option<Planes>,
     device: ID3D11Device,
 }
 
 impl Decoder {
-    fn new(device: &ID3D11Device, coded: (u32, u32)) -> Result<Self> {
+    /// `gpu`: that device decodes, if it will. It takes nothing before [`Decoder::begin`].
+    fn new(device: &ID3D11Device, gpu: bool) -> Result<Self> {
         if !mf_started() {
             return Err(windows::core::Error::new(windows::Win32::Foundation::E_FAIL, "Media Foundation did not start"));
         }
@@ -1467,17 +1813,17 @@ impl Decoder {
             if let Ok(attrs) = mft.GetAttributes() {
                 // A frame in, that frame out: no reordering is waited for.
                 let _ = attrs.SetUINT32(&MF_LOW_LATENCY, 1);
-                let _ = attrs.SetUINT32(&CODECAPI_AVDecVideoAcceleration_H264, 1);
+                let _ = attrs.SetUINT32(&CODECAPI_AVDecVideoAcceleration_H264, gpu as u32);
             }
             let mut token = 0u32;
             let mut manager = None;
-            let mut software = true;
-            if MFCreateDXGIDeviceManager(&mut token, &mut manager).is_ok() {
+            let mut on_gpu = false;
+            if gpu && MFCreateDXGIDeviceManager(&mut token, &mut manager).is_ok() {
                 if let Some(m) = &manager {
                     if m.ResetDevice(device, token).is_ok()
                         && mft.ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, m.as_raw() as usize).is_ok()
                     {
-                        software = false;
+                        on_gpu = true;
                         // Surfaces a shader can sample, as well as decode into: the
                         // picture is then one draw (Renderer::shade).
                         if let Ok(out) = mft.GetOutputStreamAttributes(0) {
@@ -1486,36 +1832,44 @@ impl Decoder {
                     }
                 }
             }
-            if software {
+            if gpu && !on_gpu {
                 log::warn!("apps: the H.264 decoder will not take this computer's GPU; decoding in software");
             }
+            Ok(Decoder {
+                mft,
+                _manager: manager,
+                coded: None,
+                config: Vec::new(),
+                provides: false,
+                out_size: 0,
+                typed: false,
+                on_gpu,
+                has_decoded: false,
+                planes: None,
+                device: device.clone(),
+            })
+        }
+    }
+
+    /// Ready for a stream of that coded size, its first.
+    fn begin(mut self, coded: (u32, u32)) -> Result<Self> {
+        unsafe {
             let input = MFCreateMediaType()?;
             input.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
             input.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_H264)?;
             input.SetUINT64(&MF_MT_FRAME_SIZE, ((coded.0 as u64) << 32) | coded.1 as u64)?;
             input.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)?;
             input.SetUINT64(&MF_MT_FRAME_RATE, (60u64 << 32) | 1)?;
-            mft.SetInputType(0, &input, 0)?;
-            let mut d = Decoder {
-                mft,
-                _manager: manager,
-                coded,
-                config: Vec::new(),
-                provides: false,
-                out_size: 0,
-                typed: false,
-                software,
-                staging: None,
-                device: device.clone(),
-            };
+            self.mft.SetInputType(0, &input, 0)?;
             // Usually refused until the stream has begun; the first frame's
             // MF_E_TRANSFORM_STREAM_CHANGE sets it then.
-            let _ = d.set_output_type();
-            d.mft.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
-            d.mft.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;
-            log::info!("apps: H.264 decoder for {}x{} ({})", coded.0, coded.1, if software { "software" } else { "GPU" });
-            Ok(d)
+            let _ = self.set_output_type();
+            self.mft.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
+            self.mft.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;
         }
+        self.coded = Some(coded);
+        log::info!("apps: H.264 decoder for {}x{} ({})", coded.0, coded.1, if self.on_gpu { "GPU" } else { "software" });
+        Ok(self)
     }
 
     fn set_output_type(&mut self) -> Result<()> {
@@ -1548,17 +1902,23 @@ impl Decoder {
     }
 
     /// One access unit in; the picture it made, if it made one.
-    fn feed(&mut self, data: &[u8], pts_us: u64) -> Result<Option<(ID3D11Texture2D, u32, Option<IMFSample>)>> {
+    fn feed(&mut self, data: &[u8], pts_us: u64) -> Result<Option<Decoded>> {
+        if self.config.is_empty() {
+            return self.feed_unit(data, pts_us);
+        }
+        let config = std::mem::take(&mut self.config);
+        let mut unit = config.clone();
+        unit.extend_from_slice(data);
+        let made = self.feed_unit(&unit, pts_us);
+        if made.is_err() {
+            // Not taken: it goes with the next one, to this decoder or another.
+            self.config = config;
+        }
+        made
+    }
+
+    fn feed_unit(&mut self, bytes: &[u8], pts_us: u64) -> Result<Option<Decoded>> {
         unsafe {
-            let mut unit = Vec::new();
-            let bytes: &[u8] = if self.config.is_empty() {
-                data
-            } else {
-                unit.extend_from_slice(&self.config);
-                unit.extend_from_slice(data);
-                self.config.clear();
-                &unit
-            };
             let buffer = MFCreateMemoryBuffer(bytes.len() as u32)?;
             let mut ptr = std::ptr::null_mut();
             buffer.Lock(&mut ptr, None, None)?;
@@ -1580,11 +1940,12 @@ impl Decoder {
             if let Some(p) = self.drain()? {
                 newest = Some(p);
             }
+            self.has_decoded |= newest.is_some();
             Ok(newest)
         }
     }
 
-    fn drain(&mut self) -> Result<Option<(ID3D11Texture2D, u32, Option<IMFSample>)>> {
+    fn drain(&mut self) -> Result<Option<Decoded>> {
         let mut newest = None;
         unsafe {
             loop {
@@ -1609,9 +1970,7 @@ impl Decoder {
                 match r {
                     Ok(()) => {
                         if let Some(s) = sample {
-                            if let Some(p) = self.picture_of(s)? {
-                                newest = Some(p);
-                            }
+                            newest = Some(self.picture_of(s)?);
                         }
                     }
                     Err(e) if e.code() == MF_E_TRANSFORM_NEED_MORE_INPUT => break,
@@ -1626,9 +1985,10 @@ impl Decoder {
         Ok(newest)
     }
 
-    /// The texture a decoded sample is in: the decoder's own on the GPU, else
-    /// a copy of system memory into one of ours.
-    fn picture_of(&mut self, sample: IMFSample) -> Result<Option<(ID3D11Texture2D, u32, Option<IMFSample>)>> {
+    /// Where a decoded sample's picture is: the decoder's own texture on the
+    /// GPU, else in memory — there is no GPU decoder, or it does not take this
+    /// stream — and then it is copied into textures of ours.
+    fn picture_of(&mut self, sample: IMFSample) -> Result<Decoded> {
         unsafe {
             let buffer = sample.GetBufferByIndex(0)?;
             if let Ok(dxgi) = buffer.cast::<IMFDXGIBuffer>() {
@@ -1636,56 +1996,62 @@ impl Decoder {
                 dxgi.GetResource(&ID3D11Texture2D::IID, &mut raw)?;
                 let texture = ID3D11Texture2D::from_raw(raw);
                 let slice = dxgi.GetSubresourceIndex()?;
-                return Ok(Some((texture, slice, Some(sample))));
+                return Ok(Decoded::Surface { texture, slice, _sample: sample });
             }
-            if !self.software {
-                return Ok(None);
-            }
-            // Software: NV12 in memory, its size the output type's.
+            // NV12: the luma's rows, then half as many of chroma, all as long as the output type says.
             let t = self.mft.GetOutputCurrentType(0)?;
             let size = t.GetUINT64(&MF_MT_FRAME_SIZE)?;
             let (w, h) = ((size >> 32) as u32, (size & 0xFFFF_FFFF) as u32);
-            let stride = t.GetUINT32(&MF_MT_DEFAULT_STRIDE).map(|s| s as i32 as u32).unwrap_or(w);
-            let staging = match &self.staging {
-                Some(s) => {
-                    let mut d = D3D11_TEXTURE2D_DESC::default();
-                    s.GetDesc(&mut d);
-                    if d.Width == w && d.Height == h {
-                        s.clone()
-                    } else {
-                        self.new_nv12(w, h)?
-                    }
-                }
-                None => self.new_nv12(w, h)?,
+            let stride = t.GetUINT32(&MF_MT_DEFAULT_STRIDE).unwrap_or(w).max(w);
+            let planes = match self.planes.take().filter(|p| p.size == (w, h)) {
+                Some(p) => p,
+                None => Planes::new(&self.device, (w, h))?,
             };
-            self.staging = Some(staging.clone());
             let mut ptr = std::ptr::null_mut();
             let mut len = 0u32;
             buffer.Lock(&mut ptr, None, Some(&mut len))?;
-            if let Ok(ctx) = self.device.GetImmediateContext() {
-                ctx.UpdateSubresource(&staging, 0, None, ptr as *const _, stride, stride * h);
+            let luma = stride as usize * h as usize;
+            let whole = len as usize >= luma + luma / 2;
+            if whole {
+                let copied = self.device.GetImmediateContext().map(|ctx| {
+                    ctx.UpdateSubresource(&planes.luma, 0, None, ptr as *const _, stride, 0);
+                    ctx.UpdateSubresource(&planes.chroma, 0, None, ptr.add(luma) as *const _, stride, 0);
+                });
+                buffer.Unlock()?;
+                copied?;
+            } else {
+                buffer.Unlock()?;
+                return Err(windows::core::Error::new(windows::Win32::Foundation::E_FAIL, "a decoded picture was cut short"));
             }
-            buffer.Unlock()?;
-            Ok(Some((staging, 0, None)))
+            self.planes = Some(planes.clone());
+            Ok(Decoded::Planes(planes))
         }
     }
+}
 
-    fn new_nv12(&self, w: u32, h: u32) -> Result<ID3D11Texture2D> {
-        let desc = D3D11_TEXTURE2D_DESC {
-            Width: w,
-            Height: h,
-            MipLevels: 1,
-            ArraySize: 1,
-            Format: DXGI_FORMAT_NV12,
-            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
-            Usage: D3D11_USAGE_DEFAULT,
-            BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
-            CPUAccessFlags: 0,
-            MiscFlags: 0,
+impl Planes {
+    fn new(device: &ID3D11Device, (w, h): (u32, u32)) -> Result<Planes> {
+        let texture = |w: u32, h: u32, format: DXGI_FORMAT| -> Result<ID3D11Texture2D> {
+            let desc = D3D11_TEXTURE2D_DESC {
+                Width: w,
+                Height: h,
+                MipLevels: 1,
+                ArraySize: 1,
+                Format: format,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                Usage: D3D11_USAGE_DEFAULT,
+                BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+                CPUAccessFlags: 0,
+                MiscFlags: 0,
+            };
+            let mut t = None;
+            unsafe { device.CreateTexture2D(&desc, None, Some(&mut t))? };
+            Ok(t.unwrap())
         };
-        let mut t = None;
-        unsafe { self.device.CreateTexture2D(&desc, None, Some(&mut t))? };
-        Ok(t.unwrap())
+        let luma = texture(w, h, DXGI_FORMAT_R8_UNORM)?;
+        let chroma = texture(w / 2, h / 2, DXGI_FORMAT_R8G8_UNORM)?;
+        let views = [plane_view(device, &luma, 0, DXGI_FORMAT_R8_UNORM)?, plane_view(device, &chroma, 0, DXGI_FORMAT_R8G8_UNORM)?];
+        Ok(Planes { luma, chroma, views, size: (w, h) })
     }
 }
 
@@ -1709,6 +2075,18 @@ mod tests {
                 assert!((v - 1.0).abs() < 1e-3);
             }
         }
+    }
+
+    #[test]
+    fn nothing_is_sampled_from_the_padding() {
+        // 360×780 of a 368×784 surface: the centre of the last pixel, and of the last chroma sample.
+        let [x, y, cx, cy] = super::edges((360, 780), (368, 784));
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-3;
+        assert!(near(x * 368.0, 359.5) && near(y * 784.0, 779.5));
+        assert!(near(cx * 184.0, 179.5) && near(cy * 392.0, 389.5));
+        // An odd row: its chroma is shared with one that is not the display's.
+        let [_, y, _, cy] = super::edges((392, 877), (400, 880));
+        assert!(near(y * 880.0, 876.5) && near(cy * 440.0, 437.5));
     }
 
     #[test]

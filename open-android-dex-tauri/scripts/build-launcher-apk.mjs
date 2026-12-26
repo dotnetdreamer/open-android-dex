@@ -28,26 +28,29 @@ import { createHash } from 'node:crypto'
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { copyIfChanged, isThere } from './copy-if-changed.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 
 // Copying into resources/bin is not enough. At runtime the app resolves its
 // resources from the *staged* copy Tauri makes under target/<profile>/resources,
 // and tauri-build only refreshes that when its build script re-runs — which it
-// does not for these files, because they are not in the rerun-if-changed set it
-// emits. A dev session therefore keeps installing whatever APK was staged the
+// did not for these files, because they were not in the rerun-if-changed set it
+// emitted. A dev session therefore kept installing whatever APK was staged the
 // first time, silently reverting every launcher change, which looks exactly
 // like the fix not working. Refresh any staged copy that already exists.
+//
+// Today's tauri-build has the whole folder in that set. So only what is another
+// file is written: see copy-if-changed.mjs.
 function stage(built, bundled) {
   mkdirSync(dirname(bundled), { recursive: true })
-  copyFileSync(built, bundled)
+  copyIfChanged(built, bundled)
   const name = basename(bundled)
   for (const profile of ['debug', 'release']) {
     const staged = resolve(here, '..', 'src-tauri', 'target', profile, 'resources', 'bin', name)
     if (!existsSync(dirname(staged))) continue
     try {
-      copyFileSync(built, staged)
-      console.log(`[stage] refreshed ${staged}`)
+      if (copyIfChanged(built, staged)) console.log(`[stage] refreshed ${staged}`)
     } catch (e) {
       // Locked by a running dev instance. Worth saying out loud: the app will
       // keep deploying the stale artifact until it is restarted.
@@ -288,6 +291,7 @@ if (builtClient && existsSync(builtClient)) {
   }
   for (const to of places) {
     try {
+      if (isThere(builtClient, to)) continue
       mkdirSync(dirname(to), { recursive: true })
       copyFileSync(builtClient, `${to}.new`)
       chmodSync(`${to}.new`, 0o755)

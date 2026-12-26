@@ -259,9 +259,11 @@ jobs:
         # that follows its window is held to the phone's encoder),
         # desktop-rotation.patch (an Android 10 or 11 desktop's rotation hold
         # is never left for the next display), desktop-fps.patch (the frames
-        # streamed each second, for the desktop's FPS readout) and
+        # streamed each second, for the desktop's FPS readout),
         # desktop-mouse.patch (on the desktop the computer's left button is a
-        # mouse's, so a drag selects and picks up, not scrolls). The client is the release download
+        # mouse's, so a drag selects and picks up, not scrolls) and
+        # phone-wake.patch (a left click into the window of a sleeping phone
+        # wakes it). The client is the release download
         # below, with ours laid over its executable (the scrcpy-client job); it
         # refuses a server of any other version, hence the check. The same
         # script `npm run apk` runs locally.
@@ -476,7 +478,11 @@ jobs:
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: open-android-dex-tauri/src-tauri
+          # The app with the window of a phone's screen, and the program that
+          # stays by the clock (scripts/build-tray.mjs).
+          workspaces: |
+            open-android-dex-tauri/src-tauri
+            openandroiddex-tray
 
       - name: Install frontend dependencies
         working-directory: open-android-dex-tauri
@@ -639,6 +645,16 @@ jobs:
           $archive.Dispose()
           $missing = @($want | Where-Object { $_ -notin $entries })
           if ($missing) { throw "missing from ${zip_name}: $($missing -join ', ')" }
+          # The program that stays by the clock, and the one with a phone's
+          # screen, are made by beforeBuildCommand (scripts/build-tray.mjs), after
+          # "Verify bundled binaries". The app runs without the first and only
+          # closes as it used to, and the first shows a phone with scrcpy when it
+          # has no second, so nobody would notice.
+          foreach ($exe in 'openandroiddex-tray.exe', 'openandroiddex-screen.exe') {
+            if ("resources/bin/$exe" -notin $entries) {
+              throw "${zip_name} has no ${exe}: scripts/build-tray.mjs did not run"
+            }
+          }
           Write-Host "${zip_name}: $($entries.Count) entries, all $($want.Count) files present"
 
       # Uploaded, never published: the release is cut once, by the `release`
@@ -740,7 +756,11 @@ jobs:
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: open-android-dex-tauri/src-tauri
+          # The app, and what it leaves in the menu bar and in Finder
+          # (scripts/build-tray.mjs).
+          workspaces: |
+            open-android-dex-tauri/src-tauri
+            openandroiddex-tray
           # Keyed per target, or the two legs thrash one shared cache entry.
           key: ${{ matrix.target }}
 
@@ -890,6 +910,25 @@ jobs:
           # `--target` moves the whole tree under the triple.
           B="open-android-dex-tauri/src-tauri/target/${{ matrix.target }}/release/bundle"
           mkdir -p dist
+
+          # The icon in the menu bar, the window of a phone's screen and a phone's
+          # folder in Finder are made by beforeBuildCommand
+          # (scripts/build-tray.mjs). The app runs without them and only closes
+          # as it used to, so nobody would notice; and a signature broken by them
+          # is macOS' "the app is damaged".
+          A="$B/macos/Open Android DeX.app"
+          for f in Helpers/OpenAndroidDeXBar.app/Contents/MacOS/OpenAndroidDeXBar \
+                   "Helpers/Open Android DeX.app/Contents/MacOS/Open Android DeX" \
+                   PlugIns/OpenAndroidDeXFiles.appex/Contents/MacOS/OpenAndroidDeXFiles \
+                   MacOS/oadx-phones; do
+            archs="$(lipo -archs "$A/Contents/$f")"
+            [ "$archs" = "${{ matrix.lipo_arch }}" ] || {
+              echo "::error::$f is '$archs', expected ${{ matrix.lipo_arch }}"
+              exit 1
+            }
+          done
+          codesign --verify --deep --strict "$A"
+
           # Renamed from the bundler's own ..._aarch64.dmg to the shape every
           # platform publishes (see the Windows job). cp refuses two sources
           # for one file name, so a stray second .dmg fails here.

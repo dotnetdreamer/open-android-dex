@@ -9,6 +9,12 @@ fn main() {
     if let Some(code) = open_android_dex_tauri_lib::remote_cli() {
         std::process::exit(code);
     }
+    // The set-up page of game controls, for the window of a phone's own screen,
+    // which is another program's: a page and nothing else, so it is not kept
+    // from opening by the app being open, nor is it the app.
+    if let Some(code) = open_android_dex_tauri_lib::game_page() {
+        std::process::exit(code);
+    }
 
     // A window that paints nothing is the default Linux experience otherwise.
     //

@@ -290,7 +290,30 @@ public final class LinuxStreamEncoder {
      */
     public static int configure(MediaCodec codec, MediaCodecInfo info, int w, int h, int bitrate, int fps,
                                 int keyEveryS) {
+        return configure(codec, info, w, h, bitrate, fps, keyEveryS, 0);
+    }
+
+    /**
+     * As above, for an encoder that is to be as quick with each picture as if
+     * {@code hurry} of them came a second (0: as {@code fps} do).
+     */
+    public static int configure(MediaCodec codec, MediaCodecInfo info, int w, int h, int bitrate, int fps,
+                                int keyEveryS, int hurry) {
+        return configure(codec, info, w, h, bitrate, fps, keyEveryS, hurry, 0, 0);
+    }
+
+    /**
+     * As above, with no picture made finer than {@code finest}, and none that
+     * stands alone finer than {@code finestWhole}: in the encoder's own
+     * measure, its quantizer, from 1 to 51, the coarsest (0: as fine as it
+     * likes). It cannot be asked for later, only here, and only of an encoder
+     * that knows it.
+     */
+    public static int configure(MediaCodec codec, MediaCodecInfo info, int w, int h, int bitrate, int fps,
+                                int keyEveryS, int hurry, int finest, int finestWhole) {
         MediaCodecInfo.CodecCapabilities caps = info.getCapabilitiesForType(MIME);
+        boolean floor = finest > 0 && Build.VERSION.SDK_INT >= 31
+                && caps.isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_QpBounds);
         // Everything that makes it faster first; if the encoder will not take
         // the lot, again with only what every encoder takes; and last, for an
         // encoder that refuses a key frame only when asked, the plain one
@@ -313,11 +336,16 @@ public final class LinuxStreamEncoder {
                     f.setInteger(MediaFormat.KEY_LEVEL, levelFor(w, h, fps));
                 }
                 f.setInteger(MediaFormat.KEY_PRIORITY, 0); // realtime
+                if (hurry > 0) f.setInteger(MediaFormat.KEY_OPERATING_RATE, hurry);
                 if (Build.VERSION.SDK_INT >= 29) {
                     f.setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0);
                     f.setInteger(MediaFormat.KEY_PREPEND_HEADER_TO_SYNC_FRAMES, 1);
                 }
                 if (Build.VERSION.SDK_INT >= 30) f.setInteger(MediaFormat.KEY_LATENCY, 1);
+                if (floor) {
+                    f.setInteger(MediaFormat.KEY_VIDEO_QP_P_MIN, finest);
+                    f.setInteger(MediaFormat.KEY_VIDEO_QP_I_MIN, finestWhole);
+                }
                 String n = info.getName().toLowerCase(java.util.Locale.ROOT);
                 if (n.contains("qti") || n.contains("qcom")) {
                     // Qualcomm's own low-latency switch; unknown keys are ignored elsewhere.
@@ -332,6 +360,11 @@ public final class LinuxStreamEncoder {
                 DexLog.warn("stream", info.getName() + (attempt == 0 ? " refused the low-latency configuration: "
                         : " refused key frames only when asked: ") + e);
                 codec.reset();
+                if (floor) {
+                    // It may be that alone which it will not take: once more with all the rest.
+                    floor = false;
+                    attempt--;
+                }
             }
         }
         return attempts - 1;

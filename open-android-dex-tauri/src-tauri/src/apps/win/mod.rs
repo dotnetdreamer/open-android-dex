@@ -40,7 +40,9 @@
 //! small tab with an arrow pointing down shows where it is. Esc leaves.
 
 mod frame;
+pub mod pads;
 mod render;
+mod screen;
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
@@ -54,7 +56,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 use windows::core::{w, PCSTR, PCWSTR, PWSTR};
-use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_USE_IMMERSIVE_DARK_MODE,
     DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DEFAULT, DWMWCP_DONOTROUND, DWMWINDOWATTRIBUTE,
@@ -71,8 +73,13 @@ use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM
 use windows::Win32::System::Ole::{IDropSource, OleInitialize, CF_UNICODETEXT, DROPEFFECT, DROPEFFECT_COPY};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
+use windows::Win32::System::Threading::{
+    GetCurrentThread, SetThreadInformation, SetThreadPriority, ThreadPowerThrottling, THREAD_POWER_THROTTLING_CURRENT_VERSION,
+    THREAD_POWER_THROTTLING_EXECUTION_SPEED, THREAD_POWER_THROTTLING_STATE, THREAD_PRIORITY_HIGHEST,
+};
 use windows::Win32::UI::HiDpi::{
-    AdjustWindowRectExForDpi, GetDpiForMonitor, GetDpiForWindow, GetSystemMetricsForDpi, MDT_EFFECTIVE_DPI,
+    AdjustWindowRectExForDpi, GetDpiForMonitor, GetDpiForWindow, GetSystemMetricsForDpi, SetThreadDpiAwarenessContext,
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, MDT_EFFECTIVE_DPI,
 };
 use windows::Win32::UI::Input::Ime::{
     ImmAssociateContext, ImmGetCompositionStringW, ImmGetContext, ImmReleaseContext, GCS_RESULTSTR, HIMC,
@@ -92,8 +99,10 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use super::drops;
 use super::fetch::{self, Offer, Taking};
 use super::game::{self, engine::Event as GameEvent, engine::Input as GameInput, engine::MouseButton, engine::WheelWay};
+use super::gamepad;
 use super::keys::{self, Mods, Press};
-use super::link::{self, DisplaySize, Event, Host, Link, NetSpec, Refused, Route, Spec, Surface};
+use super::link::{self, DisplaySize, Event, Host, Link, NetSpec, Refused, Route, ScreenSpec, Spec, Surface};
+use super::place::At;
 use super::shape;
 use super::sound;
 use super::wire;
@@ -116,7 +125,11 @@ impl Window {
             if IsIconic(hwnd).as_bool() {
                 let _ = ShowWindow(hwnd, SW_RESTORE);
             }
-            let _ = SetForegroundWindow(hwnd);
+            if self.shared.phone.is_some() {
+                screen::to_front(hwnd);
+            } else {
+                let _ = SetForegroundWindow(hwnd);
+            }
         }
     }
 
@@ -217,6 +230,18 @@ impl Window {
     /// Its game controls, an Android app's window's.
     pub fn game(&self) -> Option<Arc<game::Session>> {
         self.shared.game.clone()
+    }
+
+    /// Where its picture is on this computer's screen, in a window of the
+    /// phone's screen: what the next one opens at (ScreenSpec::at). None while
+    /// it is minimised, maximised or full screen.
+    pub fn place(&self) -> Option<At> {
+        self.shared.place()
+    }
+
+    /// Wake the phone, if it sleeps.
+    pub fn wake(&self) {
+        self.shared.link.wake();
     }
 }
 
@@ -463,10 +488,12 @@ struct Shared {
     linux: bool,
     /// When the ✕ last asked a Linux app to close its window; a second ✕ soon after closes it here.
     asked_close: Mutex<Option<Instant>>,
-    /// The ✕'s question is up (Ui::ask_to_close). What would destroy the
-    /// window meanwhile is never done from under it: it waits in `held` —
-    /// WM_APP_GONE or WM_APP_CLOSE — until the question has gone (Ui::hold).
+    /// The ✕'s question is up (Ui::ask_to_close).
     asking: AtomicBool,
+    /// What would destroy the window while it is inside a loop of Windows' own
+    /// — that question, a menu, a drag carried out of it — is never done from
+    /// under it: WM_APP_GONE, WM_APP_CLOSE or WM_CLOSE waits here until the
+    /// loop has ended (Ui::hold).
     held: AtomicU32,
     /// Said under the bar for a while: where the sound went, how a drop goes.
     note: Mutex<Option<String>>,
@@ -490,11 +517,14 @@ struct Shared {
     phone_drag: AtomicBool,
     /// What the phone says a drag it handed over carries, for the window's own thread.
     dragged: Mutex<Option<Option<Offer>>>,
-    /// Its game controls (apps/game): an Android app's window's.
+    /// Its game controls (apps/game): an Android app's, or those of whichever
+    /// app is in front on the phone's own screen.
     game: Option<Arc<game::Session>>,
     /// The phone was told the window is in front (its focus), and no blur since:
     /// set after the focus goes, so no controller's report reaches the phone ahead of it.
     front: AtomicBool,
+    /// What a window of the phone's own screen has besides (screen.rs); None in an app's.
+    phone: Option<screen::Shown>,
 }
 
 /// A full-screen window as it was before: its style, where it was, and
@@ -530,6 +560,13 @@ impl Shared {
         }
     }
 
+    /// The window's own thread gives it the shape the phone's screen has (Ui::take_shape).
+    fn take_shape(&self) {
+        unsafe {
+            let _ = PostMessageW(Some(self.hwnd()), screen::WM_APP_SCREEN, WPARAM(0), LPARAM(0));
+        }
+    }
+
     fn say(&self, text: Option<String>) {
         *self.message.lock().unwrap() = text;
         self.repaint();
@@ -547,7 +584,8 @@ impl Shared {
             }
             *label = name.to_string();
         }
-        if let Some(g) = &self.game {
+        // In a window of the phone's own screen the name is the phone's, not its game's.
+        if let Some(g) = self.game.as_ref().filter(|_| self.phone.is_none()) {
             g.named(name);
         }
         let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
@@ -590,9 +628,56 @@ impl Shared {
         self.link.ask_size(self.wanted());
     }
 
+    /// The picture's place on this computer's screen: the client area under
+    /// the bar. None while the window is minimised, maximised or full screen.
+    fn place(&self) -> Option<At> {
+        let hwnd = self.hwnd();
+        unsafe {
+            if IsIconic(hwnd).as_bool() || IsZoomed(hwnd).as_bool() || self.full_screen.load(Ordering::SeqCst) {
+                return None;
+            }
+            let mut at = POINT { x: 0, y: self.bar_height() };
+            let (w, h) = self.area();
+            (ClientToScreen(hwnd, &mut at).as_bool() && w > 0 && h > 0).then_some(At { x: at.x, y: at.y, w: w as i32, h: h as i32 })
+        }
+    }
+
+    /// The phone hears the window again: the window's thread is told (WM_APP_BACK).
+    fn is_back(&self) {
+        unsafe {
+            let _ = PostMessageW(Some(self.hwnd()), WM_APP_BACK, WPARAM(0), LPARAM(0));
+        }
+    }
+
+    /// Whether something is held in the window, or read for it, that has to end
+    /// as the screen locks and to begin again after: Windows says so to those
+    /// that ask, and a computer that slept wakes up at its lock screen.
+    fn hears_of_the_lock(&self) -> bool {
+        self.game.is_some() || self.phone.is_some()
+    }
+
+    /// The shape of the phone's own screen, once the phone has said it. An app has none.
+    fn screen_shape(&self) -> Option<(u32, u32)> {
+        self.phone.as_ref().and_then(|_| self.link.screen()).map(|s| s.shape())
+    }
+
+    /// Where the picture is in the client area: under the bar, and all of that
+    /// for an app, whose display has the window's size — for the phone's own
+    /// screen as much of it as its shape takes.
+    fn picture_rect(&self) -> RECT {
+        let ((w, h), bar) = (self.area(), self.bar_height());
+        let (cw, ch) = self.phone.as_ref().map_or((0, 0), |p| *p.picture.lock().unwrap());
+        let (x, y, pw, ph) = match self.screen_shape() {
+            Some(shape) => shape::place_screen(shape, (cw, ch), w, h),
+            None => shape::place(cw, ch, w, h),
+        };
+        RECT { left: x, top: bar + y, right: x + pw as i32, bottom: bar + y + ph as i32 }
+    }
+
     /// A point in the window's client area as a point on the phone's display.
     fn to_display(&self, x: i32, y: i32) -> (u16, u16) {
-        self.link.to_display(x as f64, (y - self.bar_height()) as f64, self.area())
+        let r = self.picture_rect();
+        self.link.to_display((x - r.left) as f64, (y - r.top) as f64, ((r.right - r.left) as u32, (r.bottom - r.top) as u32))
     }
 }
 
@@ -608,7 +693,7 @@ impl Surface for Shared {
 
     fn video(&self, flags: u8, pts: u64, data: Vec<u8>) {
         if let Some(tx) = self.render.lock().unwrap().as_ref() {
-            let _ = tx.send(RenderMsg::Video(flags, pts, data));
+            let _ = tx.send(RenderMsg::Video(flags, pts, data, Instant::now()));
         }
     }
 
@@ -619,7 +704,10 @@ impl Surface for Shared {
     }
 
     fn named(&self, name: &str) {
-        self.retitle(name);
+        // A window of the phone's own screen is called what this computer calls the phone.
+        if self.phone.is_none() {
+            self.retitle(name);
+        }
     }
 
     fn say(&self, text: Option<String>) {
@@ -658,6 +746,61 @@ impl Surface for Shared {
             let _ = PostMessageW(Some(self.hwnd()), WM_APP_DRAGGED, WPARAM(0), LPARAM(0));
         }
     }
+
+    /// The phone's screen has this shape now. Before the first picture the
+    /// window takes it at once. After that the picture's thread says when: with
+    /// the first picture of the new shape in its hand, so that the window and
+    /// what is in it turn together.
+    fn screen(&self, screen: link::Screen) {
+        let Some(p) = &self.phone else { return };
+        let shown = *p.picture.lock().unwrap();
+        if shown.0 == 0 {
+            self.take_shape();
+        } else if p.turning.load(Ordering::SeqCst) || !shape::shows(screen.shape(), shown) {
+            p.turning.store(true, Ordering::SeqCst);
+            if let Some(tx) = self.render.lock().unwrap().as_ref() {
+                let _ = tx.send(RenderMsg::Turn);
+            }
+        }
+        // Turned, its game has its other set of controls, or none (apps/game).
+        if let Some(g) = &self.game {
+            g.follow();
+        }
+    }
+
+    fn front(&self, app: Option<link::App>) {
+        if let Some(g) = &self.game {
+            g.in_front(app);
+        }
+    }
+
+    fn room(&self) -> link::Room {
+        self.phone.as_ref().map(|p| *p.room.lock().unwrap()).unwrap_or_default()
+    }
+
+    fn dark(&self, on: bool, can: bool) {
+        if let Some(p) = &self.phone {
+            p.dark(on, can);
+        }
+    }
+
+    fn launcher(&self, state: link::Launcher) {
+        if let Some(p) = &self.phone {
+            p.no_files.store(state == link::Launcher::Missing, Ordering::SeqCst);
+        }
+    }
+
+    /// The last picture darkened, and a line on it (render_thread, by Link::is_lost).
+    fn lost(&self) {
+        if self.phone.is_some() {
+            self.repaint();
+        }
+    }
+
+    fn heard(&self) {
+        self.repaint();
+        self.is_back();
+    }
 }
 
 /// What the window's game controls ask of it (apps/game), from their own threads.
@@ -686,15 +829,21 @@ impl game::Shell for Shared {
             if IsIconic(hwnd).as_bool() {
                 let _ = ShowWindow(hwnd, SW_RESTORE);
             }
-            let _ = SetForegroundWindow(hwnd);
+            if self.phone.is_some() {
+                // Asked for from the editor, which is another program's (apps/game/apart.rs).
+                screen::to_front(hwnd);
+            } else {
+                let _ = SetForegroundWindow(hwnd);
+            }
         }
     }
 
-    /// The client area under the bar, and its monitor's work area, in screen pixels.
+    /// The picture, and its monitor's work area, in screen pixels.
     fn picture_frame(&self) -> Option<game::Frame> {
         let hwnd = self.hwnd();
-        let (w, h) = self.area();
-        let mut at = POINT { x: 0, y: self.bar_height() };
+        let r = self.picture_rect();
+        let (w, h) = (r.right - r.left, r.bottom - r.top);
+        let mut at = POINT { x: r.left, y: r.top };
         unsafe {
             if !ClientToScreen(hwnd, &mut at).as_bool() {
                 return None;
@@ -717,8 +866,11 @@ impl game::Shell for Shared {
 }
 
 enum RenderMsg {
-    Video(u8, u64, Vec<u8>),
+    /// A piece of the picture, as the link has it, and when it came.
+    Video(u8, u64, Vec<u8>, Instant),
     Format((u32, u32), (u32, u32)),
+    /// The phone's own screen was turned: what comes from now on has its new shape.
+    Turn,
     Repaint,
     Quit,
 }
@@ -742,6 +894,8 @@ const WM_APP_NAMED: u32 = WM_APP + 6;
 const WM_APP_GAME: u32 = WM_APP + 7;
 /// Game controls came on (wParam 1) or went off (0): the input method is put aside meanwhile.
 const WM_APP_GAME_ON: u32 = WM_APP + 8;
+/// The phone answers again, or its connection is made again and the first picture on it is shown.
+const WM_APP_BACK: u32 = WM_APP + 11;
 /// While a game control's key is held, Windows' key state is asked about it this often (game::released).
 const GAME_KEYS_TIMER: usize = 5;
 /// After the screen is unlocked or the computer wakes: whether the window is in front is
@@ -749,6 +903,11 @@ const GAME_KEYS_TIMER: usize = 5;
 /// foreground a moment after it says so, and send no WM_ACTIVATE for it.
 const FRONT_TIMER: usize = 6;
 const FRONT_TRIES: u8 = 20;
+/// The window of the phone's own screen: Windows says several times that some
+/// device came or went as one does, and this long after the last of them it is
+/// in the list, or out of it, that is looked at for a controller (pads.rs).
+const PADS_TIMER: usize = 8;
+const PADS_SETTLE_MS: u32 = 1000;
 /// The session is locked (WM_WTSSESSION_CHANGE): no window of this app is in front of anyone.
 static SESSION_LOCKED: AtomicBool = AtomicBool::new(false);
 /// WinUser.h's: a session's change (WTSRegisterSessionNotification), and the screen locking and unlocking.
@@ -770,8 +929,8 @@ const NOTE_TIMER: usize = 2;
 /// How long a resize must hold before the phone is asked for it: the phone
 /// makes a new encoder for each size, and a drag passes through dozens.
 const RESIZE_SETTLE_MS: u32 = 120;
-/// How long a note stays once nothing is happening any more.
-const NOTE_MS: u32 = 4500;
+/// …and the phone's own screen's window, where nobody pulls at it: maximised, snapped, moved with the keys.
+const SETTLE_AT_ONCE_MS: u32 = 40;
 /// WinUser.h's: the global data a file drop carries, which the windows crate has no name for.
 const WM_COPYGLOBALDATA: u32 = 0x0049;
 /// The full-screen bar slides a step each tick, and goes up when this one fires.
@@ -808,8 +967,40 @@ const VK_F8_CODE: u32 = 0x77;
 /// Open a window for `spec`; it runs until it is closed. The window shows
 /// at once, with the app's icon and name, and the picture follows.
 pub fn open(spec: Spec, host: Arc<dyn Host>) -> Result<Arc<Window>, String> {
+    make(spec, None, host)
+}
+
+/// Open a window of the phone's own screen (screen.rs); it runs until it is
+/// closed, and closing it closes nothing on the phone.
+pub fn open_screen(screen: ScreenSpec, host: Arc<dyn Host>) -> Result<Arc<Window>, String> {
+    let spec = Spec {
+        id: screen.id,
+        serial: screen.serial.clone(),
+        socket: screen.socket.clone(),
+        pkg: String::new(),
+        activity: None,
+        label: if screen.name.is_empty() { "Phone".into() } else { screen.name.clone() },
+        device: String::new(),
+        icon_png: screen.icon_png.clone(),
+        relaunch: None,
+        relaunch_icon: None,
+        cascade: 0,
+        linux: None,
+        size: None,
+        shape: None,
+        direct: screen.direct,
+        via: screen.via,
+        clicked: screen.clicked,
+        notif: None,
+        game: screen.game.clone(),
+    };
+    make(spec, Some(screen), host)
+}
+
+/// The window for `spec`: an app's, or the phone's own `screen`.
+fn make(spec: Spec, screen: Option<ScreenSpec>, host: Arc<dyn Host>) -> Result<Arc<Window>, String> {
     let (tx, rx) = mpsc::channel::<Result<Arc<Window>, String>>();
-    let name = format!("app-window-{}", spec.pkg);
+    let name = if screen.is_some() { "phone-window".to_string() } else { format!("app-window-{}", spec.pkg) };
     // Whichever comes first: the window's thread starting on it, or this
     // giving up on it. One made after would be no one's, and the open asked
     // for again beside it.
@@ -819,7 +1010,7 @@ pub fn open(spec: Spec, host: Arc<dyn Host>) -> Result<Arc<Window>, String> {
         .name(name)
         .spawn(move || {
             if !starting.swap(true, Ordering::SeqCst) {
-                ui_thread(spec, host, tx);
+                ui_thread(spec, screen, host, tx);
             }
         })
         .map_err(|e| e.to_string())?;
@@ -956,15 +1147,42 @@ fn register_class() {
     });
 }
 
+/// A thread that carries the phone's screen here, or the hand on it: before
+/// whatever else this computer is busy with (link.rs), and at the processor's
+/// full speed. Windows would run it slowly to save power while the person
+/// works in another window, and the phone's picture is watched then too.
+pub fn urgent() {
+    unsafe {
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+        let full_speed = THREAD_POWER_THROTTLING_STATE {
+            Version: THREAD_POWER_THROTTLING_CURRENT_VERSION,
+            ControlMask: THREAD_POWER_THROTTLING_EXECUTION_SPEED,
+            StateMask: 0,
+        };
+        let size = std::mem::size_of::<THREAD_POWER_THROTTLING_STATE>() as u32;
+        let _ = SetThreadInformation(GetCurrentThread(), ThreadPowerThrottling, &full_speed as *const _ as *const _, size);
+    }
+}
+
 /// The window's own thread: makes it, then runs its message loop until it is destroyed.
-fn ui_thread(spec: Spec, host: Arc<dyn Host>, opened: Sender<Result<Arc<Window>, String>>) {
+fn ui_thread(spec: Spec, screen: Option<ScreenSpec>, host: Arc<dyn Host>, opened: Sender<Result<Arc<Window>, String>>) {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         // OLE as well: a drag carried out of the window is Windows' own drag, from this thread.
         let _ = OleInitialize(None);
+        if screen.is_some() {
+            // Its program may have no other window, and then nobody has said
+            // either of these: that the window looks after its own size on each
+            // screen, and that its menus may be dark.
+            SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            screen::allow_dark_menus();
+        }
     }
     register_class();
-    let geo = geometry(spec.cascade, spec.size, spec.shape);
+    let geo = match &screen {
+        Some(screen) => screen::geometry(screen),
+        None => geometry(spec.cascade, spec.size, spec.shape),
+    };
     let (link, out_rx) = Link::new(spec.clicked, host);
     let shared = Arc::new(Shared {
         link,
@@ -980,7 +1198,11 @@ fn ui_thread(spec: Spec, host: Arc<dyn Host>, opened: Sender<Result<Arc<Window>,
         // How this window reaches the phone, and the phone: "USB · Galaxy S25".
         phone_name: spec.device.clone(),
         device: Mutex::new(link::way_line(&spec.device, spec.via)),
-        message: Mutex::new(Some(format!("Opening on {}…", if spec.device.is_empty() { "your phone" } else { &spec.device }))),
+        message: Mutex::new(Some(match &screen {
+            // The phone's name stands above it.
+            Some(_) => "Opening…".to_string(),
+            None => format!("Opening on {}…", if spec.device.is_empty() { "your phone" } else { &spec.device }),
+        })),
         render: Mutex::new(None),
         linux: spec.linux.is_some(),
         asked_close: Mutex::new(None),
@@ -999,6 +1221,7 @@ fn ui_thread(spec: Spec, host: Arc<dyn Host>, opened: Sender<Result<Arc<Window>,
         dragged: Mutex::new(None),
         game: spec.game.clone(),
         front: AtomicBool::new(false),
+        phone: screen.as_ref().map(|_| screen::Shown::new(&geo)),
     });
     if let Some(g) = &shared.game {
         g.attach(shared.link.clone(), shared.clone());
@@ -1027,6 +1250,7 @@ fn ui_thread(spec: Spec, host: Arc<dyn Host>, opened: Sender<Result<Arc<Window>,
         captured: false,
         captured_from: POINT::default(),
         wheel: 0.0,
+        phone: screen.as_ref().map(|s| screen::Phone::new(s, &geo)),
     });
     let state_ptr = Box::into_raw(state);
     let title: Vec<u16> = spec.label.encode_utf16().chain(std::iter::once(0)).collect();
@@ -1059,7 +1283,8 @@ fn ui_thread(spec: Spec, host: Arc<dyn Host>, opened: Sender<Result<Arc<Window>,
         let dark: i32 = shared.dark.load(Ordering::SeqCst) as i32;
         let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark as *const i32 as *const _, 4);
         // The client area becomes the whole window less its side and bottom borders (WM_NCCALCSIZE).
-        let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER);
+        // Without taking the keyboard: that is for when it is shown.
+        let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         let mut rc = RECT::default();
         let _ = GetClientRect(hwnd, &mut rc);
         *shared.client.lock().unwrap() = ((rc.right - rc.left) as u32, (rc.bottom - rc.top) as u32);
@@ -1068,10 +1293,10 @@ fn ui_thread(spec: Spec, host: Arc<dyn Host>, opened: Sender<Result<Arc<Window>,
         if let Some(png) = &spec.icon_png {
             set_icons(hwnd, png);
         }
-        (*state_ptr).props = taskbar_identity(hwnd, &spec);
+        (*state_ptr).props = if screen.is_some() { screen::taskbar_identity(hwnd) } else { taskbar_identity(hwnd, &spec) };
         (*state_ptr).pinnable = spec.relaunch.is_some();
-        // The screen locking is as the window losing the keyboard (game controls).
-        if shared.game.is_some() {
+        // The screen locking is as the window losing the keyboard (game controls, and a controller).
+        if shared.hears_of_the_lock() {
             WTSRegisterSessionNotification(hwnd, 0);
         }
         // Files from Explorer go to the phone. Let through even to an app run
@@ -1089,7 +1314,7 @@ fn ui_thread(spec: Spec, host: Arc<dyn Host>, opened: Sender<Result<Arc<Window>,
         let shared = shared.clone();
         let icon = spec.icon_png.clone();
         let t = thread::Builder::new()
-            .name(format!("app-picture-{}", spec.pkg))
+            .name(if screen.is_some() { "phone-picture".to_string() } else { format!("app-picture-{}", spec.pkg) })
             .spawn(move || render_thread(shared, render_rx, icon));
         unsafe { (*state_ptr).render_thread = t.ok() };
     }
@@ -1103,23 +1328,31 @@ fn ui_thread(spec: Spec, host: Arc<dyn Host>, opened: Sender<Result<Arc<Window>,
     }
 
     // the phone
-    let net = NetSpec {
-        serial: spec.serial.clone(),
-        socket: spec.socket.clone(),
-        pkg: spec.pkg.clone(),
-        activity: spec.activity.clone(),
-        linux: spec.linux,
-        direct: spec.direct,
-        via: spec.via,
-        notif: spec.notif.clone(),
-    };
-    link::start(shared.link.clone(), shared.clone(), net, out_rx);
+    if let Some(screen) = &screen {
+        link::start_screen(shared.link.clone(), shared.clone(), screen, out_rx);
+    } else {
+        let net = NetSpec {
+            serial: spec.serial.clone(),
+            socket: spec.socket.clone(),
+            pkg: spec.pkg.clone(),
+            activity: spec.activity.clone(),
+            linux: spec.linux,
+            direct: spec.direct,
+            via: spec.via,
+            notif: spec.notif.clone(),
+        };
+        link::start(shared.link.clone(), shared.clone(), net, out_rx);
+    }
 
     unsafe {
-        if !geo.max {
-            let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
+        if screen.is_some() {
+            (*state_ptr).phone_opened(hwnd);
+        } else {
+            if !geo.max {
+                let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
+            }
+            let _ = SetForegroundWindow(hwnd);
         }
-        let _ = SetForegroundWindow(hwnd);
     }
     let window = Arc::new(Window {
         id: spec.id,
@@ -1214,14 +1447,15 @@ fn set_relaunch_name(store: &IPropertyStore, label: &str) {
 /// Windows asks that a window's AppUserModel properties be cleared before it goes.
 fn clear_identity(store: &IPropertyStore) {
     use windows::Win32::Storage::EnhancedStorage::{
-        PKEY_AppUserModel_ID, PKEY_AppUserModel_RelaunchCommand, PKEY_AppUserModel_RelaunchDisplayNameResource,
-        PKEY_AppUserModel_RelaunchIconResource,
+        PKEY_AppUserModel_ID, PKEY_AppUserModel_PreventPinning, PKEY_AppUserModel_RelaunchCommand,
+        PKEY_AppUserModel_RelaunchDisplayNameResource, PKEY_AppUserModel_RelaunchIconResource,
     };
     use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
     unsafe {
         let empty = PROPVARIANT::default();
         for key in [
             &PKEY_AppUserModel_ID,
+            &PKEY_AppUserModel_PreventPinning,
             &PKEY_AppUserModel_RelaunchCommand,
             &PKEY_AppUserModel_RelaunchDisplayNameResource,
             &PKEY_AppUserModel_RelaunchIconResource,
@@ -1303,6 +1537,8 @@ struct Ui {
     captured_from: POINT,
     /// The wheel, added up into notches for a control bound to it.
     wheel: f32,
+    /// What a window of the phone's own screen keeps besides (screen.rs); None in an app's.
+    phone: Option<screen::Phone>,
 }
 
 /// A drag of the app's carried out of the window, as far as it has got.
@@ -1313,7 +1549,7 @@ enum Out {
     Asked,
     /// Its files are coming here, the button still held.
     Taking,
-    /// The button was let go before Windows' drag could start: its files go to Downloads.
+    /// The button was let go before the phone had answered: its files go to Downloads.
     LetGo,
     /// Windows' own drag has it.
     Dragging,
@@ -1343,6 +1579,12 @@ fn answered(held: u32, ok: bool) -> Answered {
         _ if ok => Answered::End,
         _ => Answered::Keep,
     }
+}
+
+/// Of two that would destroy the window, the one that has its way: the app gone
+/// on the phone, then this app closing its windows, then a person's ✕.
+fn weightier(held: u32, msg: u32) -> u32 {
+    [WM_APP_GONE, WM_APP_CLOSE].into_iter().find(|m| [held, msg].contains(m)).unwrap_or(msg)
 }
 
 fn lo(l: LPARAM) -> i32 {
@@ -1384,7 +1626,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         if msg == WM_NCDESTROY {
             let ui = &*ptr;
-            if ui.shared.game.is_some() {
+            if ui.shared.hears_of_the_lock() {
                 WTSUnRegisterSessionNotification(hwnd);
             }
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
@@ -1431,6 +1673,8 @@ fn left_button_down() -> bool {
 /// Windows' own drag of `paths` — the shell's data object for them, as
 /// Explorer drags files — or of `text`, from where the pointer is, until it
 /// is dropped. The shell's own drop source: the button let go drops, Esc cancels.
+/// The window it came from takes no files meanwhile: let go of there again, a
+/// drag is called off, and is not one more copy on the phone.
 unsafe fn drag_out(hwnd: HWND, paths: &[PathBuf], text: Option<&str>) -> windows::core::Result<DROPEFFECT> {
     unsafe {
         let data: IDataObject = if paths.is_empty() {
@@ -1441,7 +1685,10 @@ unsafe fn drag_out(hwnd: HWND, paths: &[PathBuf], text: Option<&str>) -> windows
         if let Some(text) = text {
             put_text(&data, text)?;
         }
-        SHDoDragDrop(Some(hwnd), &data, None::<&IDropSource>, DROPEFFECT_COPY)
+        DragAcceptFiles(hwnd, false);
+        let dropped = SHDoDragDrop(Some(hwnd), &data, None::<&IDropSource>, DROPEFFECT_COPY);
+        DragAcceptFiles(hwnd, true);
+        dropped
     }
 }
 
@@ -1470,6 +1717,30 @@ unsafe fn put_text(data: &IDataObject, text: &str) -> windows::core::Result<()> 
         };
         // The data object owns the memory from here.
         data.SetData(&format, &medium, true)
+    }
+}
+
+/// Where the phone's sound can play, as the lines of `menu`: each choice by its
+/// place in `items`, counted from `first`.
+unsafe fn fill_sound_menu(menu: HMENU, items: &[sound::Item], first: usize) {
+    for (i, item) in items.iter().enumerate() {
+        match item {
+            sound::Item::Separator => {
+                let _ = unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()) };
+            }
+            sound::Item::Choice { label, checked, enabled, .. } => {
+                let mut flags = MF_STRING;
+                if *checked {
+                    flags |= MF_CHECKED;
+                }
+                if !*enabled {
+                    flags |= MF_GRAYED;
+                }
+                // The menu keeps a copy of the text.
+                let wide: Vec<u16> = label.encode_utf16().chain(std::iter::once(0)).collect();
+                let _ = unsafe { AppendMenuW(menu, flags, first + i, PCWSTR(wide.as_ptr())) };
+            }
+        }
     }
 }
 
@@ -1518,6 +1789,17 @@ impl Ui {
 
     fn width(&self) -> i32 {
         self.shared.client.lock().unwrap().0 as i32
+    }
+
+    /// How long its size and place must hold before they count: a person who
+    /// pulls at it goes through dozens, anything else that changes them is done
+    /// in a few steps right after each other.
+    fn settle_ms(&self) -> u32 {
+        if self.phone.as_ref().is_some_and(|p| !p.held()) {
+            SETTLE_AT_ONCE_MS
+        } else {
+            RESIZE_SETTLE_MS
+        }
     }
 
     fn set_hover(&self, h: Hit) {
@@ -1692,9 +1974,12 @@ impl Ui {
         if self.shared.front.load(Ordering::SeqCst) {
             return;
         }
-        self.hand_clipboard_over();
+        self.shared.link.in_front();
         self.shared.send(wire::json(&json!({"t": "focus"})));
         self.shared.front.store(true, Ordering::SeqCst);
+        if self.phone.is_some() {
+            gamepad::in_front(true);
+        }
     }
 
     /// The screen unlocked or the computer awake: in front again if the window
@@ -1732,6 +2017,9 @@ impl Ui {
             }
         }
         self.shared.send(wire::json(&json!({"t": "blur"})));
+        if self.phone.is_some() {
+            gamepad::in_front(false);
+        }
     }
 
     /// Game controls on: the input method put aside, so a key they have never
@@ -1749,11 +2037,11 @@ impl Ui {
         }
     }
 
-    /// The picture's rectangle on screen — the client area under the bar — as
-    /// far as it is on the window's screen: where a taken pointer is kept.
+    /// The picture's rectangle on screen, as far as it is on the window's
+    /// screen: where a taken pointer is kept.
     fn picture_on_screen(&self, hwnd: HWND) -> RECT {
-        let (w, h) = self.shared.area();
-        let mut corners = [POINT { x: 0, y: self.bar_height() }, POINT { x: w as i32, y: self.bar_height() + h as i32 }];
+        let r = self.shared.picture_rect();
+        let mut corners = [POINT { x: r.left, y: r.top }, POINT { x: r.right, y: r.bottom }];
         for p in &mut corners {
             unsafe {
                 let _ = ClientToScreen(hwnd, p);
@@ -1873,10 +2161,10 @@ impl Ui {
         }
     }
 
-    /// Whether (`x`, `y`), in the client area, is on the app's picture.
+    /// Whether (`x`, `y`), in the client area, is on the picture.
     fn on_picture(&self, x: i32, y: i32) -> bool {
-        let (w, h) = *self.shared.client.lock().unwrap();
-        x >= 0 && y >= self.bar_height() && x < w as i32 && y < h as i32
+        let r = self.shared.picture_rect();
+        x >= r.left && y >= r.top && x < r.right && y < r.bottom
     }
 
     /// What the phone says the drag it handed over carries: its files come
@@ -1886,9 +2174,11 @@ impl Ui {
         let Some(answer) = self.shared.dragged.lock().unwrap().take() else { return };
         let Some(offer) = answer else {
             // Nothing to carry: the press goes on in the app, and is not handed over again.
-            if self.out == Out::Asked {
-                self.out = Out::Refused;
-            }
+            self.out = match self.out {
+                Out::Asked => Out::Refused,
+                Out::LetGo => Out::No,
+                other => other,
+            };
             return;
         };
         let held = self.out == Out::Asked && left_button_down();
@@ -1901,6 +2191,7 @@ impl Ui {
                     log::warn!("apps: text dragged out of {}: {e}", self.shared.label());
                 }
                 self.out = Out::No;
+                self.outside_again(hwnd);
             }
             return;
         }
@@ -1918,23 +2209,36 @@ impl Ui {
             for i in files {
                 let _ = t.wait(i, Duration::from_secs(600));
             }
+            // It says which, by where that is in memory: another drag may be out by now.
+            let which = WPARAM(Arc::as_ptr(&t) as usize);
             unsafe {
-                let _ = PostMessageW(Some(HWND(target as *mut core::ffi::c_void)), WM_APP_TAKEN, WPARAM(0), LPARAM(0));
+                let _ = PostMessageW(Some(HWND(target as *mut core::ffi::c_void)), WM_APP_TAKEN, which, LPARAM(0));
             }
         });
         self.taking = Some((offer, taking));
     }
 
-    /// Its files are here: Windows' own drag carries them on from where the
-    /// pointer is — or, the button let go meanwhile, into Downloads.
-    fn carry_on(&mut self, hwnd: HWND) {
-        let Some((offer, taking)) = self.taking.take() else { return };
-        let say = self.say();
-        if self.out != Out::Taking || !left_button_down() {
-            self.out = Out::No;
-            into_downloads(taking, offer, say);
+    /// The files on their way for a drag go to Downloads, as they come.
+    fn leave_to_downloads(&mut self) {
+        self.out = Out::No;
+        if let Some((offer, taking)) = self.taking.take() {
+            into_downloads(taking, offer, self.say());
+        }
+    }
+
+    /// The files of the drag `which` are here: Windows' own drag carries them
+    /// on from where the pointer is — or, the button let go meanwhile, into
+    /// Downloads.
+    fn carry_on(&mut self, hwnd: HWND, which: usize) {
+        if self.taking.as_ref().is_none_or(|(_, t)| Arc::as_ptr(t) as usize != which) {
             return;
         }
+        if self.out != Out::Taking || !left_button_down() {
+            self.leave_to_downloads();
+            return;
+        }
+        let Some((offer, taking)) = self.taking.take() else { return };
+        let say = self.say();
         let mut paths = Vec::new();
         for (i, item) in offer.files() {
             match taking.wait(i, Duration::ZERO) {
@@ -1949,6 +2253,7 @@ impl Ui {
             }
         }
         self.out = Out::No;
+        self.outside_again(hwnd);
     }
 
     /// The window's note, as what takes files from the phone says it.
@@ -1957,14 +2262,25 @@ impl Ui {
         Arc::new(move |text, busy| shared.note(text, busy))
     }
 
+    /// One of the mouse's side buttons: the game controls', or Back and
+    /// Forward, as a real mouse's are on Android. Let go, it is let go as both:
+    /// the controls may have come on or gone off since it was pressed.
+    fn side_button(&self, back: bool, down: bool) {
+        let button = if back { MouseButton::Back } else { MouseButton::Forward };
+        if let (true, Some(g)) = (down, self.game_on()) {
+            self.game_button(&g, button, true);
+            return;
+        }
+        if let (false, Some(g)) = (down, &self.shared.game) {
+            self.game_button(g, button, false);
+        }
+        let code = if back { keys::code::BACK } else { keys::code::FORWARD };
+        self.shared.send(wire::key(down, 0, code, 0));
+    }
+
     fn key_tap(&self, code: u16) {
         self.shared.send(wire::key(true, 0, code, 0));
         self.shared.send(wire::key(false, 0, code, 0));
-    }
-
-    /// This computer's clipboard to the phone, ahead of what is typed next.
-    fn hand_clipboard_over(&self) {
-        self.shared.link.hand_clipboard_over();
     }
 
     /// The Sound button's menu: where the phone's sound plays, Windows' own
@@ -1978,25 +2294,7 @@ impl Ui {
         }
         unsafe {
             let Ok(menu) = CreatePopupMenu() else { return };
-            for (i, item) in items.iter().enumerate() {
-                match item {
-                    sound::Item::Separator => {
-                        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-                    }
-                    sound::Item::Choice { label, checked, enabled, .. } => {
-                        let mut flags = MF_STRING;
-                        if *checked {
-                            flags |= MF_CHECKED;
-                        }
-                        if !*enabled {
-                            flags |= MF_GRAYED;
-                        }
-                        // The menu keeps a copy of the text.
-                        let wide: Vec<u16> = label.encode_utf16().chain(std::iter::once(0)).collect();
-                        let _ = AppendMenuW(menu, flags, i + 1, PCWSTR(wide.as_ptr()));
-                    }
-                }
-            }
+            fill_sound_menu(menu, &items, 1);
             dark_menus(hwnd, self.shared.dark.load(Ordering::SeqCst));
             // Under the button, right edges in line, as Windows' own title-bar menus open.
             let b = self.button_rect(Hit::Sound);
@@ -2006,6 +2304,7 @@ impl Ui {
             self.shared.menu_open.store(true, Ordering::SeqCst);
             let picked = TrackPopupMenuEx(menu, flags.0, at.x, at.y, hwnd, None).0 as usize;
             self.shared.menu_open.store(false, Ordering::SeqCst);
+            self.outside_again(hwnd);
             let _ = DestroyMenu(menu);
             self.after_menu(hwnd);
             // The menu's loop had the keyboard: a game key let go meanwhile is let go now.
@@ -2038,9 +2337,9 @@ impl Ui {
         if paths.is_empty() {
             return;
         }
-        // Not on the app while game controls have the mouse: to Downloads.
+        // Not on the app while game controls have the mouse, nor on the black beside a phone's picture: to Downloads.
         let on_app =
-            in_client && at.y >= self.bar_height() && self.bar_hit(at.x, at.y) == Hit::None && self.game_on().is_none();
+            in_client && self.on_picture(at.x, at.y) && self.bar_hit(at.x, at.y) == Hit::None && self.game_on().is_none();
         let on = on_app.then(|| {
             let (x, y) = self.shared.to_display(at.x, at.y);
             drops::On { key: self.shared.link.key().to_string(), x, y }
@@ -2116,6 +2415,7 @@ impl Ui {
     fn top_bar_down(&self, hwnd: HWND) {
         self.keep_top_bar(hwnd);
         if !self.shared.top_bar_down.swap(true, Ordering::SeqCst) {
+            self.place_tips();
             unsafe {
                 let _ = SetTimer(Some(hwnd), SLIDE_TIMER, SLIDE_MS, None);
             }
@@ -2140,6 +2440,7 @@ impl Ui {
     fn top_bar_up(&self, hwnd: HWND, slide: bool) {
         self.keep_top_bar(hwnd);
         self.shared.top_bar_down.store(false, Ordering::SeqCst);
+        self.place_tips();
         self.set_hover(Hit::None);
         unsafe {
             if slide {
@@ -2156,32 +2457,46 @@ impl Ui {
     /// screen it brings the bar down, and off the bar for a moment it sends it
     /// back up. What of the bar it is on, if anything: the app does not see it there.
     fn track_top(&self, hwnd: HWND, x: i32, y: i32) -> Hit {
-        let (width, scale) = (self.width(), self.shared.scale());
-        if y < TOP_EDGE_PX || frame::on_handle(width, scale, x, y) {
+        let bar = self.top_bar();
+        if y < TOP_EDGE_PX || bar.on_handle(x, y) {
             self.top_bar_down(hwnd);
         }
         if !self.shared.top_bar_down.load(Ordering::SeqCst) {
             return Hit::None;
         }
-        let t = frame::top_bar(width, scale).rect;
-        let near = (BAR_NEAR_DIP * scale) as i32;
+        let t = bar.rect;
+        let near = (BAR_NEAR_DIP * self.shared.scale()) as i32;
         if x >= t.left - near && x < t.right + near && y < t.bottom + near {
             self.keep_top_bar(hwnd);
         } else {
             self.top_bar_up_soon(hwnd, BAR_STAYS_MS);
         }
-        frame::top_hit(width, scale, x, y)
+        bar.hit(x, y)
+    }
+
+    /// The title bar's parts: an app's, or those of the phone's own screen.
+    fn title_bar(&self) -> frame::Bar {
+        let (width, scale) = (self.width(), self.shared.scale());
+        if self.phone.is_some() {
+            frame::phone_bar(width, scale)
+        } else {
+            frame::bar(width, scale)
+        }
+    }
+
+    /// The full-screen bar's.
+    fn top_bar(&self) -> frame::TopBar {
+        frame::top_bar(self.phone.is_some(), self.width(), self.shared.scale())
     }
 
     /// What of a bar is at (`x`, `y`): the title bar, or the full-screen bar
     /// while it is down (and its tab while it is up, which is the bar's too).
     fn bar_hit(&self, x: i32, y: i32) -> Hit {
-        let (width, scale) = (self.width(), self.shared.scale());
         if !self.full_screen() {
-            frame::hit(width, scale, x, y)
+            self.title_bar().hit(x, y)
         } else if self.shared.top_bar_down.load(Ordering::SeqCst) {
-            frame::top_hit(width, scale, x, y)
-        } else if frame::on_handle(width, scale, x, y) {
+            self.top_bar().hit(x, y)
+        } else if self.top_bar().on_handle(x, y) {
             Hit::Caption
         } else {
             Hit::None
@@ -2189,11 +2504,11 @@ impl Ui {
     }
 
     /// The buttons this window works itself, in its client area: the title
-    /// bar's Back, More and Sound (the rest are caption buttons, which Windows
-    /// works), and all of the full-screen bar's.
+    /// bar's Back, Home, More and Sound (the rest are caption buttons, which
+    /// Windows works), and all of the full-screen bar's.
     fn ours(&self, hit: Hit) -> bool {
         match hit {
-            Hit::Back | Hit::More | Hit::Sound => true,
+            Hit::Back | Hit::Home | Hit::More | Hit::Sound => true,
             Hit::Min | Hit::Windowed | Hit::Close => self.full_screen(),
             _ => false,
         }
@@ -2204,6 +2519,8 @@ impl Ui {
         unsafe {
             match hit {
                 Hit::Back => self.key_tap(keys::code::BACK),
+                Hit::Home => self.key_tap(keys::code::HOME),
+                Hit::More if self.phone.is_some() => self.phone_menu(hwnd),
                 Hit::More => self.more_menu(hwnd),
                 Hit::Sound => self.sound_menu(hwnd),
                 Hit::Min => {
@@ -2221,11 +2538,11 @@ impl Ui {
     /// Where a bar's button is in the client area: the full-screen bar's while
     /// the window is full screen, else the title bar's.
     fn button_rect(&self, hit: Hit) -> RECT {
-        let (width, scale) = (self.width(), self.shared.scale());
         if self.full_screen() {
-            let t = frame::top_bar(width, scale);
+            let t = self.top_bar();
             let r = match hit {
                 Hit::Back => t.back,
+                Hit::Home => t.home,
                 Hit::More => t.more,
                 Hit::Sound => t.sound,
                 Hit::Min => t.min,
@@ -2234,9 +2551,10 @@ impl Ui {
             };
             RECT { left: t.rect.left + r.left, right: t.rect.left + r.right, ..r }
         } else {
-            let b = frame::bar(width, scale);
+            let b = self.title_bar();
             match hit {
                 Hit::Back => b.back,
+                Hit::Home => b.home,
                 Hit::More => b.more,
                 Hit::Sound => b.sound,
                 Hit::Min => b.min,
@@ -2292,29 +2610,11 @@ impl Ui {
                 // The phone's own screen as a controller for its windows here (apps/controller.rs).
                 let _ = AppendMenuW(menu, MF_STRING, MENU_CONTROLLER, w!("Use phone as game controller"));
             }
-            dark_menus(hwnd, self.shared.dark.load(Ordering::SeqCst));
-            // Under the button, and never over it.
-            let mut corners = [POINT { x: button.left, y: button.top }, POINT { x: button.right, y: button.bottom }];
-            for p in &mut corners {
-                let _ = ClientToScreen(hwnd, p);
-            }
-            let clear = TPMPARAMS {
-                cbSize: std::mem::size_of::<TPMPARAMS>() as u32,
-                rcExclude: RECT { left: corners[0].x, top: corners[0].y, right: corners[1].x, bottom: corners[1].y },
-            };
-            self.shared.menu_open.store(true, Ordering::SeqCst);
-            let flags = TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN | TPM_VERTICAL;
-            let chosen = TrackPopupMenuEx(menu, flags.0, corners[0].x, corners[1].y, hwnd, Some(&clear));
-            self.shared.menu_open.store(false, Ordering::SeqCst);
-            let _ = DestroyMenu(menu);
-            // The menu's loop had the keyboard: a game key let go meanwhile is let go now.
-            self.reconcile(hwnd, true);
-            // The menu had the mouse: whatever was under it then is not hovered now.
-            self.set_hover(Hit::None);
-            if chosen.0 as usize == MENU_FULL_SCREEN {
+            let chosen = self.popup(hwnd, menu, button);
+            if chosen == MENU_FULL_SCREEN {
                 self.toggle_full_screen(hwnd);
             } else {
-                match chosen.0 as usize {
+                match chosen {
                     MENU_PHONE => self.lay_out_as(hwnd, shape::Layout::Phone),
                     MENU_TABLET => self.lay_out_as(hwnd, shape::Layout::Tablet),
                     MENU_TOUCHPAD => self.shared.link.host().touchpad(self.shared.clone()),
@@ -2329,22 +2629,55 @@ impl Ui {
                             g.set_up();
                         }
                     }
-                    MENU_COPY => {
-                        // The app's own copy key: what it copies comes to this PC's
-                        // clipboard — a picture or a file as a file — and the window says so.
-                        self.shared.link.host().copying(self.shared.clone());
-                        self.shared.send(wire::key(true, 0, keys::code::C, keys::meta::CTRL));
-                        self.shared.send(wire::key(false, 0, keys::code::C, keys::meta::CTRL));
-                    }
-                    MENU_PASTE => {
-                        self.hand_clipboard_over();
-                        self.shared.send(wire::key(true, 0, keys::code::V, keys::meta::CTRL));
-                        self.shared.send(wire::key(false, 0, keys::code::V, keys::meta::CTRL));
-                    }
+                    MENU_COPY => self.copy(),
+                    MENU_PASTE => self.paste(),
                     _ => {}
                 }
                 self.after_menu(hwnd);
             }
+        }
+    }
+
+    /// More's `menu` under its `button` until something is picked from it:
+    /// what that was, 0 for nothing. The menu is gone after.
+    unsafe fn popup(&mut self, hwnd: HWND, menu: HMENU, button: RECT) -> usize {
+        unsafe {
+            dark_menus(hwnd, self.shared.dark.load(Ordering::SeqCst));
+            // Under the button, and never over it.
+            let mut corners = [POINT { x: button.left, y: button.top }, POINT { x: button.right, y: button.bottom }];
+            for p in &mut corners {
+                let _ = ClientToScreen(hwnd, p);
+            }
+            let clear = TPMPARAMS {
+                cbSize: std::mem::size_of::<TPMPARAMS>() as u32,
+                rcExclude: RECT { left: corners[0].x, top: corners[0].y, right: corners[1].x, bottom: corners[1].y },
+            };
+            self.shared.menu_open.store(true, Ordering::SeqCst);
+            let flags = TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN | TPM_VERTICAL;
+            let chosen = TrackPopupMenuEx(menu, flags.0, corners[0].x, corners[1].y, hwnd, Some(&clear));
+            self.shared.menu_open.store(false, Ordering::SeqCst);
+            self.outside_again(hwnd);
+            let _ = DestroyMenu(menu);
+            // The menu's loop had the keyboard: a game key let go meanwhile is let go now.
+            self.reconcile(hwnd, true);
+            // The menu had the mouse: whatever was under it then is not hovered now.
+            self.set_hover(Hit::None);
+            chosen.0 as usize
+        }
+    }
+
+    /// More's Copy, by the app's own copy key: what it copies comes to this
+    /// PC's clipboard — a picture or a file as a file — and the window says so.
+    fn copy(&self) {
+        self.shared.link.host().copying(self.shared.clone());
+        self.shared.link.press(keys::code::C, keys::meta::CTRL);
+    }
+
+    /// More's Paste: what this computer copied reaches the phone first, if a
+    /// phone takes it; the window says so if not, and nothing is pasted.
+    fn paste(&self) {
+        if self.shared.link.hand_clipboard_over() {
+            self.shared.link.press(keys::code::V, keys::meta::CTRL);
         }
     }
 
@@ -2440,7 +2773,7 @@ impl Ui {
         // deactivating the window as it goes.
         self.give_pointer_back(true);
         // An Android app's next window opens as this one closes.
-        if !self.shared.linux {
+        if !self.shared.linux && self.phone.is_none() {
             if let Some(kept) = self.shape(hwnd) {
                 self.shared.link.host().keep_shape(kept);
             }
@@ -2499,22 +2832,43 @@ impl Ui {
         LRESULT(0)
     }
 
-    /// `msg` would destroy the window while the ✕'s question is up: it waits
-    /// until the question has gone, and the question is taken down, as Cancel
-    /// takes it — what it asked is settled. The app gone on the phone counts
-    /// for more than this app closing the window.
+    /// The window is inside a loop of Windows' own, which hands it its messages
+    /// as the one outside does: what began the loop goes on with the window
+    /// when it ends, so the window has to be there still.
+    fn is_inside(&self) -> bool {
+        self.shared.asking.load(Ordering::SeqCst)
+            || self.shared.menu_open.load(Ordering::SeqCst)
+            || self.out == Out::Dragging
+    }
+
+    /// `msg` would destroy the window from inside such a loop: it waits until
+    /// that has ended, and what it ends with is taken down — a menu as Esc
+    /// does, the ✕'s question as Cancel does, what it asked being settled. A
+    /// drag ends when the person lets go.
     fn hold(&self, hwnd: HWND, msg: u32) {
-        if msg == WM_APP_GONE {
-            self.shared.held.store(msg, Ordering::SeqCst);
-        } else {
-            let _ = self.shared.held.compare_exchange(0, msg, Ordering::SeqCst, Ordering::SeqCst);
-        }
+        let held = self.shared.held.load(Ordering::SeqCst);
+        self.shared.held.store(weightier(held, msg), Ordering::SeqCst);
         unsafe {
-            // The question is the window's enabled popup; with none, that is the window itself.
-            if let Ok(question) = GetWindow(hwnd, GW_ENABLEDPOPUP) {
-                if question != hwnd {
-                    let _ = PostMessageW(Some(question), WM_CLOSE, WPARAM(0), LPARAM(0));
+            if self.shared.menu_open.load(Ordering::SeqCst) {
+                let _ = EndMenu();
+            }
+            if self.shared.asking.load(Ordering::SeqCst) {
+                // The question is the window's enabled popup; with none, that is the window itself.
+                if let Ok(question) = GetWindow(hwnd, GW_ENABLEDPOPUP) {
+                    if question != hwnd {
+                        let _ = PostMessageW(Some(question), WM_CLOSE, WPARAM(0), LPARAM(0));
+                    }
                 }
+            }
+        }
+    }
+
+    /// A menu or a drag has ended: what was held meanwhile comes again.
+    fn outside_again(&self, hwnd: HWND) {
+        let held = self.shared.held.swap(0, Ordering::SeqCst);
+        if held != 0 {
+            unsafe {
+                let _ = PostMessageW(Some(hwnd), held, WPARAM(0), LPARAM(0));
             }
         }
     }
@@ -2572,12 +2926,12 @@ impl Ui {
                             HTTOP
                         } as isize);
                     }
-                    LRESULT(match frame::hit(width, self.shared.scale(), pt.x, pt.y) {
+                    LRESULT(match self.title_bar().hit(pt.x, pt.y) {
                         Hit::Close => HTCLOSE,
                         Hit::Max => HTMAXBUTTON,
                         Hit::Min => HTMINBUTTON,
                         Hit::Caption => HTCAPTION,
-                        Hit::Back | Hit::Sound | Hit::More | Hit::Windowed | Hit::None => HTCLIENT,
+                        Hit::Back | Hit::Home | Hit::Sound | Hit::More | Hit::Windowed | Hit::None => HTCLIENT,
                     } as isize)
                 }
                 // The caption buttons are non-client parts Windows would draw itself.
@@ -2609,6 +2963,12 @@ impl Ui {
                     self.nc_tracking = false;
                     self.set_hover(Hit::None);
                     self.set_pressed(Hit::None);
+                    LRESULT(0)
+                }
+                // Twice on its upper or lower edge is as high as the screen. Windows
+                // would leave its width as it is, and the phone's shape has one that belongs to it.
+                WM_NCLBUTTONDBLCLK if self.phone.is_some() && matches!(wp.0 as u32, HTTOP | HTBOTTOM) => {
+                    self.as_tall_as_it_goes(hwnd);
                     LRESULT(0)
                 }
                 WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK => match wp.0 as u32 {
@@ -2664,24 +3024,37 @@ impl Ui {
                         return LRESULT(0);
                     }
                     self.last_y = y;
+                    if self.dragged_by_button(hwnd, x, y) {
+                        return LRESULT(0);
+                    }
                     if self.buttons != 0 && self.carrying_out(x, y) {
                         return LRESULT(0);
                     }
                     if self.full_screen() {
                         let on = if self.buttons == 0 { self.track_top(hwnd, x, y) } else { Hit::None };
                         self.set_hover(if self.ours(on) { on } else { Hit::None });
-                        if on == Hit::None {
+                        if self.mouse_is_finger() {
+                            self.finger_moved(x, y);
+                        } else if on == Hit::None {
                             self.pointer(x, y);
                         }
                         return LRESULT(0);
                     }
                     let in_bar = y < self.bar_height();
-                    let on = if in_bar { frame::hit(self.width(), self.shared.scale(), x, y) } else { Hit::None };
+                    let on = if in_bar { self.title_bar().hit(x, y) } else { Hit::None };
                     self.set_hover(if self.ours(on) { on } else { Hit::None });
-                    if self.buttons != 0 || !in_bar {
+                    if self.mouse_is_finger() {
+                        self.finger_moved(x, y);
+                    } else if self.buttons != 0 || !in_bar {
                         self.pointer(x, y);
                     }
                     LRESULT(0)
+                }
+                WM_POINTERDOWN | WM_POINTERUPDATE | WM_POINTERUP | WM_POINTERCAPTURECHANGED => {
+                    if self.touched(hwnd, msg, wp, lp) {
+                        return LRESULT(0);
+                    }
+                    DefWindowProcW(hwnd, msg, wp, lp)
                 }
                 WM_MOUSELEAVE => {
                     self.tracking = false;
@@ -2694,7 +3067,8 @@ impl Ui {
                             self.top_bar_up_soon(hwnd, BAR_STAYS_MS);
                         }
                     }
-                    if self.buttons == 0 && self.game_on().is_none() {
+                    // The phone's own screen was told of no pointer that could leave it.
+                    if self.buttons == 0 && self.game_on().is_none() && self.phone.is_none() {
                         self.shared.send(wire::json(&json!({"t": "leave"})));
                     }
                     LRESULT(0)
@@ -2706,7 +3080,8 @@ impl Ui {
                     if msg == WM_LBUTTONDOWN {
                         self.shared.link.host().activated();
                     }
-                    if self.out == Out::Refused {
+                    // A new press is one of its own, also where the phone never said what the last one carried.
+                    if self.buttons == 0 && matches!(self.out, Out::Refused | Out::Asked | Out::LetGo) {
                         self.out = Out::No;
                     }
                     // On a bar (the title bar, or the full-screen bar while it is
@@ -2716,7 +3091,12 @@ impl Ui {
                         if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK) && self.ours(on) {
                             self.set_pressed(on);
                             SetCapture(hwnd);
+                            self.gripped(x, y);
                         }
+                        return LRESULT(0);
+                    }
+                    if self.mouse_is_finger() {
+                        self.finger_down(hwnd, Self::button_bit(msg), x, y);
                         return LRESULT(0);
                     }
                     if self.buttons == 0 && self.xbuttons == 0 && GetCapture() != hwnd {
@@ -2724,8 +3104,10 @@ impl Ui {
                     }
                     self.buttons |= Self::button_bit(msg);
                     if let Some(g) = self.game_on() {
-                        self.pointer(x, y);
-                        self.game_button(&g, Self::game_button_of(msg), true);
+                        if self.pressed_for_game(&g, Self::button_bit(msg), x, y) {
+                            self.pointer(x, y);
+                            self.game_button(&g, Self::game_button_of(msg), true);
+                        }
                         return LRESULT(0);
                     }
                     self.pointer(x, y);
@@ -2744,11 +3126,21 @@ impl Ui {
                     }
                     let bit = Self::button_bit(msg);
                     if self.buttons & bit == 0 {
+                        if self.phone.is_some() {
+                            self.finger_up(bit, x, y);
+                        }
                         return LRESULT(0);
                     }
-                    if matches!(self.out, Out::Asked | Out::Taking) {
-                        // Let go before Windows' drag could carry it: into Downloads, when it comes.
-                        self.out = Out::LetGo;
+                    // Let go before Windows' drag could carry it: into Downloads, when it comes.
+                    match self.out {
+                        Out::Asked => self.out = Out::LetGo,
+                        Out::Taking => self.leave_to_downloads(),
+                        _ => {}
+                    }
+                    // Pressed on the phone's own screen it is let go there, whatever has come on since.
+                    if self.phone.is_some() && !self.let_go_for_game(bit) {
+                        self.finger_up(bit, x, y);
+                        return LRESULT(0);
                     }
                     self.buttons &= !bit;
                     if let Some(g) = self.game_on() {
@@ -2759,8 +3151,11 @@ impl Ui {
                         }
                         return LRESULT(0);
                     }
-                    self.pointer(x, y);
-                    if self.buttons == 0 {
+                    // Pressed for controls that have gone off since, the phone's own screen never heard of it.
+                    if self.phone.is_none() {
+                        self.pointer(x, y);
+                    }
+                    if self.buttons == 0 && self.xbuttons == 0 {
                         let _ = ReleaseCapture();
                     }
                     LRESULT(0)
@@ -2776,31 +3171,29 @@ impl Ui {
                             g.event(GameEvent::Input { input: GameInput::Key(game::keys::ESCAPE), down: true });
                         }
                     }
-                    if let Some(g) = self.game_on() {
-                        // Every button held for the controls (button_bit's): their releases will not come here now.
-                        for (bit, button) in [(1, MouseButton::Left), (2, MouseButton::Right), (4, MouseButton::Middle)] {
-                            if self.buttons & bit != 0 {
-                                self.game_button(&g, button, false);
-                            }
+                    // Every button held for the controls (button_bit's): their releases will not come here now.
+                    let g = self.game_on();
+                    let theirs = self.held_for_game(g.is_some());
+                    for (bit, button) in [(1, MouseButton::Left), (2, MouseButton::Right), (4, MouseButton::Middle)] {
+                        if let (true, Some(g)) = (theirs & bit != 0, &g) {
+                            self.game_button(g, button, false);
                         }
-                        self.buttons = 0;
                     }
-                    // Side buttons held for the controls: their release will not come here now.
-                    if self.xbuttons != 0 {
-                        if let Some(g) = &self.shared.game {
-                            for (bit, button) in [(1, MouseButton::Back), (2, MouseButton::Forward)] {
-                                if self.xbuttons & bit != 0 {
-                                    self.game_button(g, button, false);
-                                }
-                            }
+                    self.buttons &= !theirs;
+                    // Side buttons held: their release will not come here now.
+                    for (bit, back) in [(1, true), (2, false)] {
+                        if self.xbuttons & bit != 0 {
+                            self.xbuttons &= !bit;
+                            self.side_button(back, false);
                         }
-                        self.xbuttons = 0;
                     }
-                    if self.buttons != 0 {
+                    let mut pt = POINT::default();
+                    let _ = GetCursorPos(&mut pt);
+                    let _ = ScreenToClient(hwnd, &mut pt);
+                    if self.phone.is_some() {
+                        self.all_up(pt.x, pt.y);
+                    } else if self.buttons != 0 {
                         self.buttons = 0;
-                        let mut pt = POINT::default();
-                        let _ = GetCursorPos(&mut pt);
-                        let _ = ScreenToClient(hwnd, &mut pt);
                         self.pointer(pt.x, pt.y);
                     }
                     self.set_pressed(Hit::None);
@@ -2808,40 +3201,23 @@ impl Ui {
                 }
                 WM_XBUTTONDOWN | WM_XBUTTONUP => {
                     let back = (wp.0 >> 16) & 0xFFFF == 1;
-                    if let Some(g) = self.game_on() {
-                        let button = if back { MouseButton::Back } else { MouseButton::Forward };
-                        let bit = if back { 1 } else { 2 };
-                        let down = msg == WM_XBUTTONDOWN;
-                        if down {
-                            // The window keeps the mouse until it is let go, as for the other
-                            // buttons: its release comes here wherever the pointer is by then.
-                            if self.xbuttons == 0 && self.buttons == 0 && GetCapture() != hwnd {
-                                SetCapture(hwnd);
-                            }
-                            self.xbuttons |= bit;
-                        } else {
-                            if self.xbuttons & bit == 0 {
-                                return LRESULT(1);
-                            }
-                            self.xbuttons &= !bit;
+                    let (bit, down) = (if back { 1 } else { 2 }, msg == WM_XBUTTONDOWN);
+                    if down {
+                        // The window keeps the mouse until it is let go, as for the other
+                        // buttons: its release comes here wherever the pointer is by then.
+                        if self.xbuttons == 0 && self.buttons == 0 && GetCapture() != hwnd {
+                            SetCapture(hwnd);
                         }
-                        self.game_button(&g, button, down);
-                        if !down && self.xbuttons == 0 && self.buttons == 0 && !self.captured {
-                            let _ = ReleaseCapture();
-                        }
+                        self.xbuttons |= bit;
+                    } else if self.xbuttons & bit != 0 {
+                        self.xbuttons &= !bit;
+                    } else {
                         return LRESULT(1);
                     }
-                    // Held for controls that went off meanwhile: the capture goes with it.
-                    let bit = if back { 1 } else { 2 };
-                    if msg == WM_XBUTTONUP && self.xbuttons & bit != 0 {
-                        self.xbuttons &= !bit;
-                        if self.xbuttons == 0 && self.buttons == 0 && !self.captured {
-                            let _ = ReleaseCapture();
-                        }
+                    self.side_button(back, down);
+                    if !down && self.xbuttons == 0 && self.buttons == 0 && !self.captured {
+                        let _ = ReleaseCapture();
                     }
-                    // A mouse's side buttons are Back and Forward, as a real mouse's are on Android.
-                    let code = if back { keys::code::BACK } else { keys::code::FORWARD };
-                    self.shared.send(wire::key(msg == WM_XBUTTONDOWN, 0, code, 0));
                     LRESULT(1)
                 }
                 WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
@@ -2855,8 +3231,14 @@ impl Ui {
                     }
                     if pt.y >= self.bar_height() && self.bar_hit(pt.x, pt.y) == Hit::None {
                         let delta = ((wp.0 >> 16) & 0xFFFF) as i16 as f32 / 120.0;
-                        let (dx, dy) = self.shared.to_display(pt.x, pt.y);
                         let (h, v) = if msg == WM_MOUSEWHEEL { (0.0, delta) } else { (delta, 0.0) };
+                        if self.phone.is_some() {
+                            if self.on_picture(pt.x, pt.y) {
+                                self.turned_wheel(pt.x, pt.y, h, v, mods());
+                            }
+                            return LRESULT(0);
+                        }
+                        let (dx, dy) = self.shared.to_display(pt.x, pt.y);
                         self.shared.send(wire::scroll(dx, dy, h, v, mods().meta()));
                     }
                     LRESULT(0)
@@ -2914,12 +3296,19 @@ impl Ui {
                     match keys::press(vk, extended, types, m) {
                         Press::Text => {}
                         Press::Key(code) => {
-                            if code == 50 && m.ctrl && repeat == 0 {
-                                // Ctrl+V: what this computer copied reaches the phone first.
-                                self.hand_clipboard_over();
+                            // Ctrl+V: what this computer copied reaches the phone first.
+                            // Where that does not go to a phone the window says so, and
+                            // neither the key nor its repeats do.
+                            let goes = !(code == keys::code::V && m.ctrl)
+                                || if repeat == 0 {
+                                    self.shared.link.hand_clipboard_over()
+                                } else {
+                                    self.keys_down.contains(&vk)
+                                };
+                            if goes {
+                                self.shared.send(wire::key(true, repeat, code, m.meta()));
+                                self.keys_down.insert(vk);
                             }
-                            self.shared.send(wire::key(true, repeat, code, m.meta()));
-                            self.keys_down.insert(vk);
                             self.swallow_char = types;
                         }
                         Press::Nothing => {}
@@ -3053,6 +3442,15 @@ impl Ui {
                     }
                     LRESULT(0)
                 }
+                WM_DEVICECHANGE if self.phone.is_some() => {
+                    let _ = SetTimer(Some(hwnd), PADS_TIMER, PADS_SETTLE_MS, None);
+                    DefWindowProcW(hwnd, msg, wp, lp)
+                }
+                WM_TIMER if wp.0 == PADS_TIMER => {
+                    let _ = KillTimer(Some(hwnd), PADS_TIMER);
+                    gamepad::look();
+                    LRESULT(0)
+                }
                 WM_TIMER if wp.0 == GAME_KEYS_TIMER => {
                     self.reconcile(hwnd, false);
                     LRESULT(0)
@@ -3070,8 +3468,34 @@ impl Ui {
                         if self.captured {
                             self.clip_to_picture(hwnd);
                         }
-                        let _ = SetTimer(Some(hwnd), RESIZE_TIMER, RESIZE_SETTLE_MS, None);
+                        self.place_tips();
+                        let _ = SetTimer(Some(hwnd), RESIZE_TIMER, self.settle_ms(), None);
                     }
+                    LRESULT(0)
+                }
+                WM_MOVE if self.phone.is_some() => {
+                    // Where it stands is told once it stands still.
+                    let _ = SetTimer(Some(hwnd), RESIZE_TIMER, self.settle_ms(), None);
+                    LRESULT(0)
+                }
+                WM_ENTERSIZEMOVE if self.phone.is_some() => {
+                    self.taken_hold();
+                    LRESULT(0)
+                }
+                WM_SIZING if self.phone.is_some() => {
+                    self.pull(hwnd, wp.0 as u32, &mut *(lp.0 as *mut RECT));
+                    LRESULT(1)
+                }
+                screen::WM_APP_DRAWN => {
+                    self.first_drawn(hwnd);
+                    LRESULT(0)
+                }
+                screen::WM_APP_SCREEN => {
+                    self.take_shape(hwnd);
+                    LRESULT(0)
+                }
+                WM_TIMER if wp.0 == screen::SHOW_TIMER => {
+                    self.show(hwnd);
                     LRESULT(0)
                 }
                 WM_APP_GAME => {
@@ -3086,7 +3510,11 @@ impl Ui {
                 }
                 WM_TIMER if wp.0 == RESIZE_TIMER => {
                     let _ = KillTimer(Some(hwnd), RESIZE_TIMER);
-                    self.shared.ask_size();
+                    if self.phone.is_some() {
+                        self.settled(hwnd);
+                    } else {
+                        self.shared.ask_size();
+                    }
                     LRESULT(0)
                 }
                 WM_APP_NOTE => {
@@ -3094,7 +3522,8 @@ impl Ui {
                     let _ = KillTimer(Some(hwnd), NOTE_TIMER);
                     if wp.0 == 0 {
                         self.note_fades = lp.0 as u64;
-                        let _ = SetTimer(Some(hwnd), NOTE_TIMER, NOTE_MS, None);
+                        let stays = self.shared.note.lock().unwrap().as_deref().map_or(0, link::note_ms);
+                        let _ = SetTimer(Some(hwnd), NOTE_TIMER, stays, None);
                     }
                     LRESULT(0)
                 }
@@ -3114,8 +3543,15 @@ impl Ui {
                     self.carry_out(hwnd);
                     LRESULT(0)
                 }
+                WM_APP_BACK => {
+                    // What was copied here meanwhile has not reached it (Link::in_front).
+                    if self.shared.front.load(Ordering::SeqCst) {
+                        self.shared.link.in_front();
+                    }
+                    LRESULT(0)
+                }
                 WM_APP_TAKEN => {
-                    self.carry_on(hwnd);
+                    self.carry_on(hwnd, wp.0);
                     LRESULT(0)
                 }
                 WM_TIMER if wp.0 == SLIDE_TIMER => {
@@ -3144,8 +3580,17 @@ impl Ui {
                 }
                 WM_EXITSIZEMOVE => {
                     let _ = KillTimer(Some(hwnd), RESIZE_TIMER);
-                    self.shared.ask_size();
+                    if self.phone.is_some() {
+                        self.let_go_of(hwnd);
+                    } else {
+                        self.shared.ask_size();
+                    }
                     LRESULT(0)
+                }
+                // How large it is to be on the screen it is coming onto: Windows asks before it says it has.
+                WM_GETDPISCALEDSIZE if self.phone.is_some() => {
+                    let given = self.size_at(hwnd, wp.0 as u32, &mut *(lp.0 as *mut SIZE));
+                    LRESULT(given as isize)
                 }
                 WM_DPICHANGED => {
                     let dpi = (wp.0 & 0xFFFF) as u32;
@@ -3158,13 +3603,24 @@ impl Ui {
                         let _ = SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top,
                             SWP_NOZORDER | SWP_NOACTIVATE);
                     }
-                    self.shared.ask_size();
+                    if self.phone.is_some() {
+                        self.place_tips();
+                        self.screen_changed();
+                        self.settled(hwnd);
+                    } else {
+                        self.shared.ask_size();
+                    }
                     LRESULT(0)
                 }
                 WM_DISPLAYCHANGE => {
                     // The screen's resolution changed under a full-screen window: all of it still.
                     if self.full_screen() {
                         fill_screen(hwnd, None);
+                    }
+                    if self.phone.is_some() {
+                        // It may show more or fewer pictures a second now, or be smaller.
+                        self.screen_changed();
+                        let _ = SetTimer(Some(hwnd), RESIZE_TIMER, RESIZE_SETTLE_MS, None);
                     }
                     DefWindowProcW(hwnd, msg, wp, lp)
                 }
@@ -3175,6 +3631,11 @@ impl Ui {
                         let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &v as *const i32 as *const _, 4);
                         self.shared.repaint();
                     }
+                    self.colours_changed();
+                    DefWindowProcW(hwnd, msg, wp, lp)
+                }
+                WM_SYSCOLORCHANGE | WM_THEMECHANGED => {
+                    self.colours_changed();
                     DefWindowProcW(hwnd, msg, wp, lp)
                 }
                 WM_GETMINMAXINFO => {
@@ -3182,7 +3643,8 @@ impl Ui {
                     let s = self.shared.scale();
                     // Wide enough for the bar's buttons — Back, More, the icon, Sound,
                     // minimise, maximise, close — side by side, if nothing else.
-                    info.ptMinTrackSize = POINT { x: (300.0 * s) as i32, y: (320.0 * s) as i32 };
+                    info.ptMinTrackSize =
+                        self.least_size().unwrap_or(POINT { x: (300.0 * s) as i32, y: (320.0 * s) as i32 });
                     LRESULT(0)
                 }
                 WM_PAINT => {
@@ -3204,15 +3666,14 @@ impl Ui {
                     }
                     LRESULT(0)
                 }
-                WM_CLOSE | WM_APP_CLOSE => {
-                    if self.shared.asking.load(Ordering::SeqCst) {
-                        // The ✕ again under its question waits for the answer;
-                        // this app closing the window takes the question down.
-                        if msg == WM_APP_CLOSE {
-                            self.hold(hwnd, msg);
-                        }
-                        return LRESULT(0);
+                WM_CLOSE | WM_APP_CLOSE | WM_APP_GONE if self.is_inside() => {
+                    // The ✕ again under its question waits for the answer; anything else takes that down.
+                    if msg != WM_CLOSE || !self.shared.asking.load(Ordering::SeqCst) {
+                        self.hold(hwnd, msg);
                     }
+                    LRESULT(0)
+                }
+                WM_CLOSE | WM_APP_CLOSE => {
                     if self.shared.linux {
                         // Asked of the app, which may want to save first; the window
                         // goes when its X window does. A second ✕ soon after closes it
@@ -3225,17 +3686,13 @@ impl Ui {
                             self.shared.send(wire::json(&json!({"t": "close", "app": "ask"})));
                             return LRESULT(0);
                         }
-                    } else if msg == WM_CLOSE && self.shared.shows_app() {
+                    } else if msg == WM_CLOSE && self.phone.is_none() && self.shared.shows_app() {
                         return self.ask_to_close(hwnd);
                     }
                     self.close(hwnd, true);
                     LRESULT(0)
                 }
                 WM_APP_GONE => {
-                    if self.shared.asking.load(Ordering::SeqCst) {
-                        self.hold(hwnd, msg);
-                        return LRESULT(0);
-                    }
                     self.close(hwnd, false);
                     LRESULT(0)
                 }
@@ -3247,23 +3704,200 @@ impl Ui {
 
 // ── the picture's thread ──
 
+/// What only the window changed — pulled at its edge, the pointer on a button —
+/// is drawn this often at most. A picture never waits for that: it is drawn as
+/// it comes.
+const REDRAW_EVERY: Duration = Duration::from_millis(8);
+/// Pictures that come faster than they are decoded are decoded this long at
+/// most before the newest of them is shown.
+const BEHIND_AT_MOST: Duration = Duration::from_millis(25);
+/// A picture that has waited here for so long is not decoded any more: this
+/// computer decodes them slower than they come, and would show them later and
+/// later.
+const TOO_LATE: Duration = Duration::from_millis(400);
+/// Too late twice within this time is how it goes here, and no hiccup.
+const TOO_LATE_AGAIN: Duration = Duration::from_secs(30);
+/// How often the phone is asked for a whole picture at most, and how long it
+/// has to send it.
+const WHOLE_AGAIN: Duration = Duration::from_secs(1);
+/// How often the connection is made anew at most for want of a whole picture:
+/// the first on a new one may take a while over a poor Wi‑Fi.
+const ANEW_AGAIN: Duration = Duration::from_secs(10);
+
+/// The pictures of the stream, each made from the one before it. Where one was
+/// left out, or could not be decoded, the next that can be is a whole one, and
+/// what comes before it is left out as well. The phone sends one by itself only
+/// when a stream begins.
+#[derive(Default)]
+struct Chain {
+    /// Since when one is missing: only a whole picture can be decoded now.
+    broken: Option<Instant>,
+    /// When the phone was last asked for a whole one.
+    asked: Option<Instant>,
+    /// When the connection was last made anew for one.
+    anew: Option<Instant>,
+    /// When pictures were last too late here.
+    late: Option<Instant>,
+}
+
+/// What is done for a whole picture that is missing.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Mend {
+    /// The phone is asked for one.
+    Ask,
+    /// The connection is made anew (`connect_anew`).
+    Anew,
+}
+
+impl Chain {
+    /// Whether a piece marked `flags` is decoded that came `waited` ago.
+    fn takes(&self, flags: u8, waited: Duration) -> bool {
+        flags & (wire::VIDEO_KEY | wire::VIDEO_CONFIG) != 0 || self.broken.is_none() && waited < TOO_LATE
+    }
+
+    /// A piece marked `flags` was decoded: from a whole picture on they are again.
+    fn decoded(&mut self, flags: u8) {
+        if flags & wire::VIDEO_KEY != 0 {
+            self.broken = None;
+        }
+    }
+
+    /// One that came at `came` was not decoded: true if this computer is too
+    /// slow for what comes. Asked before `broke`: what is left out for want of a
+    /// whole picture says nothing about that, nor does what was waiting already
+    /// when one was last too late.
+    fn too_slow(&mut self, came: Instant, now: Instant) -> bool {
+        if self.broken.is_some() || now.duration_since(came) < TOO_LATE || self.late.is_some_and(|at| came <= at) {
+            return false;
+        }
+        self.late.replace(now).is_some_and(|at| now.duration_since(at) < TOO_LATE_AGAIN)
+    }
+
+    /// One was not decoded.
+    fn broke(&mut self, now: Instant) {
+        self.broken.get_or_insert(now);
+    }
+
+    /// Nothing that was decoded is there any more, and the connection is being
+    /// made anew already.
+    fn begins_anew(&mut self, now: Instant) {
+        (self.broken, self.asked, self.anew) = (Some(now), Some(now), Some(now));
+    }
+
+    /// What to do now for a whole picture, if one is missing. The phone is asked
+    /// for it, and if that has not brought one in a second the connection is
+    /// made anew: a phone whose screen stands still draws no more pictures,
+    /// whatever it is asked, and the window would show for good what was there
+    /// before the last tap.
+    fn mends(&mut self, now: Instant) -> Option<Mend> {
+        let since = self.broken?;
+        let ago = |at: Option<Instant>| at.map_or(Duration::MAX, |at| now.duration_since(at));
+        if ago(self.asked) < WHOLE_AGAIN {
+            return None;
+        }
+        if self.asked.is_none_or(|at| at < since) {
+            self.asked = Some(now);
+            return Some(Mend::Ask);
+        }
+        if ago(self.anew) < ANEW_AGAIN {
+            return None;
+        }
+        self.anew = Some(now);
+        Some(Mend::Anew)
+    }
+}
+
+/// The connection made again over the way it has, on a thread of its own: on a
+/// new one the phone's picture begins with a whole one, also while nothing
+/// changes on the phone.
+fn connect_anew(link: &Arc<Link>) {
+    let link = link.clone();
+    let _ = std::thread::Builder::new().name("app-anew".into()).spawn(move || {
+        if let Err(e) = link::reconnect(&link, link.route(), false) {
+            log::warn!("apps: the picture could not begin anew: {e:?}");
+            link.ask_key_frame();
+        }
+    });
+}
+
+/// How long to wait before each try to draw the window again after the GPU
+/// went away: its driver may take a moment longer to be back than the pictures
+/// made with it take to fail.
+const DRAWN_AGAIN: [Duration; 4] =
+    [Duration::ZERO, Duration::from_millis(300), Duration::from_secs(1), Duration::from_secs(3)];
+
+/// How long a turned phone's first picture is held for the window to turn with
+/// it, and how long the window waits for that picture before it turns alone.
+const TURN_HOLDS: Duration = Duration::from_millis(300);
+const TURN_WAITS: Duration = Duration::from_millis(1500);
+
+/// Where a phone that was turned stands with its window.
+#[derive(Clone, Copy, PartialEq)]
+enum Turning {
+    No,
+    /// Its new shape is known, and no picture of it has come yet.
+    Waits(Instant),
+    /// The picture is here, and the window is taking the shape.
+    Holds(Instant),
+}
+
+/// What draws the window, or why nothing on this computer does.
+fn renderer(shared: &Shared, icon: Option<&[u8]>) -> Result<render::Renderer, String> {
+    let (w, h) = *shared.client.lock().unwrap();
+    render::Renderer::new(shared.hwnd(), w, h, icon).map_err(|e| {
+        log::error!("apps: {}: no picture on this computer's GPU: {e}", shared.label.lock().unwrap());
+        let what = if shared.phone.is_some() { "your phone" } else { "the app" };
+        format!("This computer's graphics could not show {what}: {e}")
+    })
+}
+
+/// What draws the window after the GPU went away under it. None if nothing on
+/// this computer does any more: the window goes then, since one that stands
+/// still for good is worse than none.
+fn renderer_again(shared: &Shared, icon: Option<&[u8]>) -> Option<render::Renderer> {
+    let mut failed = Vec::new();
+    for pause in DRAWN_AGAIN {
+        thread::sleep(pause);
+        if shared.link.closing() {
+            return None;
+        }
+        match renderer(shared, icon) {
+            Ok(r) => return Some(r),
+            Err(why) => failed.push(why),
+        }
+    }
+    // Each failure is said, and only now that no try is left: the program around
+    // the phone's screen gives up at the third, and shows it another way.
+    for why in failed {
+        shared.link.failed(why);
+    }
+    unsafe {
+        let _ = PostMessageW(Some(shared.hwnd()), WM_APP_CLOSE, WPARAM(0), LPARAM(0));
+    }
+    None
+}
+
 fn render_thread(shared: Arc<Shared>, rx: Receiver<RenderMsg>, icon: Option<Vec<u8>>) {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
     }
-    let (w, h) = *shared.client.lock().unwrap();
-    let mut r = match render::Renderer::new(shared.hwnd(), w, h, icon.as_deref()) {
+    if shared.phone.is_some() {
+        urgent();
+    }
+    let mut r = match renderer(&shared, icon.as_deref()) {
         Ok(r) => r,
-        Err(e) => {
-            log::error!("apps: {}: no picture on this computer's GPU: {e}", shared.label.lock().unwrap());
-            shared.link.event(Event::Failed(format!("This computer's graphics could not show the app: {e}")));
-            return;
-        }
+        Err(why) => return shared.link.failed(why),
     };
+    // Something about the window changed since it was last drawn, and when that was.
     let mut dirty = true;
+    let mut drawn_at: Option<Instant> = None;
+    // A picture is decoded that has not been drawn yet, and since when there is one.
+    let mut fresh: Option<Instant> = None;
+    let mut turn = Turning::No;
     let mut frames = 0u64;
     let mut stats_at = Instant::now();
     let mut decode_us = 0u128;
+    let mut chain = Chain::default();
     // The newest picture's timestamp, until it has been shown once.
     let mut unshown_pts: Option<u64> = None;
     // How old each picture was when it was presented, ms.
@@ -3273,51 +3907,121 @@ fn render_thread(shared: Arc<Shared>, rx: Receiver<RenderMsg>, icon: Option<Vec<
     // How old each was when Windows put it on the screen — the refresh it went out at — ms.
     let mut on_screen: Vec<f64> = Vec::new();
     loop {
-        // Everything that has come, before drawing once: a backlog is decoded
-        // and only its newest picture shown.
-        let first = if dirty { rx.recv_timeout(Duration::from_millis(0)) } else { rx.recv_timeout(Duration::from_millis(250)) };
-        let mut next = match first {
+        // How long there is nothing to do here but wait for what comes.
+        let mut wait = match (fresh, dirty) {
+            (Some(_), _) => Duration::ZERO,
+            (None, true) => drawn_at.map_or(Duration::ZERO, |at| REDRAW_EVERY.saturating_sub(at.elapsed())),
+            (None, false) => Duration::from_millis(250),
+        };
+        match turn {
+            Turning::No => {}
+            Turning::Waits(since) => wait = wait.min(TURN_WAITS.saturating_sub(since.elapsed())),
+            Turning::Holds(since) => wait = TURN_HOLDS.saturating_sub(since.elapsed()),
+        }
+        let mut next = match rx.recv_timeout(wait) {
             Ok(m) => Some(m),
             Err(RecvTimeoutError::Timeout) => None,
             Err(RecvTimeoutError::Disconnected) => break,
         };
+        // Everything that has come, before drawing once: a backlog is decoded
+        // and only its newest picture shown.
         let mut quit = false;
         while let Some(m) = next.take() {
             match m {
-                RenderMsg::Video(flags, pts, data) => {
+                RenderMsg::Video(flags, pts, data, came) => {
                     let t0 = Instant::now();
-                    if r.decode(&data, pts, flags & wire::VIDEO_CONFIG != 0) {
-                        dirty = true;
-                        frames += 1;
-                        unshown_pts = Some(pts);
+                    let waited = t0.duration_since(came);
+                    let unit = if chain.takes(flags, waited) {
+                        r.decode(&data, pts, flags & wire::VIDEO_CONFIG != 0)
+                    } else {
+                        render::Unit::Not
+                    };
+                    match unit {
+                        render::Unit::Picture => {
+                            chain.decoded(flags);
+                            fresh.get_or_insert(t0);
+                            frames += 1;
+                            unshown_pts = Some(pts);
+                            if let Turning::Waits(_) = turn {
+                                turn = Turning::Holds(Instant::now());
+                                shared.take_shape();
+                            }
+                        }
+                        render::Unit::Nothing => chain.decoded(flags),
+                        render::Unit::Not => {
+                            if chain.too_slow(came, t0) {
+                                shared.link.falls_behind();
+                            }
+                            chain.broke(t0);
+                        }
+                    }
+                    if flags & wire::VIDEO_OWED != 0 {
+                        shared.link.decoded();
                     }
                     decode_us += t0.elapsed().as_micros();
                 }
                 RenderMsg::Format(coded, content) => {
                     r.video_format(coded, content);
                     if !r.has_decoder() {
-                        shared.say(Some("This computer could not decode the app's picture.".into()));
+                        if shared.phone.is_some() {
+                            // For the program around it: another way to show the phone may do.
+                            shared.link.failed("this computer could not decode your phone's picture".into());
+                        } else {
+                            shared.say(Some("This computer could not decode the app's picture.".into()));
+                        }
                     }
                 }
+                RenderMsg::Turn => turn = Turning::Waits(Instant::now()),
                 RenderMsg::Repaint => dirty = true,
                 RenderMsg::Quit => quit = true,
+            }
+            if quit || fresh.is_some_and(|since| since.elapsed() >= BEHIND_AT_MOST) {
+                break;
             }
             next = rx.try_recv().ok();
         }
         if quit {
             break;
         }
-        if dirty {
+        // One that is away begins with a whole picture by itself when it is back.
+        if !shared.link.is_lost() && !shared.link.is_silent() {
+            match chain.mends(Instant::now()) {
+                Some(Mend::Ask) => shared.link.ask_key_frame(),
+                Some(Mend::Anew) => {
+                    log::info!("apps: {}: no whole picture came in a second; its connection is made anew", shared.label.lock().unwrap());
+                    connect_anew(&shared.link);
+                }
+                None => {}
+            }
+        }
+        match turn {
+            Turning::Waits(since) if since.elapsed() >= TURN_WAITS => {
+                turn = Turning::No;
+                shared.take_shape();
+            }
+            Turning::Holds(since) => {
+                let taken = shared.phone.as_ref().is_none_or(|p| !p.turning.load(Ordering::SeqCst));
+                if !taken && since.elapsed() < TURN_HOLDS {
+                    continue;
+                }
+                turn = Turning::No;
+            }
+            _ => {}
+        }
+        let due = dirty && drawn_at.is_none_or(|at| at.elapsed() >= REDRAW_EVERY);
+        if fresh.is_some() || due {
             let (w, h) = *shared.client.lock().unwrap();
             if let Err(e) = r.resize(w, h) {
                 log::warn!("apps: resizing the picture: {e}");
             }
             let _ = r.set_scale(shared.scale());
-            r.wait_ready(20);
             let message = shared.message.lock().unwrap().clone();
             let label = shared.label.lock().unwrap().clone();
             let note = shared.note.lock().unwrap().clone();
             let device = shared.device.lock().unwrap().clone();
+            // The phone is away: what is said on its last picture, unless the app has something better to say.
+            let away = (shared.phone.is_some() && (shared.link.is_lost() || shared.link.is_silent()))
+                .then(|| message.clone().unwrap_or_else(|| format!("Waiting for {label}…")));
             let look = render::Look {
                 label: &label,
                 device: &device,
@@ -3331,19 +4035,38 @@ fn render_thread(shared: Arc<Shared>, rx: Receiver<RenderMsg>, icon: Option<Vec<
                 full_screen: shared.full_screen.load(Ordering::SeqCst),
                 top_bar: shared.top_bar.load(Ordering::SeqCst) as f32 / 100.0,
                 muted: shared.muted.load(Ordering::SeqCst),
+                phone: shared.phone.is_some(),
+                shape: shared.screen_shape(),
+                contrast: shared.phone.as_ref().is_some_and(|p| p.contrast.load(Ordering::SeqCst)),
+                away: away.as_deref().filter(|_| unshown_pts.is_none()),
             };
             let drawn = r.draw(&look);
             if let Err(e) = &drawn {
                 log::warn!("apps: drawing: {e}");
             }
-            dirty = false;
+            if drawn_at.is_none() {
+                if shared.phone.is_some() {
+                    unsafe {
+                        let _ = PostMessageW(Some(shared.hwnd()), screen::WM_APP_DRAWN, WPARAM(0), LPARAM(0));
+                    }
+                }
+                r.make_decoder();
+            }
+            (dirty, fresh, drawn_at) = (false, None, Some(Instant::now()));
+            if let (Some(p), Some(size)) = (&shared.phone, r.picture_size()) {
+                *p.picture.lock().unwrap() = size;
+            }
             if let Some(pts) = unshown_pts.take() {
                 if drawn.is_ok() && r.has_picture() {
                     // Presented: the first one is the window's "on screen", timed from
                     // the click; the first after its connection went, its return.
-                    if !shared.link.is_live() || shared.link.is_lost() {
+                    let was_lost = shared.link.is_lost();
+                    if !shared.link.is_live() || was_lost {
                         shared.message.lock().unwrap().take();
                         shared.link.shown();
+                    }
+                    if was_lost && !shared.link.is_lost() {
+                        shared.is_back();
                     }
                     if let Some(age) = shared.link.age_ms(pts) {
                         ages.push(age);
@@ -3356,6 +4079,17 @@ fn render_thread(shared: Arc<Shared>, rx: Receiver<RenderMsg>, icon: Option<Vec<
                     }
                 }
             }
+        }
+        if r.is_gone() {
+            log::warn!("apps: {}: the GPU went away; its window begins anew on it", shared.label.lock().unwrap());
+            // The old one first: a window has one swap chain.
+            r.let_go();
+            let Some(again) = renderer_again(&shared, icon.as_deref()) else { return };
+            r = again;
+            on_the_way.clear();
+            dirty = true;
+            chain.begins_anew(Instant::now());
+            connect_anew(&shared.link);
         }
         // Which of them Windows has put on the screen since, and when.
         if let Some(&(oldest, _)) = on_the_way.front() {
@@ -3412,5 +4146,83 @@ mod tests {
         assert_eq!(answered(WM_APP_CLOSE, false), Answered::HandBack);
         assert_eq!(answered(WM_APP_GONE, true), Answered::Gone);
         assert_eq!(answered(WM_APP_GONE, false), Answered::Gone);
+    }
+
+    /// Where one picture is left out, all are up to the next whole one that is decoded.
+    #[test]
+    fn a_picture_left_out_costs_those_after_it_up_to_the_next_whole_one() {
+        let (soon, now) = (Duration::from_millis(5), Instant::now());
+        let mut chain = Chain::default();
+        assert!(chain.takes(wire::VIDEO_CONFIG, soon) && chain.takes(wire::VIDEO_KEY, soon) && chain.takes(0, soon));
+        assert!(!chain.takes(0, TOO_LATE));
+        chain.broke(now);
+        assert!(!chain.takes(0, soon));
+        assert!(chain.takes(wire::VIDEO_CONFIG, soon));
+        chain.decoded(wire::VIDEO_CONFIG);
+        assert!(!chain.takes(0, soon));
+        // The whole one is taken however long it waited; one that cannot be decoded mends nothing.
+        assert!(chain.takes(wire::VIDEO_KEY, TOO_LATE * 2));
+        chain.broke(now);
+        assert!(!chain.takes(0, soon));
+        chain.decoded(wire::VIDEO_KEY);
+        assert!(chain.takes(0, soon));
+    }
+
+    /// The phone is asked for a whole picture at once, and has a second for it:
+    /// one whose screen stands still sends none, but on a new connection it does.
+    #[test]
+    fn a_whole_picture_that_does_not_come_is_worth_a_new_connection() {
+        let now = Instant::now();
+        let after = |ms| now + Duration::from_millis(ms);
+        let mut chain = Chain::default();
+        assert_eq!(chain.mends(now), None, "none is missing");
+        chain.broke(now);
+        assert_eq!([0, 20, 999].map(|ms| chain.mends(after(ms))), [Some(Mend::Ask), None, None]);
+        chain.broke(after(999));
+        assert_eq!([1000, 1016, 10_999].map(|ms| chain.mends(after(ms))), [Some(Mend::Anew), None, None], "once");
+        assert_eq!(chain.mends(after(11_000)), Some(Mend::Anew), "and again later");
+        // It has come, and the next that is missing is asked for again, a second after the last at the soonest.
+        chain.decoded(wire::VIDEO_KEY);
+        assert_eq!(chain.mends(after(30_000)), None);
+        chain.broke(after(30_000));
+        assert_eq!(chain.mends(after(30_000)), Some(Mend::Ask));
+        chain.decoded(wire::VIDEO_KEY);
+        chain.broke(after(30_500));
+        assert_eq!([30_500, 31_000, 32_000].map(|ms| chain.mends(after(ms))), [None, Some(Mend::Ask), Some(Mend::Anew)]);
+        // Drawn anew after the GPU went away, its connection is being made anew already.
+        let mut chain = Chain::default();
+        chain.begins_anew(now);
+        assert!(!chain.takes(0, Duration::ZERO));
+        assert_eq!([0, 5000, 10_000].map(|ms| chain.mends(after(ms))), [None, None, Some(Mend::Anew)]);
+    }
+
+    #[test]
+    fn a_computer_that_is_late_once_is_not_a_slow_one() {
+        let (mut chain, now) = (Chain::default(), Instant::now());
+        // A whole picture is there again after each.
+        let mut late = |came: Duration, looked_at: Duration| {
+            let slow = chain.too_slow(now + came, now + looked_at);
+            chain.broke(now + looked_at);
+            assert!(!chain.too_slow(now + looked_at, now + looked_at + TOO_LATE), "left out for the sake of one before it");
+            chain.decoded(wire::VIDEO_KEY);
+            slow
+        };
+        let s = Duration::from_secs;
+        assert!(!late(s(0), s(1)));
+        assert!(!late(s(1), s(2)), "it was waiting already when the first was too late");
+        assert!(!late(s(40), s(41)));
+        assert!(late(s(45), s(46)));
+        // Not decoded for another reason, it was not late.
+        assert!(!Chain { late: Some(now), ..Chain::default() }.too_slow(now + s(5), now + s(5)));
+    }
+
+    /// Whatever comes while a menu is open or a drag is under way waits for its end, and one has its way then.
+    #[test]
+    fn of_what_would_close_the_window_the_weightiest_has_its_way() {
+        assert_eq!(weightier(0, WM_CLOSE), WM_CLOSE);
+        assert_eq!(weightier(WM_CLOSE, WM_APP_CLOSE), WM_APP_CLOSE);
+        assert_eq!(weightier(WM_APP_CLOSE, WM_CLOSE), WM_APP_CLOSE);
+        assert_eq!(weightier(WM_APP_CLOSE, WM_APP_GONE), WM_APP_GONE);
+        assert_eq!(weightier(WM_APP_GONE, WM_APP_CLOSE), WM_APP_GONE);
     }
 }

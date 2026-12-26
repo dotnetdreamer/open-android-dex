@@ -26,7 +26,7 @@ arbitrary until you know what was measured, or what the platform refuses.
 | The page | `src/features/apps/AppsPanel.tsx`, `App.tsx` | the list, the icons, a click, "Open my apps here when my phone connects" |
 | The phone's server | `openandroiddex-wmd/…/AppServer.java` | one process per phone: the socket, the control connection, the warm-up, keeping the displays awake |
 | What the phone has | `AppCatalog.java`, `PhoneContext.java`, `Providers.java` | the launcher's apps and their icons, as the shell; the Linux apps, from the launcher |
-| A window, phone side | `AppWindow.java`, `AppVideo.java`, `AppTasks.java`, `AppInput.java` | a display, the app started on it, its encoder, its input, the watcher that notices the app has gone |
+| A window, phone side | `AppWindow.java` (what every window has), `AppOwnDisplay.java` (an app on a display of its own), `AppVideo.java`, `AppTasks.java`, `AppInput.java` | a display, the app started on it, its encoder, its input, the watcher that notices the app has gone |
 | The clipboard | `AppClipboard.java`, `apps/clipboard.rs` | one for the phone, both ways, as things are copied |
 | The wire | `Wire.java`, `apps/wire.rs` | the framing, both ends |
 | The phone's half, from here | `apps/host.rs`, `apps/adbsock.rs` | starting the server, the control connection, reaching a socket on the phone |
@@ -105,8 +105,10 @@ is up before anyone clicks) — or, while the phone's notifications come to this
 computer, as soon as the phone is attached, without the warm-up below, which
 the Apps page then asks for (`warm`; doc/phone-notifications.md) — under
 `app_process` as the shell, from the window
-daemon's dex pushed to `/data/local/tmp/oadx-apps.dex` by rename, so a running
-server keeps the copy it started with. It stops when this app says so —
+daemon's dex, pushed by rename to `/data/local/tmp/oadx-apps-<hash>.dex`. The hash
+is the first sixteen characters of the file's SHA-256 (`phone_dex`), so one look says
+whether the phone has this build's already, and a running server keeps the copy it
+started with. It stops when this app says so —
 "stop" on the `adb shell`'s stdin, or on its control connection, as the app
 quits (after which none starts, not even one the notifications' keeper was
 starting as it did), or as notifications are turned off if they were all it ran for — and
@@ -279,7 +281,9 @@ the encoder when
 - the encoder holds fewer than two frames,
 - the link holds fewer than its round trip in frames, plus the one on the wire
   — the computer acknowledges each frame as it lands (`0x10`), the median of
-  the last 32 round trips sizes it, between 2 and 12 frames,
+  the last 32 round trips sizes it, between 2 and 12 frames; a way that takes
+  three times what it is given holds 150 ms of them, so that a radio that is
+  away for a moment costs no frames (a Mac's is, twice a second),
 - and it is not faster than the window asked for (60).
 
 A link slower than the picture costs frames before it costs time, up to a point.
@@ -618,7 +622,11 @@ what closing does, the window's `key`, and the notification it opens at,
 its size, the part of it that is the display, `paced`), `display` (the app's
 name), `state` (`closed`, `failed`), `stats` once a second, `pong`, `drag`
 (`on`, and the types a drag carries) and `dragged` (what a drag handed over
-carries, by number, or `none`) the other ("Dragging out").
+carries, by number, or `none`) the other ("Dragging out"). `resize` may say
+`direct` as well, when the way of the picture changes, and `clip` says
+`private` for what a password manager copied. The computer says `ping` every
+two seconds: a server that hears nothing for 10 s takes its computer for gone
+in what it holds for it. A message of more than 4 MB is left out.
 A window's connection made again starts with `attach` (its key, size, dpi,
 `direct`) instead of `open`, answered by `attached` — then `display` and
 `video` as for an open — or by `state`: `closed` (it ended while the computer
@@ -679,8 +687,8 @@ type into the phone with.
 Whatever draws it, a window's link to the phone is `link.rs`: its own socket,
 and three threads — the reader, which hands each piece of the picture to the
 window as it lands (and over Wi-Fi acknowledges it); the writer (a slow link
-can make a write wait; the window never does); the clock, a ping a few times a
-minute. The link asks the phone for the display the window wants, maps a
+can make a write wait; the window never does); the clock, a ping every two
+seconds, the first five 0.3 s apart. The link asks the phone for the display the window wants, maps a
 point in the window to a pixel on that display, and hands the clipboard over.
 
 **On Windows** it is a real Win32 window, not a webview, with two threads of
@@ -1066,8 +1074,11 @@ copied here goes to every phone with a window open the moment it is copied
 (`apps/clipboard.rs`: `WM_CLIPBOARDUPDATE` on Windows; on a Mac, which says
 nothing, the pasteboard's change count, asked twice a second), and again when
 a window comes to the front and before a paste in it; what the phone copies
-comes back at once. Neither side is handed its own text back, and an empty
-clipboard here never empties the phone's. The shell holds
+comes back at once. On Windows it is read a tenth of a second after that
+message. .NET's programs and Office first say that they have something and then
+write it, and with the clipboard being read just then their own copying failed. A
+paste does not wait for that: it reads by itself. Neither side is handed its own
+text back, and an empty clipboard here never empties the phone's. The shell holds
 `READ_CLIPBOARD_IN_BACKGROUND`, the permission that exists for exactly this.
 
 "Its own text" is judged by time as well as by text. What the phone sets
@@ -1146,9 +1157,9 @@ The D3D11 video processor does the same in one call, and stays for a decoder
 whose surfaces cannot be sampled — but on an Intel UHD that call cost the CPU
 1.6–2.8 M cycles a frame, and a draw costs a few thousand.
 
-**The swap chain** is flip-discard, three buffers, at most one frame queued
-(the latency waitable object is waited on before drawing). Three, so the next
-back buffer is free even while the compositor holds the last two; after every
+**The swap chain** is flip-discard, three buffers, at most one frame queued.
+Nobody waits for the screen before drawing: a picture presented before the screen
+took the last one takes its place. Three, so the next back buffer is free even while the compositor holds the last two; after every
 Present the back buffer's view is discarded (`DiscardView`), since every pixel
 is drawn again. Binding the back buffer cost 0.9–2 M cycles a frame without
 those two, 0.004 M with them.
@@ -1386,9 +1397,10 @@ file beside the mark (`….lock`, a file lock, which the system lets go of with
 a server that dies, and which is never deleted, since a server may be holding
 it), so one started meanwhile waits rather than having its new mute undone in
 between. With no turn to be had, nothing is changed: a mute or an unmute is
-refused, and an end or a start leaves the mark for later. (Two computers'
-servers on one phone at once is the case this gives up: the later one's start
-undoes the earlier one's Mute.) The rules are `AppMute`'s, with the platform's
+refused, and an end or a start leaves the mark for later. (A server that a
+computer is on, and that has heard from it in the last 10 s, is no earlier one:
+its Mute is left alone. See [phone-screen.md](phone-screen.md), "Two of them on
+one phone".) The rules are `AppMute`'s, with the platform's
 calls kept apart, so `test/apps-mute-test.mjs` runs them on a computer,
 failures and a replaced server included, then on a phone; and with
 `--mutants` puts each defect the audits found back into a copy of `AppMute`,
@@ -1436,7 +1448,8 @@ launcher's corner of the display is armed with them, the server presses on
 it, and the press starts a drag of them there. It is a global drag, and the
 right to read the files goes to whichever app takes it; the launcher's
 `DropsProvider` serves them, and nobody else may read them. The server carries
-the press to where the computer's pointer let go and lets go there. The app
+the press to where the computer's pointer let go, rests there for 0.3 s, as a
+web page says only then whether it takes the files, and lets go. The app
 under that point takes the drop as it takes any, or does not, and how the drag
 ended says which. Taken, the files stay in the launcher's cache for a day, as
 the app may read them again while it sends them; not taken, they are copied
@@ -2082,7 +2095,8 @@ Not yet:
 
 - **This change on a phone with Android 17**: a Galaxy S25 Ultra's logs with
   v0.3.27 were read, not this change run there; nor yet on One UI's own apps
-  (My Files, Gallery), which may or may not hide overlays as Files does.
+  (My Files, Gallery). These do not ask for the right to hide overlays, as Files
+  does: that was looked up on a Samsung with Android 17, no drag was tried.
 - **A drag out landing on this computer**: on a Mac, the drop on Finder
   (this Mac's drag now begins at the next move of the mouse — the first try,
   from an older event, never landed); a second try stopped on an emulator too

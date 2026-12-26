@@ -37,6 +37,10 @@ mod site;
 mod sysproxy;
 mod watch;
 
+/// Whose the other end of a connection is: the app windows ask it about adb's (apps/adbsock.rs).
+#[cfg(windows)]
+pub(crate) use owner::client_pid;
+
 use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::net::Ipv4Addr;

@@ -4,9 +4,9 @@
   "version": "0.3.40",
   "identifier": "com.ccrstech.openandroiddex",
   "build": {
-    "beforeDevCommand": "npm run apk && npm run dev",
+    "beforeDevCommand": "npm run apk && npm run tray -- --dev && npm run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "npm run apk && npm run build",
+    "beforeBuildCommand": "npm run apk && npm run build && npm run tray",
     "frontendDist": "../dist"
   },
   "app": {
@@ -45,6 +45,11 @@
       "resources/icon",
       "resources/THIRD_PARTY_LICENSES.md"
     ],
+    "windows": {
+      "nsis": {
+        "installerHooks": "windows/hooks.nsh"
+      }
+    },
     "publisher": "Idrees Khan",
     "copyright": "Copyright (C) 2026 Idrees Khan",
     "license": "GPL-3.0-or-later",

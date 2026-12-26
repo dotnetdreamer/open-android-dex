@@ -190,6 +190,11 @@ pub(crate) fn photos_said(_app: &AppHandle, link: &Link, kind: &str, _new: &[Pho
     }
 }
 
+/// Whether pictures are being copied here at this moment, not only waited for.
+pub(crate) fn saving() -> bool {
+    runs().values().any(|r| r.running && r.saving.is_some())
+}
+
 /// This app is exiting: every run stops.
 pub(crate) fn stop_all() {
     for r in runs().values() {

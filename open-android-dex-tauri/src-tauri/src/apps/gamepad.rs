@@ -7,6 +7,12 @@
 //! whole state, as the pad's 13-byte input report, on the connection of the
 //! phone window in front — and nothing while no phone window is.
 //!
+//! Two kinds of program ask for that: the app, which reads them while a phone
+//! window of its is open (`start`), and the small one with a phone's own
+//! screen, which most people have open without ever owning a controller: it
+//! reads them only while its window is in front and there is one (`in_front`),
+//! and until then has neither the library loaded nor a thread for it.
+//!
 //! The state and its report build everywhere; reading controllers is the
 //! reader's, below, on Windows and Mac only (`gilrs`).
 
@@ -176,18 +182,37 @@ impl<T: Copy + PartialEq> Seats<T> {
 mod live {
     use super::{PadState, SLOTS};
     use std::collections::HashSet;
+    use std::sync::atomic::AtomicBool;
     use std::sync::{Condvar, Mutex, OnceLock};
     use std::time::Duration;
+
+    /// Who asks for controllers to be read.
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    pub enum Asks {
+        /// The app: for as long as a phone window of its is open.
+        App,
+        /// The window of a phone's own screen: it is in front, and there is a controller…
+        Here,
+        /// …it is in front and there is none, so a phone that had one lets go of it…
+        NoneHere,
+        /// …it is not in front. Nothing is read, and the phone keeps the
+        /// controller, as it does when an app's window is left for a moment.
+        Nobody,
+    }
+
+    /// The window of a phone's own screen is in front (`in_front`).
+    pub static FRONT: AtomicBool = AtomicBool::new(false);
 
     /// The controllers' states now, by slot: the reader's and the debug hook's.
     pub struct Table {
         pub slots: [Option<PadState>; SLOTS],
         pub changed: bool,
+        pub asks: Asks,
     }
 
     pub fn table() -> &'static (Mutex<Table>, Condvar) {
         static T: OnceLock<(Mutex<Table>, Condvar)> = OnceLock::new();
-        T.get_or_init(|| (Mutex::new(Table { slots: [None; SLOTS], changed: false }), Condvar::new()))
+        T.get_or_init(|| (Mutex::new(Table { slots: [None; SLOTS], changed: false, asks: Asks::Nobody }), Condvar::new()))
     }
 
     /// What has gone to the phone: per slot, the window and the state it was sent.
@@ -211,6 +236,9 @@ mod live {
     pub const IDLE_EVERY: Duration = Duration::from_millis(500);
     /// A reader that could not be made, or whose source went, is tried again this much later.
     pub const RETRY_EVERY: Duration = Duration::from_secs(60);
+    /// A reader made anew hears of the controllers there are a moment later: one
+    /// it does not have by then has gone, and not before.
+    pub const SETTLES: Duration = Duration::from_secs(2);
     /// A read that comes back with nothing this soon, this many times running, is a
     /// reader whose source has gone (a Mac's HID manager that would not open).
     pub const DEAD_SOON: Duration = Duration::from_millis(2);
@@ -224,7 +252,7 @@ pub(crate) fn feed(slot: u8, state: Option<PadState>) {
     if slot as usize >= SLOTS {
         return;
     }
-    start();
+    begin();
     let (t, bell) = live::table();
     let mut t = t.lock().unwrap();
     t.slots[slot as usize] = state;
@@ -235,9 +263,63 @@ pub(crate) fn feed(slot: u8, state: Option<PadState>) {
 #[cfg(not(any(windows, target_os = "macos")))]
 pub(crate) fn feed(_slot: u8, _state: Option<PadState>) {}
 
-/// The controllers' thread, once: started with the first phone window.
+/// The app's way: controllers are read from its first phone window on, while one is open.
 #[cfg(any(windows, target_os = "macos"))]
 pub fn start() {
+    ask(live::Asks::App);
+}
+
+/// The window of a phone's own screen came to the front, or is no longer there.
+#[cfg(any(windows, target_os = "macos"))]
+pub fn in_front(front: bool) {
+    live::FRONT.store(front, std::sync::atomic::Ordering::SeqCst);
+    // macOS tells of controllers that come and go; on Windows the window hears of it (`look`).
+    #[cfg(target_os = "macos")]
+    if front {
+        super::native::pads::watch(look);
+    }
+    #[cfg(debug_assertions)]
+    {
+        static HOOK: std::sync::Once = std::sync::Once::new();
+        HOOK.call_once(super::game::hook::start);
+    }
+    look();
+}
+
+/// A controller may have come or gone: whether one is to be read for the
+/// window of a phone's own screen.
+#[cfg(any(windows, target_os = "macos"))]
+pub fn look() {
+    let front = live::FRONT.load(std::sync::atomic::Ordering::SeqCst);
+    // The debug hook's made-up controllers count as well.
+    let there = || super::native::pads::there() || (cfg!(debug_assertions) && std::env::var_os("OADX_GAME_HOOK").is_some());
+    ask(match front {
+        false => live::Asks::Nobody,
+        true if there() => live::Asks::Here,
+        true => live::Asks::NoneHere,
+    });
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+fn ask(asks: live::Asks) {
+    {
+        let (t, bell) = live::table();
+        let mut t = t.lock().unwrap();
+        // The app has windows of apps besides, which are read for in front or not.
+        if t.asks == asks || t.asks == live::Asks::App {
+            return;
+        }
+        t.asks = asks;
+        bell.notify_all();
+    }
+    if matches!(asks, live::Asks::App | live::Asks::Here) {
+        begin();
+    }
+}
+
+/// The controllers' thread, once: started when they are first asked for.
+#[cfg(any(windows, target_os = "macos"))]
+fn begin() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         let _ = std::thread::Builder::new().name("apps-gamepad".into()).spawn(run);
@@ -246,23 +328,29 @@ pub fn start() {
 
 #[cfg(any(windows, target_os = "macos"))]
 fn run() {
+    use live::Asks;
     use std::time::Instant;
     let mut sent = live::Sent::default();
-    // Made with the first phone window. On a Mac kept for the app's life — gilrs's
+    // Made with the first phone window (or as `Asks` says). On a Mac kept for the app's life — gilrs's
     // threads there and its HID manager have no way to end — reading on, not
     // sending, while no phone window is open. On Windows dropped as the last
     // phone window closes: its backend stops with it, and polls every 8 ms while
     // it lives, which nobody without a phone window open should pay for.
     let mut reader: Option<reader::Reader> = None;
+    let mut made_at: Option<Instant> = None;
     let mut retry_at: Option<Instant> = None;
     let mut said_failed = false;
     let mut said_idle = false;
     let mut dead_reads = 0u32;
     loop {
-        let any = super::any_android_window();
+        let asks = live::table().0.lock().unwrap().asks;
+        let any = matches!(asks, Asks::App | Asks::Here) && super::any_android_window();
         if any && reader.is_none() && retry_at.is_none_or(|t| Instant::now() >= t) {
             match reader::Reader::new() {
-                Ok(r) => reader = Some(r),
+                Ok(r) => {
+                    reader = Some(r);
+                    made_at = Some(Instant::now());
+                }
                 Err(e) => {
                     if !said_failed {
                         said_failed = true;
@@ -275,15 +363,27 @@ fn run() {
         if any {
             said_idle = false;
         } else {
-            // A controller is woken again by a window's use of it.
+            // A controller is woken again by a window's use of it, and what is
+            // held then is sent again: the phone let go of it as the window went.
             sent.awake = [None; SLOTS];
+            sent.front = None;
+            let which = if asks == Asks::App { "open" } else { "in front" };
             if cfg!(windows) && reader.is_some() {
                 reader = None;
-                log::info!("game controllers: no phone window open, no longer read");
+                log::info!("game controllers: no phone window {which}, no longer read");
             } else if reader.is_some() && !said_idle {
                 said_idle = true;
-                log::info!("game controllers: no phone window open, not sent");
+                log::info!("game controllers: no phone window {which}, not sent");
             }
+        }
+        if asks == Asks::NoneHere {
+            (0..SLOTS).for_each(|slot| gone(&mut sent, slot));
+        }
+        // Nothing to read, for hours perhaps: asleep until the window or a controller says otherwise.
+        if reader.is_none() && matches!(asks, Asks::Nobody | Asks::NoneHere) {
+            let (t, bell) = live::table();
+            drop(bell.wait_while(t.lock().unwrap(), |t| t.asks == asks));
+            continue;
         }
         let wait = if any { live::LOOK_EVERY } else { live::IDLE_EVERY };
         let started = Instant::now();
@@ -318,8 +418,8 @@ fn run() {
             let t = t.lock().unwrap();
             let _ = bell.wait_timeout(t, wait - spent);
         }
-        if any || sent.made.iter().any(|m| *m) {
-            pass(&mut sent);
+        if any || (asks == Asks::App && sent.made.iter().any(|m| *m)) {
+            pass(&mut sent, asks == Asks::App || made_at.is_none_or(|t| t.elapsed() >= live::SETTLES));
         }
     }
 }
@@ -353,9 +453,10 @@ pub fn goes_to(awake: &mut Option<u64>, front: Option<u64>, state: &PadState) ->
 
 /// Each controller's state to the phone window in front, where it differs
 /// from what that window was sent — once the controller has been used; a
-/// controller that went, to every phone.
+/// controller that went, to every phone — where the reader is `settled`, and so
+/// would have it if it were there.
 #[cfg(any(windows, target_os = "macos"))]
-fn pass(sent: &mut live::Sent) {
+fn pass(sent: &mut live::Sent, settled: bool) {
     let slots = {
         let mut t = live::table().0.lock().unwrap();
         t.changed = false;
@@ -387,15 +488,20 @@ fn pass(sent: &mut live::Sent) {
                     w.note(Some("Game controller connected.".into()), false);
                 }
             }
-            None => {
-                sent.slots[slot] = None;
-                sent.awake[slot] = None;
-                if std::mem::take(&mut sent.made[slot]) {
-                    for s in super::host::all_running() {
-                        s.gamepad_gone(slot as u8);
-                    }
-                }
-            }
+            None if settled => gone(sent, slot),
+            None => {}
+        }
+    }
+}
+
+/// The controller in this slot went: the phones that have one for it let go of it.
+#[cfg(any(windows, target_os = "macos"))]
+fn gone(sent: &mut live::Sent, slot: usize) {
+    sent.slots[slot] = None;
+    sent.awake[slot] = None;
+    if std::mem::take(&mut sent.made[slot]) {
+        for s in super::host::all_running() {
+            s.gamepad_gone(slot as u8);
         }
     }
 }

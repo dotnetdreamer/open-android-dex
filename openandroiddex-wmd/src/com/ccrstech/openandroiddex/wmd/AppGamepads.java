@@ -598,7 +598,7 @@ final class AppGamepads {
             if (f.equals(marker)) continue;
             try {
                 List<String> lines = Files.readAllLines(f.toPath(), StandardCharsets.US_ASCII);
-                if (!lines.isEmpty() && running(lines.get(0).trim())) continue;
+                if (!lines.isEmpty() && AppServers.running(lines.get(0).trim())) continue;
                 int n = 0;
                 for (String port : lines.subList(Math.min(1, lines.size()), lines.size())) {
                     if (port.trim().isEmpty()) continue;
@@ -609,16 +609,6 @@ final class AppGamepads {
             } catch (Exception e) {
                 AppServer.log("game controllers: cannot sweep " + f + " (" + e.getMessage() + ")");
             }
-        }
-    }
-
-    /** Whether process {@code pid} is an app server still. */
-    private static boolean running(String pid) {
-        try {
-            byte[] cmd = Files.readAllBytes(new File("/proc/" + Integer.parseInt(pid) + "/cmdline").toPath());
-            return new String(cmd, StandardCharsets.US_ASCII).contains("AppServer");
-        } catch (Exception e) {
-            return false;
         }
     }
 

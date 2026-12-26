@@ -75,6 +75,9 @@ type Load =
   | { kind: "ready"; apps: PhoneApp[] }
   | { kind: "failed"; message: string };
 
+/** The phone's own screen, the first tile here: in a window like the apps, but the phone goes on showing it too. */
+const SCREEN = { key: "phone-screen", label: "Phone screen" };
+
 /** The page as it was left, so a tab switch comes back to it and only catches up. */
 const kept: { serial?: string; apps?: PhoneApp[]; query: string } = { query: "" };
 
@@ -197,6 +200,15 @@ export function AppsPanel({
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  /** Why nothing opened. On Linux it can be open already, where no app may raise another's window: then that is said, and nothing went wrong. */
+  const failed = useCallback(
+    (label: string, why: string) => {
+      if (why.includes("is open already")) say(`${label} is open`, "info", why);
+      else say(`${label} couldn't open`, "bad", why);
+    },
+    [say],
+  );
+
   const launch = useCallback(
     (a: PhoneApp) => {
       if (!serial) return;
@@ -205,14 +217,28 @@ export function AppsPanel({
       invoke("apps_open", { serial, pkg: a.pkg, device: device ? deviceName(device) : null }).catch((e) => {
         setOpening(null);
         logError(`apps: opening ${a.pkg}: ${String(e)}`);
-        say(`${a.label} couldn't open`, "bad", String(e));
+        failed(a.label, String(e));
       });
       // An Android app's window shows at once; a Linux app's when the app maps it,
       // which a big one can take a few seconds to.
       window.setTimeout(() => setOpening((o) => (o === a.pkg ? null : o)), a.kind === "linux" ? 20000 : 1500);
     },
-    [serial, device, say],
+    [serial, device, failed],
   );
+
+  /** The phone's own screen, by the program that stays by the clock (src-tauri/src/tray.rs): its window comes in about two seconds. */
+  const showScreen = useCallback(() => {
+    if (!serial) return;
+    setOpening(SCREEN.key);
+    invoke("phone_screen", { serial }).catch((e) => {
+      setOpening(null);
+      logError(`apps: the phone's screen: ${String(e)}`);
+      failed(SCREEN.label, String(e));
+    });
+    window.setTimeout(() => setOpening((o) => (o === SCREEN.key ? null : o)), 2500);
+  }, [serial, failed]);
+  const searching = query.trim().toLowerCase();
+  const screenShown = SCREEN.label.toLowerCase().includes(searching);
 
   const shown = useMemo(() => {
     if (load.kind !== "ready") return [];
@@ -258,6 +284,19 @@ export function AppsPanel({
     );
   }
 
+  // First on the page, and last in a search: "phone" and Enter is the app called Phone.
+  const screenTile = (
+    <button role="listitem" className="app-tile" onClick={showScreen} title="Your phone's own screen, in a window here">
+      <span className="app-icon">
+        <span className="app-icon-own">
+          <Icon name="phone" size={27} strokeWidth={1.6} />
+        </span>
+        {opening === SCREEN.key && <span className="spinner app-icon-spinner" aria-hidden="true" />}
+      </span>
+      <span className="app-label">{SCREEN.label}</span>
+    </button>
+  );
+
   return (
     <div className="flex min-h-full flex-col px-6 pb-8 pt-5">
       <div className="mb-4 flex flex-wrap items-center gap-3">
@@ -275,7 +314,9 @@ export function AppsPanel({
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Escape") setQuery("");
-              if (e.key === "Enter" && shown.length > 0) launch(shown[0]);
+              if (e.key !== "Enter") return;
+              if (shown.length > 0) launch(shown[0]);
+              else if (load.kind === "ready" && screenShown) showScreen();
             }}
             aria-label="Search your phone's apps"
           />
@@ -290,13 +331,14 @@ export function AppsPanel({
         <Centered icon="alert" title="Your phone's apps didn't load" action={{ label: "Try again", onClick: refresh }}>
           {load.message}
         </Centered>
-      ) : shown.length === 0 ? (
+      ) : shown.length === 0 && !screenShown ? (
         <Centered icon="search" title={`Nothing called “${query.trim()}”`}>
           Try another name.
         </Centered>
       ) : (
         <>
         <div className="apps-grid" role="list">
+          {!searching && screenTile}
           {shown.map((a) => (
             <button
               key={a.pkg}
@@ -329,6 +371,7 @@ export function AppsPanel({
               <span className="app-dot" aria-hidden="true" />
             </button>
           ))}
+          {searching && screenShown && screenTile}
         </div>
         <label className="apps-pref mt-6">
           <input

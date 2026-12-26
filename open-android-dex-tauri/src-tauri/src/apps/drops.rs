@@ -32,7 +32,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 
-use super::{adbsock, wire, Note};
+use super::{adbsock, underway, wire, Note};
 
 /// How much is read and sent at a time.
 const CHUNK: usize = 256 * 1024;
@@ -41,6 +41,7 @@ const CHUNK: usize = 256 * 1024;
 const RESULT_TIMEOUT: Duration = Duration::from_secs(200);
 /// A folder's files at most: a drop of a whole drive is a mistake, not a copy.
 const MAX_FILES: usize = 5000;
+const NOT_ALL: &str = "Only the first 5000 files were copied. Drop the rest after that.";
 
 /// One file a drop sends.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,16 +127,25 @@ pub struct On {
 /// else to Download. `app` is that app's name, for what is said. `note` hears
 /// how it goes — a line to show, whether more of it is coming, and whether
 /// anything was lost — for a window's strip under its title bar, the main
-/// window's toast, or a paste's.
+/// window's toast, or a paste's. `tip` is added when the phone could make no
+/// drop on the app there: what would change that.
 pub fn send(
     serial: String,
     socket: String,
     paths: Vec<PathBuf>,
     on: Option<On>,
     app: String,
+    tip: Option<&'static str>,
     note: impl Fn(Note) + Send + 'static,
 ) {
+    let way = underway::begin();
     let _ = thread::Builder::new().name("apps-drop".into()).spawn(move || {
+        let note = |n: Note| {
+            if !n.busy {
+                way.went(&n.text);
+            }
+            note(n);
+        };
         let (items, skipped) = plan(&paths);
         if items.is_empty() {
             note(Note { text: "Only files and folders can be dropped here".into(), busy: false, failed: true });
@@ -154,7 +164,8 @@ pub fn send(
             let stage = batch.as_deref().filter(|_| !item.install).map(|b| (b, i));
             let to = stage.map(|_| app.as_str());
             let mut shown = -1i64;
-            let r = put(&serial, &socket, item, stage, |bytes| {
+            let r = put(&serial, &socket, item, stage, &way, |bytes| {
+                way.moved();
                 let pct = if item.size == 0 { 100 } else { (bytes * 100 / item.size) as i64 };
                 if pct != shown {
                     shown = pct;
@@ -162,13 +173,14 @@ pub fn send(
                 }
             });
             match r {
-                Ok(Landed { name, staged: true, .. }) => staged.push((i, name)),
-                Ok(Landed { name, path, .. }) => {
-                    log::info!("apps [{serial}] dropped {} → {path}", item.local.display());
+                Ok(Landed { name, staged: true }) => staged.push((i, name)),
+                Ok(Landed { name, staged: false }) => {
+                    // Never by its name: the log is not for a person's files.
+                    log::info!("apps [{serial}] a dropped file is on the phone, {} of {total}, {} bytes", i + 1, item.size);
                     landed.push(name);
                 }
                 Err(e) => {
-                    log::warn!("apps [{serial}] dropped {}: {e}", item.local.display());
+                    log::warn!("apps [{serial}] a dropped file, {} of {total}: {}", i + 1, nameless(&e, &[&item.name, &item.dir]));
                     last_error = Some(e);
                 }
             }
@@ -176,11 +188,12 @@ pub fn send(
         if skipped > 0 {
             log::info!("apps [{serial}] a drop left {skipped} out (links, or more than {MAX_FILES} files)");
         }
+        let cut = skipped > 0 && total >= MAX_FILES;
         // How it went, as for any drop: `landed`, the names the files got on the phone.
         let done = |landed: &[String], error: Option<&str>| Note {
-            text: outcome(&items, landed, error),
+            text: with_tip(outcome(&items, landed, error), cut.then_some(NOT_ALL)),
             busy: false,
-            failed: landed.len() < items.len(),
+            failed: cut || landed.len() < items.len(),
         };
         let (Some(on), Some(batch)) = (on, batch) else {
             note(done(&landed, last_error.as_deref()));
@@ -190,14 +203,18 @@ pub fn send(
             note(done(&landed, last_error.as_deref()));
             return;
         }
+        way.waits(RESULT_TIMEOUT);
         let given = drop_in(&serial, &socket, &on, &batch, &staged);
+        let called: Vec<&str> = items.iter().map(|i| i.name.as_str()).collect();
         let names: Vec<String> = staged.iter().map(|(i, _)| items[*i].name.clone()).collect();
+        // A window of the phone's whole screen does not know whose place it is.
+        let into = if app.is_empty() { "what is on its screen" } else { app.as_str() };
         match &given {
             Ok(Given::Taken { unopened }) if unopened.is_empty() => {
-                log::info!("apps [{serial}] {} file(s) dropped into {app} at {},{}", staged.len(), on.x, on.y)
+                log::info!("apps [{serial}] {} file(s) dropped into {into} at {},{}", staged.len(), on.x, on.y)
             }
             Ok(Given::Taken { unopened }) => log::info!(
-                "apps [{serial}] {} file(s) dropped into {app} at {},{}; {} not opened by it: to Download as well",
+                "apps [{serial}] {} file(s) dropped into {into} at {},{}; {} not opened by it: to Download as well",
                 staged.len(),
                 on.x,
                 on.y,
@@ -206,25 +223,25 @@ pub fn send(
             Ok(Given::Elsewhere { refused, .. }) => log::info!(
                 "apps [{serial}] {} file(s) {} at {},{}: to Download",
                 staged.len(),
-                if *refused { format!("not taken by {app}") } else { "could not be dropped".into() },
+                if *refused { format!("not taken by {into}") } else { "could not be dropped".into() },
                 on.x,
                 on.y
             ),
-            Err(e) => log::warn!("apps [{serial}] a drop into {app}: {e}"),
+            Err(e) => log::warn!("apps [{serial}] a drop into {into}: {}", nameless(e, &called)),
         }
         let simple = landed.is_empty() && last_error.is_none() && staged.len() == items.len();
         let said = match given {
             Ok(Given::Taken { unopened }) if simple => {
                 // One that could not be put in Download as well is still the app's.
                 for e in unopened.iter().filter_map(|r| r.as_ref().err()) {
-                    log::warn!("apps [{serial}] a file {app} hasn't opened, to Download as well: {e}");
+                    log::warn!("apps [{serial}] a file {app} hasn't opened, to Download as well: {}", nameless(e, &called));
                 }
                 let text = taken_outcome(&app, &names, &unopened.into_iter().flatten().collect::<Vec<_>>());
                 Note { text, busy: false, failed: false }
             }
             Ok(Given::Elsewhere { refused, landed: there }) if simple && there.iter().all(Result::is_ok) => {
                 let there: Vec<String> = there.into_iter().flatten().collect();
-                let text = if refused { given_outcome(&app, &names, Some(&there)) } else { outcome(&items, &there, None) };
+                let text = if refused { given_outcome(&app, &names, Some(&there)) } else { with_tip(outcome(&items, &there, None), tip) };
                 Note { text, busy: false, failed: false }
             }
             // With APKs, failures or both: how many are on the phone, as for any drop.
@@ -254,11 +271,10 @@ fn batch_id() -> String {
 }
 
 /// Where a file went on the phone: its name there — "report (2).pdf" when
-/// one was there already — and its path; or, `staged`, waiting in the
-/// launcher's cache for the app it was dropped on.
+/// one was there already; or, `staged`, waiting in the launcher's cache for
+/// the app it was dropped on.
 struct Landed {
     name: String,
-    path: String,
     staged: bool,
 }
 
@@ -389,6 +405,29 @@ fn outcome(items: &[Item], landed: &[String], error: Option<&str>) -> String {
     }
 }
 
+/// `why` something went wrong, for the log, which no person's file is named in:
+/// the phone's reason may say its path there or its content URI, and keeps only
+/// where that begins, as in the phone's own log (AppDrop.java, `nameless`).
+/// `names`, of the files and their folders, go from it wherever they are.
+pub fn nameless(why: &str, names: &[&str]) -> String {
+    let cut = |part: &str| {
+        // "content://whose/which" is in two parts here, the second one from "//whose" on.
+        let uri = part.strip_prefix("//").and_then(|p| p.find('/')).map(|at| at + 3);
+        let path = ["/sdcard/", "/storage/", "/data/"].iter().filter_map(|p| part.find(p).map(|at| at + p.len())).min();
+        uri.or(path).map_or(part.to_string(), |at| format!("{}…", &part[..at]))
+    };
+    let why = why.split(':').map(cut).collect::<Vec<_>>().join(":");
+    names.iter().filter(|n| !n.is_empty()).fold(why, |why, name| why.replace(name, "…"))
+}
+
+/// And what would have changed it, where something would; or that it is not all.
+fn with_tip(outcome: String, tip: Option<&str>) -> String {
+    match tip {
+        Some(tip) => format!("{outcome}. {tip}"),
+        None => outcome,
+    }
+}
+
 /// A file's name short enough to leave room for the rest of the sentence:
 /// its start and its end, the extension kept.
 fn short(name: &str) -> String {
@@ -410,7 +449,7 @@ fn install_failure(said: &str) -> String {
         .find(|w| w.starts_with("INSTALL_"))
         .unwrap_or("");
     match code {
-        "INSTALL_FAILED_UPDATE_INCOMPATIBLE" => "another copy of it is installed, signed by someone else".into(),
+        "INSTALL_FAILED_UPDATE_INCOMPATIBLE" => "the phone already has this app from another source".into(),
         "INSTALL_FAILED_VERSION_DOWNGRADE" => "a newer version is installed".into(),
         "INSTALL_FAILED_OLDER_SDK" => "it needs a newer Android".into(),
         "INSTALL_FAILED_NO_MATCHING_ABIS" => "it isn't made for this phone's processor".into(),
@@ -429,7 +468,15 @@ fn install_failure(said: &str) -> String {
 /// (its drop's batch, and its place in it), into the launcher's cache for the
 /// app it was dropped on — a launcher too old for that puts it in Download,
 /// and says where. `got` hears how many bytes the phone has, as it says so.
-fn put(serial: &str, socket: &str, item: &Item, stage: Option<(&str, usize)>, mut got: impl FnMut(u64)) -> Result<Landed, String> {
+fn put(
+    serial: &str,
+    socket: &str,
+    item: &Item,
+    stage: Option<(&str, usize)>,
+    way: &underway::Underway,
+    mut got: impl FnMut(u64),
+) -> Result<Landed, String> {
+    way.moved();
     let mut f = File::open(&item.local).map_err(|e| format!("this computer could not read it ({e})"))?;
     let mut s = adbsock::connect(serial, socket).map_err(|_| "your phone isn't answering".to_string())?;
     let mut hello = json!({"t": "put", "name": item.name, "dir": item.dir, "size": item.size, "install": item.install});
@@ -460,8 +507,7 @@ fn put(serial: &str, socket: &str, item: &Item, stage: Option<(&str, usize)>, mu
         }
         Some(if v["ok"].as_bool() == Some(true) {
             let name = v["name"].as_str().filter(|n| !n.is_empty()).unwrap_or(&item.name).to_string();
-            let path = v["path"].as_str().unwrap_or(&name).to_string();
-            Ok(Landed { name, path, staged: v["staged"].as_bool() == Some(true) })
+            Ok(Landed { name, staged: v["staged"].as_bool() == Some(true) })
         } else {
             Err(v["message"].as_str().unwrap_or("the phone said no").to_string())
         })
@@ -499,6 +545,8 @@ fn put(serial: &str, socket: &str, item: &Item, stage: Option<(&str, usize)>, mu
         return Err("it changed while it was being sent".into());
     }
     loop {
+        // It has all of it, and does the rest by itself.
+        way.waits(RESULT_TIMEOUT);
         match rx.recv_timeout(RESULT_TIMEOUT) {
             Ok(v) => {
                 if let Some(r) = answer(&v) {
@@ -516,6 +564,22 @@ fn put(serial: &str, socket: &str, item: &Item, stage: Option<(&str, usize)>, mu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_log_does_not_say_what_a_file_is_called() {
+        let phone = "/storage/emulated/0/Download/My letters/to Ann.pdf: open failed: EACCES (Permission denied)";
+        assert_eq!(nameless(phone, &["to Ann.pdf", "My letters"]), "/storage/…: open failed: EACCES (Permission denied)");
+        assert_eq!(nameless("cannot name it to Ann.pdf", &["to Ann.pdf", ""]), "cannot name it …");
+        assert_eq!(nameless("no access to content://com.example.files/Ann/1", &[]), "no access to content://com.example.files/…");
+        assert_eq!(nameless("your phone stopped answering", &["a.pdf"]), "your phone stopped answering");
+    }
+
+    #[test]
+    fn a_folder_that_was_cut_says_so() {
+        assert!(NOT_ALL.contains(&MAX_FILES.to_string()));
+        let said = with_tip("5000 files are in Downloads on your phone".into(), Some(NOT_ALL));
+        assert_eq!(said, "5000 files are in Downloads on your phone. Only the first 5000 files were copied. Drop the rest after that.");
+    }
 
     fn scratch(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("oadx-drop-test-{name}-{}", std::process::id()));
@@ -569,6 +633,11 @@ mod tests {
         assert_eq!(outcome(&[file("a.mp4", false)], &on(&["a.mp4"]), None), "a.mp4 is in Downloads on your phone");
         // Its name on the phone, when another was there already.
         assert_eq!(outcome(&[file("a.mp4", false)], &on(&["a (2).mp4"]), None), "a (2).mp4 is in Downloads on your phone");
+        // The phone could make no drop on the app, and something can be done about it.
+        assert_eq!(
+            with_tip(outcome(&[file("a.mp4", false)], &on(&["a.mp4"]), None), Some("Choose More.")),
+            "a.mp4 is in Downloads on your phone. Choose More."
+        );
         assert_eq!(outcome(&[file("x.apk", true)], &on(&["x.apk"]), None), "x.apk is installed");
         assert_eq!(
             outcome(&[file("x.apk", true)], &[], Some("Failure [INSTALL_FAILED_VERSION_DOWNGRADE: Downgrade detected]")),

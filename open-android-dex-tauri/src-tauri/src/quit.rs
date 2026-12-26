@@ -14,13 +14,21 @@
 //!
 //! What is open is read off the main thread: the session map is held across
 //! slow work elsewhere, and the main thread is the window's.
+//!
+//! All of that is for a close that ends the app. Where the icon by the clock
+//! stays (tray.rs), a close loses nothing and asks nothing: with nothing open
+//! the app ends and the icon is what is left, and with something open only the
+//! window goes, and the app when that has ended too. Which of the two a close
+//! is, the first one asks ([`Question::first`]).
 
 use std::sync::Mutex;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
+
+use crate::tray::{self, OnClose};
 
 /// The window whose close is the app's.
 const MAIN: &str = "main";
@@ -32,6 +40,12 @@ const ASKED: &str = "app:close-asked";
 /// anyway. A webview answers an event in milliseconds; one that has not in
 /// this long is not going to.
 const SEEN_WITHIN: Duration = Duration::from_secs(3);
+
+/// With its window gone and the icon there, the app ends once nothing has been
+/// open for this long. A desktop that moves to Wi-Fi or starts again is not
+/// open for some seconds, and one that was closed is still being taken off its
+/// phone for as many. Nobody sees this wait.
+const QUIET_FOR: Duration = Duration::from_secs(45);
 
 /// What quitting now would end.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -74,6 +88,16 @@ impl Open {
         }
         parts.join("; ")
     }
+}
+
+/// What the window asks before a close.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Question<'a> {
+    #[serde(flatten)]
+    open: &'a Open,
+    /// Nobody has said yet whether the icon by the clock is to stay: that is the question then.
+    first: bool,
 }
 
 /// Where the question stands.
@@ -136,12 +160,75 @@ pub fn close_requested(window: &tauri::Window, api: &tauri::CloseRequestApi) {
 }
 
 fn ask_or_quit(app: &AppHandle) {
+    let how = tray::on_close(app);
+    if how == OnClose::Tray {
+        match tray::stay(app) {
+            Ok(()) => return step_aside(app),
+            // Then as if there were no such program: a close that does nothing would be worse.
+            Err(e) => log::warn!("close: the icon by the clock is not there: {e}"),
+        }
+    }
     let open = open_now(app);
-    if open.is_empty() {
+    let first = how == OnClose::Ask;
+    if open.is_empty() && !first {
         log::info!("close: nothing open to lose; quitting");
-        quit(app);
+        quit_all(app);
         return;
     }
+    ask_the_window(app, &open, first);
+}
+
+/// "Quit" in the icon's menu is for this app too. The icon stays until it is
+/// told to go, so that a "Cancel" here leaves both as they are.
+pub fn asked_by_the_tray(app: &AppHandle) {
+    let app = app.clone();
+    thread::spawn(move || {
+        let open = open_now(&app);
+        if open.is_empty() {
+            log::info!("close: quit from the icon by the clock");
+            quit_all(&app);
+        } else {
+            ask_the_window(&app, &open, false);
+        }
+    });
+}
+
+/// The icon is there, so this window can go: the app with it, or, with
+/// something still open, once that has ended.
+fn step_aside(app: &AppHandle) {
+    let open = open_now(app);
+    if open.is_empty() && !at_work() {
+        log::info!("close: the icon by the clock stays; quitting");
+        return quit(app);
+    }
+    log::info!("close: the window goes, and what is open stays ({})", if open.is_empty() { "files on their way".into() } else { open.describe() });
+    if let Some(w) = app.get_webview_window(MAIN) {
+        let _ = w.hide();
+    }
+    let mut quiet = Instant::now();
+    loop {
+        thread::sleep(Duration::from_secs(2));
+        // Wanted again: from the icon's menu, or this app was started once more.
+        if ask().quitting || app.get_webview_window(MAIN).is_none_or(|w| w.is_visible().unwrap_or(true)) {
+            return;
+        }
+        if !open_now(app).is_empty() || at_work() {
+            quiet = Instant::now();
+        } else if quiet.elapsed() > QUIET_FOR {
+            log::info!("close: nothing is open any more; quitting");
+            return quit(app);
+        }
+    }
+}
+
+/// What this app does without a window of its own for it, and would cut short
+/// by ending: files on their way from a phone, or a phone app's window about to
+/// open from the taskbar. No question names these, as none did before.
+fn at_work() -> bool {
+    crate::send::busy() || !crate::apps::pin::pending_now().is_empty()
+}
+
+fn ask_the_window(app: &AppHandle, open: &Open, first: bool) {
     let round = ask().begin();
     // In front, wherever it was: minimized, hidden behind a phone app's
     // window, or closed from the taskbar without being looked at.
@@ -150,16 +237,16 @@ fn ask_or_quit(app: &AppHandle) {
         let _ = w.show();
         let _ = w.set_focus();
     }
-    log::info!("close: asking first ({})", open.describe());
-    if let Err(e) = app.emit_to(MAIN, ASKED, &open) {
+    log::info!("close: asking {} ({})", if first { "for the first time" } else { "first" }, open.describe());
+    if let Err(e) = app.emit_to(MAIN, ASKED, &Question { open, first }) {
         log::warn!("close: could not ask the window ({e}); quitting");
-        quit(app);
+        quit_all(app);
         return;
     }
     thread::sleep(SEEN_WITHIN);
     if ask().unseen(round) {
         log::warn!("close: the window did not show the question in {}s; quitting anyway", SEEN_WITHIN.as_secs());
-        quit(app);
+        quit_all(app);
     }
 }
 
@@ -176,11 +263,34 @@ fn open_now(app: &AppHandle) -> Open {
     Open { desktops, apps, linux_desktops, internet: crate::tether::sharing() }
 }
 
+/// A close that leaves nothing behind: the icon by the clock goes too, if one
+/// was there for a phone's files.
+fn quit_all(app: &AppHandle) {
+    tray::leave(app);
+    quit(app);
+}
+
 /// Quit, with nothing holding the main window's close: also what a run a
 /// pinned app started does once that app's window has gone (apps/pin.rs).
 pub(crate) fn quit(app: &AppHandle) {
     ask().quitting = true;
+    // Putting the phones back takes seconds, which nobody has to watch: a window
+    // that stays after its X looks as if the click had been missed.
+    if let Some(w) = app.get_webview_window(MAIN) {
+        let _ = w.hide();
+        // On Linux that goes out with the next turn of the app's loop, and after `exit` there is none.
+        #[cfg(target_os = "linux")]
+        thread::sleep(Duration::from_millis(100));
+    }
     app.exit(0);
+}
+
+/// The end that is coming was decided here, and the icon has been told or is
+/// meant to stay. Not so for ⌘Q, the Dock's Quit and the end of the session on
+/// a Mac: they end the app without its window being closed.
+#[cfg(target_os = "macos")]
+pub fn decided() -> bool {
+    ask().quitting
 }
 
 /// The page has the question up.
@@ -189,16 +299,29 @@ pub fn app_close_seen() {
     ask().seen();
 }
 
-/// The person's answer: quit, or keep everything open.
+/// The person's answer: the window stays as it is ("keep"), everything ends
+/// ("quit"), or the icon by the clock stays ("tray"). `first`: it was the
+/// question which of the two a close is, and the answer holds from now on.
 #[tauri::command]
-pub fn app_close_answer(app: AppHandle, close: bool) {
+pub async fn app_close_answer(app: AppHandle, answer: String, first: bool) -> Result<(), String> {
     ask().answered();
-    if close {
-        log::info!("close: quitting, as asked");
-        quit(&app);
-    } else {
-        log::info!("close: kept open, as asked");
+    match answer.as_str() {
+        "quit" => {
+            log::info!("close: quitting, as asked");
+            if first {
+                tray::set_on_close(&app, OnClose::Quit);
+            }
+            quit_all(&app);
+        }
+        "tray" => {
+            // Kept only once it has worked: else every close from now on would fail the same way.
+            tray::stay(&app)?;
+            tray::set_on_close(&app, OnClose::Tray);
+            thread::spawn(move || step_aside(&app));
+        }
+        _ => log::info!("close: kept open, as asked"),
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -251,6 +374,9 @@ mod tests {
             serde_json::json!({ "mode": "phone", "whose": "phone", "phoneName": "Galaxy A13", "state": "unused" })
         );
         assert_eq!(serde_json::to_value(Open::default()).unwrap()["internet"], serde_json::Value::Null);
+        // And beside what is open, whether it is the first close.
+        let asked = serde_json::to_value(Question { open: &open, first: true }).unwrap();
+        assert_eq!((&asked["first"], &asked["linuxDesktops"], &asked["internet"]["mode"]), (&true.into(), &0.into(), &"phone".into()));
     }
 
     /// A question the page never showed quits; one it showed waits for the answer.

@@ -32,7 +32,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const sdk = process.env.ANDROID_HOME || path.join(os.homedir(), process.platform === "win32" ? "AppData/Local/Android/Sdk" : "Library/Android/sdk");
 const ADB = path.join(sdk, "platform-tools", process.platform === "win32" ? "adb.exe" : "adb");
 const DEX = path.join(here, "..", "openandroiddex-wmd", "openandroiddex-wmd.dex");
-const PHONE_DEX = "/data/local/tmp/oadx-apps-keys-test.dex";
+// Not "oadx-apps-…": the program, started for this phone meanwhile, tidies files of that name away (host.rs, bring).
+const PHONE_DEX = "/data/local/tmp/oadx-keys-test.dex";
 const serialArg = process.argv[2];
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

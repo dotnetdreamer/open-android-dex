@@ -221,7 +221,6 @@ final class PhoneContext extends ContextWrapper {
             Constructor<?> make = at.getDeclaredConstructor();
             make.setAccessible(true);
             thread = make.newInstance();
-            set(at, null, "sCurrentActivityThread", thread);
             set(at, thread, "mSystemThread", true);
         } catch (Throwable t) {
             throw new Refl.WmError("no ActivityThread: " + t);
@@ -240,6 +239,15 @@ final class PhoneContext extends ContextWrapper {
             } catch (Throwable t) {
                 System.out.println("apps: no ConfigurationController (" + t + ") — fine off One UI");
             }
+        }
+        // The current one only now that it is whole. A window of the phone's own screen does not
+        // wait for this (AppServer.serve), and One UI asks the current thread for its
+        // configuration at every look at a display: that there is none is fine there, one
+        // without its controller is a null pointer.
+        try {
+            set(at, null, "sCurrentActivityThread", thread);
+        } catch (Throwable t) {
+            throw new Refl.WmError("no ActivityThread: " + t);
         }
         return (Context) Refl.callSig(thread, "getSystemContext", new Class<?>[]{});
     }

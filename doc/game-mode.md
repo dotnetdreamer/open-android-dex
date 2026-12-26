@@ -9,7 +9,8 @@ and mouse controls** put a few fingers on that screen: a stick on W A S D, a
 spot pressed while a key is held, an **Aim** — an area the mouse drags a
 finger across to look around. They are set up per game, in an editor that shows the game as a
 still with the controls on top, and kept in a small file that can be sent to
-someone.
+someone. The window of the phone's own screen has them too, for whichever game is
+in front there (doc/phone-screen.md, "Game controls").
 
 It is for people who play a phone game at a desk. The one-line how: the
 phone's app server, which already shows each app in its own window
@@ -31,10 +32,12 @@ arbitrary until you know what was measured, or what the platform refuses.
 | The engine | `apps/game/engine.rs` | keys and mouse → fingers; pure, no clock, no threads |
 | Layouts | `apps/game/layout.rs` | the format, anchors, validation, the starter, storage |
 | Key names | `apps/game/keys.rs` | one name per physical key, from a Mac's key code and from a Windows scan code |
-| A window's session | `apps/game/mod.rs` | on/off, the engine's thread, what the native window asks of it (`Shell`) |
+| A window's session | `apps/game/mod.rs` | on/off, the engine's thread, what the native window asks of it (`Shell`); on the phone's own screen, resting and coming back with the app in front (`follow`) |
 | The editor | `apps/game/editor.rs`, `src/features/game/*`, `capabilities/game-controls.json` | the window over the game, its commands, the still |
+| What the editor asks | `apps/game/page.rs` | the answers, from the game's window: the game, the still, storing, export and import |
+| The editor as a program of its own | `apps/game/apart.rs` | for the window of the phone's own screen, whose program has no webview; the line between the two |
 | The debug hook | `apps/game/hook.rs` (debug builds) | events from a file into the same pipeline |
-| A window's still | `apps/link.rs` (`still`, `tap`) | the stream's last configuration; the next key frame on request |
+| A window's still | `apps/link.rs` (`ask_still`, `tap`) | the stream's last configuration; the next key frame on request |
 | The native windows | `apps/mac/mod.rs`, `apps/win/mod.rs` | keys and mouse handed to the session, the pointer captured, two menu items |
 | The desktop | `scrcpy.rs` | `--gamepad=uhid` and one environment variable |
 | The phone as a controller | `PhoneGamepad`, `GamepadView`, `GamepadLink`, `GamepadNotice`, `GamepadActivity` (launcher), `AppController.java`, `apps/controller.rs` | the phone's own screen as one more controller, its notification while game mode is on |
@@ -708,6 +711,10 @@ are the app's own commands. Import reads no file larger than 64 KB, and the
 names a file carries are shown at most 60 characters long, control
 characters taken out.
 
+Over the phone's own screen it is the same page in a program of its own, which
+asks the window's program for all of this (`Desk`, `Counter`): doc/phone-screen.md,
+"Game controls".
+
 ## Layouts
 
 `<config>/game-controls/<package>.json`, one file per game, written beside
@@ -718,9 +725,8 @@ A control's place is an **anchor and an offset**: one of nine points of the
 picture, and an offset in units of the picture's **shorter side**. A game's
 buttons sit a fixed distance from a corner and scale with the screen's
 height, so a file follows them from a 16:9 window to a 21:9 one; plain
-fractions of width and height would not. The phone's own screen never enters
-into it — the game runs on the window's display — so a file is the same for
-any window size and any phone.
+fractions of width and height would not. So a file is the same for any window
+size and any phone, and for the game on the phone's own screen.
 
 ```json
 {
@@ -833,6 +839,8 @@ older dex ignores both, so a new computer with an old server is merely
 without them; the dex is pushed with every server start anyway.
 
 ## Verified, and not yet
+
+In the window of the phone's own screen: doc/phone-screen.md, "Tested" and "Not done".
 
 **The probes, before anything was built.** The planner's on the S25 Ultra
 (Android 17, One UI 9), 2026-11-11; the same probe again on the Galaxy S24

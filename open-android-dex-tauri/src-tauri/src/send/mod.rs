@@ -171,6 +171,12 @@ pub fn start(app: &AppHandle) {
     let _ = std::thread::Builder::new().name("send-keeper".into()).spawn(move || keep(app));
 }
 
+/// Whether files are on their way from a phone. A window closed to the icon by
+/// the clock waits for them (quit.rs): nobody closed those.
+pub(crate) fn busy() -> bool {
+    inbox::on_the_way() || keep::saving()
+}
+
 /// This app is exiting: the keeper stops, every link closes, and whatever is
 /// on its way here is cut short, its part and its reservation removed.
 pub fn stop() {

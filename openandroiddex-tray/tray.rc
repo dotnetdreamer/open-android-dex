@@ -1,0 +1,31 @@
+// What Windows shows of this program: its icons, its version, and what it can do.
+// 1 is the app's own icon. 2 is a phone's folder in Explorer: the registration
+// of the folder names it by its number (src/win/shell.rs). 3 is the one by the clock.
+#include <winver.h>
+
+1 ICON "../open-android-dex-tauri/src-tauri/icons/icon.ico"
+2 ICON "icons/phone.ico"
+3 ICON "icons/tray.ico"
+
+1 24 "tray.manifest"
+
+1 VERSIONINFO
+FILEVERSION OADX_VERSION
+PRODUCTVERSION OADX_VERSION
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "FileDescription", "Open Android DeX"
+      VALUE "ProductName", "Open Android DeX"
+      VALUE "OriginalFilename", "openandroiddex-tray.exe"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0409, 1200
+  END
+END

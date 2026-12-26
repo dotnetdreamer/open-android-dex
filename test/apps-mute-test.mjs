@@ -68,7 +68,7 @@ process.on("exit", () => fs.rmSync(tmp, { recursive: true, force: true }));
 console.log("the rules, on this JVM");
 {
   const out = path.join(tmp, "rules");
-  const javac = spawnSync(bin("javac"), ["-nowarn", "-d", out, path.join(WMD_SRC, "AppMute.java"), path.join(here, "apps-mute", "MuteRules.java")], {
+  const javac = spawnSync(bin("javac"), ["-nowarn", "-d", out, path.join(WMD_SRC, "AppMute.java"), path.join(WMD_SRC, "AppServers.java"), path.join(here, "apps-mute", "MuteRules.java")], {
     encoding: "utf8",
   });
   if (javac.status !== 0) {
@@ -116,6 +116,7 @@ const MUTANTS = [
   ["a change made with no turn to be had", [["close(file);\n                return without;", "close(file);\n                return body.get();"]]],
   ["a mute not read back taken as done", [["if (called && Boolean.TRUE.equals(now)) {", "if (called && !Boolean.FALSE.equals(now)) {"]]],
   ["a state not read before muting taken as sound on", [['if (was == null) return "the phone will not say whether its media is muted";', "if (was == null) was = Boolean.FALSE;"]]],
+  ["the mute of a server in use taken for one left behind", [["if (phone.inUse(was)) {", "if (false) {"]]],
   ["a failed mute's mark dropped without reading the phone", [['if (own && !holding) settle("a mute that was not confirmed");', "if (own && !holding) dropMark();"]]],
 ];
 
@@ -133,7 +134,7 @@ if (serialArg === "--mutants") {
     const dir = fs.mkdtempSync(path.join(tmp, "mutant-"));
     fs.writeFileSync(path.join(dir, "AppMute.java"), code);
     const out = path.join(dir, "out");
-    const c = spawnSync(bin("javac"), ["-nowarn", "-d", out, path.join(dir, "AppMute.java"), path.join(here, "apps-mute", "MuteRules.java")], { encoding: "utf8" });
+    const c = spawnSync(bin("javac"), ["-nowarn", "-d", out, path.join(dir, "AppMute.java"), path.join(WMD_SRC, "AppServers.java"), path.join(here, "apps-mute", "MuteRules.java")], { encoding: "utf8" });
     if (c.status !== 0) {
       check(`${name}: it compiles, put back`, false, (c.stderr || "").split(/\r?\n/)[0]);
       continue;
@@ -321,7 +322,17 @@ class Server {
     const { v: display } = await w.until("display");
     if (display?.t !== "display") throw new Error("no window: " + JSON.stringify(display));
     await w.until("video");
+    w.alive();
     return w;
+  }
+  /** Whether it takes its computers for gone, which it says to the other servers by a second name of its own. */
+  async silent(ms) {
+    const until = Date.now() + ms;
+    while (Date.now() < until) {
+      if (adb("shell", "cat /proc/net/unix").includes(`@${this.name}-silent`)) return true;
+      await sleep(500);
+    }
+    return false;
   }
   stop() {
     try {
@@ -397,7 +408,13 @@ class Wire {
     const m = await this.read();
     return m && m.kind === 0x01 ? JSON.parse(m.data.toString()) : m;
   }
+  /** The computer's sign of life, a word every other second as its program says it; without it the phone takes the computer for gone. */
+  alive(on = true) {
+    clearInterval(this.pinging);
+    if (on) this.pinging = setInterval(() => this.ended || this.json({ t: "ping", n: -1 }), 2000);
+  }
   close() {
+    this.alive(false);
     this.socket.destroy();
   }
 }
@@ -470,8 +487,21 @@ try {
     `${((Date.now() - t0) / 1000).toFixed(1)} s; ${a.line(PLAYS_AGAIN, sinceHold) || "the phone said nothing of its media playing"}`,
   );
 
-  // A second server, as a computer starting again makes one while the first still waits.
+  // A second server beside the first, as the program that shows the phone's own
+  // screen has one: the first has its computer, and its Mute stays.
   r = await a.mute(true);
+  const beside = new Server();
+  servers.push(beside);
+  await beside.ready();
+  check("a server started beside one in use leaves its mute", beside.said(`muted for server ${a.name}`) && stream().muted && mark() === a.name, `mark ${mark()}`);
+  beside.stop();
+  await beside.exited;
+  check("and so does its end", stream().muted && mark() === a.name, `mark ${mark()}`);
+
+  // And one as a computer starting again makes it, while the first still waits for the one that has gone.
+  wa.close();
+  a.control.close();
+  await sleep(500);
   const b = new Server();
   servers.push(b);
   await b.ready();
@@ -479,12 +509,25 @@ try {
   const wb = await b.window();
   r = await b.mute(true);
   check("and mutes it as its own", r.answer?.ok === true && stream().muted && mark() === b.name, `mark ${mark()}`);
-  const sinceClose = a.mark();
-  wa.json({ t: "close", app: "phone" });
-  const lifted = await a.waitFor("another server's to unmute now", 10000, sinceClose);
-  check("the earlier server's last window closing leaves the later one's mute alone", lifted && stream().muted && mark() === b.name, `mark ${mark()}`);
+  const sinceStop = a.mark();
+  a.stop();
+  const lifted = await a.waitFor("another server's to unmute now", 10000, sinceStop);
+  check("the earlier server's end leaves the later one's mute alone", lifted && stream().muted && mark() === b.name, `mark ${mark()}`);
   r = await b.mute(false);
   check("the later one unmutes it", r.answer?.ok === true && !stream().muted && mark() === null);
+
+  // Its computer falls asleep: the connection is there, with nobody on it.
+  await b.mute(true);
+  wb.alive(false);
+  const asleep = await b.silent(15000);
+  const c = new Server();
+  servers.push(c);
+  await c.ready();
+  check("one whose computer says nothing any more keeps no mute from the next one", asleep && c.said(`left muted by server ${b.name}`) && !stream().muted && mark() === null, `mark ${mark()}`);
+  c.stop();
+  await c.exited;
+  wb.alive();
+  await sleep(2500); // it is heard again
 
   // Its last window closing lifts the Mute, and the phone says so. (A server
   // killed while muted is the rules' to check: killed, its window's app would

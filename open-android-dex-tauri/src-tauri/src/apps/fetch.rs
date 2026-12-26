@@ -21,7 +21,7 @@ use std::time::{Duration, Instant, SystemTime};
 use serde_json::{json, Value};
 
 use super::link::Route;
-use super::{adbsock, wire};
+use super::{adbsock, underway, wire};
 
 /// How long the phone may go quiet in the middle of a file: a big one read
 /// from a slow provider, over Wi‑Fi.
@@ -107,11 +107,12 @@ impl Taking {
         let slots = offer.items.iter().map(|i| if i.file { None } else { Some(Err(NOT_A_FILE.to_string())) }).collect();
         let taking = Arc::new(Taking { files: Mutex::new(slots), landed: Condvar::new() });
         let (offer, kind, t) = (offer.clone(), kind.to_string(), taking.clone());
-        let _ = std::thread::Builder::new().name("apps-take".into()).spawn(move || t.run(route, offer, &kind, note));
+        let way = underway::begin();
+        let _ = std::thread::Builder::new().name("apps-take".into()).spawn(move || t.run(route, offer, &kind, note, &way));
         taking
     }
 
-    fn run(&self, route: Route, offer: Offer, kind: &str, note: Option<Note>) {
+    fn run(&self, route: Route, offer: Offer, kind: &str, note: Option<Note>, way: &underway::Underway) {
         let dir = match folder(kind, offer.id) {
             Ok(d) => d,
             Err(e) => {
@@ -127,7 +128,10 @@ impl Taking {
         let mut noted = false;
         for (n, (i, item)) in offer.files().enumerate() {
             let mut shown = -1i64;
+            // Its app may have to make it or fetch it first.
+            way.waits(READ_TIMEOUT);
             let got = get(&route, offer.id, i, &dir, |bytes, size| {
+                way.moved();
                 let pct = match size {
                     Some(0) | None => -1,
                     Some(s) => (bytes.min(s) * 100 / s) as i64,
@@ -141,7 +145,9 @@ impl Taking {
                 }
             });
             if let Err(e) = &got {
-                log::warn!("apps [{}] taking {} from the phone: {e}", route.serial, item.name);
+                // Never by its name: the log is not for a person's files.
+                let why = super::drops::nameless(e, &[&item.name]);
+                log::warn!("apps [{}] taking a file from the phone, {} of {total}: {why}", route.serial, n + 1);
             }
             self.land(i, got);
         }
@@ -405,6 +411,13 @@ pub(crate) fn into(dir: &Path, from: &Path) -> std::io::Result<PathBuf> {
 
 /// The files of `taking` moved into Downloads: the note that says where they went, or why not.
 pub fn into_downloads(taking: &Taking, offer: &Offer) -> String {
+    let way = underway::begin();
+    let said = moved_there(taking, offer);
+    way.went(&said);
+    said
+}
+
+fn moved_there(taking: &Taking, offer: &Offer) -> String {
     let Some(downloads) = downloads() else {
         return format!("There is no Downloads folder on {} to put it in", this_computer());
     };

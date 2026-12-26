@@ -29,7 +29,7 @@
 // an app that does not, Chrome's picture, was carried out by hand (2026-10-31).
 
 import { spawn, spawnSync } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
@@ -41,7 +41,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const sdk = process.env.ANDROID_HOME || path.join(os.homedir(), "Library", "Android", "sdk");
 const ADB = path.join(sdk, "platform-tools", process.platform === "win32" ? "adb.exe" : "adb");
 const DEX = path.join(here, "..", "openandroiddex-wmd", "openandroiddex-wmd.dex");
-const PHONE_DEX = "/data/local/tmp/oadx-apps-drag-test.dex";
+// Not "oadx-apps-…": the program, started for this phone meanwhile, tidies files of that name away (host.rs, bring).
+const PHONE_DEX = "/data/local/tmp/oadx-drag-test.dex";
 const serialArg = process.argv[2];
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -123,32 +124,21 @@ class Server {
   }
 }
 
-/** One connection to the server, framed as Wire.java frames — and, for a `get`, the raw bytes after. */
+/** One connection to the server, framed as Wire.java frames. */
 class Wire {
   constructor(port) {
     this.socket = net.connect(port, "127.0.0.1");
     this.buf = Buffer.alloc(0);
     this.queue = [];
-    this.raw = null;
     this.waiting = null;
     this.ended = false;
     this.socket.on("data", (d) => {
-      if (this.raw) {
-        this.raw.push(d);
-        return;
-      }
       this.buf = Buffer.concat([this.buf, d]);
-      while (this.buf.length >= 5 && !this.raw) {
+      while (this.buf.length >= 5) {
         const n = this.buf.readUInt32BE(1);
         if (this.buf.length < 5 + n) break;
-        const m = { kind: this.buf[0], data: this.buf.subarray(5, 5 + n) };
-        this.queue.push(m);
+        this.queue.push({ kind: this.buf[0], data: this.buf.subarray(5, 5 + n) });
         this.buf = this.buf.subarray(5 + n);
-        if (this.rawAfterFirst) {
-          // Everything after a get's answer is the file.
-          this.raw = [this.buf];
-          this.buf = Buffer.alloc(0);
-        }
       }
       this.wake();
     });
@@ -213,11 +203,15 @@ class Wire {
     }
     return false;
   }
-  /** Everything after the first message, until the phone closes the connection. */
-  async rest(ms = 30000) {
-    const until = Date.now() + ms;
-    while (!this.ended && Date.now() < until) await sleep(50);
-    return Buffer.concat(this.raw ?? []);
+  /** The file after a get's answer, in pieces of its own; an empty one is its end, and null a file that broke off. */
+  async file(ms = 30000) {
+    const until = Date.now() + ms, pieces = [];
+    for (;;) {
+      const m = await this.read(until - Date.now());
+      if (!m || m.kind !== 0x04) return null;
+      if (!m.data.length) return Buffer.concat(pieces);
+      pieces.push(m.data);
+    }
   }
   close() {
     this.socket.destroy();
@@ -332,14 +326,12 @@ if (sdkLevel < 37) {
 
   // The file itself, on a connection of its own.
   const g = server.connect();
-  g.rawAfterFirst = true;
   g.json({ t: "get", id: dragged?.id ?? -1, i: 0 });
   const head = await g.read(5000);
   const answer = head && head.kind === 0x01 ? JSON.parse(head.data.toString()) : null;
   check("get answers with the file's name and size", answer?.ok === true && answer.name === name && answer.size === picture.length, JSON.stringify(answer));
-  const bytes = await g.rest();
-  const sha = (b) => createHash("sha256").update(b).digest("hex");
-  check("…then the file, byte for byte", sha(bytes) === sha(picture), `${bytes.length} of ${picture.length} bytes`);
+  const bytes = await g.file();
+  check("…then the file, byte for byte", bytes?.equals(picture), bytes ? `${bytes.length} of ${picture.length} bytes` : "it broke off");
 
   const gone = server.connect();
   gone.json({ t: "get", id: 9999, i: 0 });

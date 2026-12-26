@@ -6,9 +6,9 @@
 //! offset from it in units of the picture's **shorter side**: a game's buttons
 //! sit a fixed distance from a corner and scale with the screen's height, so
 //! a file follows them from a 16:9 window to a 21:9 one, which plain fractions
-//! of width and height would not. The phone's own screen never enters into
-//! it — the game runs on the window's display — so a file is the same on any
-//! phone and any window size, and can be sent to someone.
+//! of width and height would not. So a file is the same on any phone and in any
+//! window size, also for the game on the phone's own screen, and can be sent to
+//! someone.
 //!
 //! `local` (on, warned) never leaves this computer: export strips it and
 //! import ignores it.

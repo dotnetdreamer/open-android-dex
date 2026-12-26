@@ -6,12 +6,29 @@ authors = ["Idrees Khan"]
 license = "GPL-3.0-or-later"
 repository = "https://github.com/dotnetdreamer/open-android-dex"
 edition = "2021"
+# Of its two programs: what `cargo run` and `tauri dev` start.
+default-run = "open-android-dex-tauri"
 
 [lib]
 name = "open_android_dex_tauri_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[[bin]]
+name = "open-android-dex-tauri"
+path = "src/main.rs"
+
+# A phone's own screen in a window, without the app (src/apps/screen): what the
+# icon by the clock starts. Behind a feature of its own because Tauri bundles
+# every program of the crate that is on, into the folder of the app's: this one
+# goes beside the icon instead, and on a Mac into a bundle of its own
+# (scripts/build-tray.mjs, which builds it).
+[[bin]]
+name = "openandroiddex-screen"
+path = "src/screen.rs"
+required-features = ["screen"]
+
 [features]
+screen = []
 # Test builds only, never a release (CI's `npx tauri build` leaves it out): with
 # it, OADX_SLOW_FIRST_CONNECTION_MS makes the Internet tab's first connection
 # through the phone wait, a minute at most, for hardware runs of a slow start
@@ -76,6 +93,10 @@ socket2 = "0.6"
 # are scrcpy's, which reads controllers itself (scrcpy.rs, --gamepad=uhid).
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 gilrs = { version = "0.11", default-features = false, features = ["wgi"] }
+# The clipboard's text, for the windows (apps/clipboard.rs): what the clipboard
+# plugin above is made of, without the plugin, for the small program that shows
+# a phone's screen has no Tauri (apps/screen.rs).
+arboard = { version = "3.6", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 # The Internet tab's "Every program" (tether/every.rs): the engine that makes
@@ -253,6 +274,8 @@ objc2-core-graphics = { version = "0.3", default-features = false, features = [
     # (apps/mac, pad): a warp, which takes no permission and posts no event.
     "CGRemoteOperation",
     "CGError",
+    # The black behind the picture of a phone's screen (apps/mac/screen.rs).
+    "CGColor",
     # …and game controls' look area holding the pointer still while the mouse
     # moves (apps/mac, CGAssociateMouseAndMouseCursorPosition takes a boolean_t).
     "libc",
@@ -350,9 +373,17 @@ objc2-quartz-core = { version = "0.3", default-features = false, features = [
     "CALayer",
     "CATransaction",
     "objc2-core-foundation",
+    # The black behind the picture of a phone's screen (apps/mac/screen.rs).
+    "objc2-core-graphics",
 ] }
 # The main thread's queue, which AppKit's work for those windows goes through.
 dispatch2 = "0.3"
+# Whether a game controller is plugged in (apps/mac/pads.rs), from macOS's own
+# list. What reads them (gilrs) brings it already.
+objc2-io-kit = { version = "0.3", default-features = false, features = ["std", "libc", "hid", "dispatch2"] }
+# The phone's sound ending with the window of its screen, however that ends
+# (apps/screen/mac.rs): the system's own news of two programs, kqueue's.
+libc = "0.2"
 # The phone's notifications as this Mac's own (src/notifications/macos.rs):
 # the notification center, its categories of buttons and reply box, and the
 # delegate that hears a click. Already in the tree (UIKit's bindings bring

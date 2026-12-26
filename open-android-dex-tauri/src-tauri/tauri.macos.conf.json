@@ -24,7 +24,13 @@
       "minimumSystemVersion": "11.0",
       "infoPlist": "Info.plist",
       "signingIdentity": "-",
-      "hardenedRuntime": false
+      "hardenedRuntime": false,
+      "files": {
+        "PlugIns/OpenAndroidDeXFiles.appex": "./resources/mac/PlugIns/OpenAndroidDeXFiles.appex",
+        "Helpers/OpenAndroidDeXBar.app": "./resources/mac/Helpers/OpenAndroidDeXBar.app",
+        "Helpers/Open Android DeX.app": "./resources/mac/Helpers/Open Android DeX.app",
+        "MacOS/oadx-phones": "./resources/mac/MacOS/oadx-phones"
+      }
     }
   }
 }

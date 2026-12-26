@@ -22,17 +22,25 @@
 //!   window, a picture or file it copied.
 //! - `pin`: an app pinned to the taskbar or the Dock, opened from there again —
 //!   this app started for it if it is not running, wherever this app now is.
+//! - `copied`: what is copied on either side, and said in a window.
 //! - `icons`, `clipboard`, `keys`, `h264`, `wire`, `adbsock`: what those share.
+//! - `around`: what all of those need of the program they run in, which is this
+//!   app or the small one of `screen`.
+//! - `screen`: that one: a phone's own screen in a window, and nothing else.
+//! - `place`: where that window stands.
 //!
 //! A Linux computer has no window of ours yet: an Android app opens in
 //! scrcpy's window there, and the phone's Linux apps are not listed.
 
 /// Also the Internet tab's way to the phone's relay (tether/phone.rs).
 pub(crate) mod adbsock;
+mod around;
 #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
-mod clipboard;
+pub(crate) mod clipboard;
 #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 mod controller;
+#[cfg(any(windows, target_os = "macos"))]
+mod copied;
 #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 mod drops;
 #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
@@ -53,10 +61,16 @@ mod mac;
 mod pad;
 pub(crate) mod pin;
 #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+mod place;
+#[cfg(any(windows, target_os = "macos"))]
+pub(crate) mod screen;
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 mod shape;
 pub(crate) mod shared;
 #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 mod sound;
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+mod underway;
 #[cfg(windows)]
 mod win;
 mod wire;
@@ -73,15 +87,96 @@ pub(crate) use win::app_user_model_id;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicU64;
 #[cfg(any(windows, target_os = "macos"))]
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::ipc::Channel;
-use tauri::Emitter;
+use tauri::{Emitter, Manager};
+
+/// This app, around its windows.
+struct App(tauri::AppHandle);
+
+impl From<&tauri::AppHandle> for around::Program {
+    fn from(app: &tauri::AppHandle) -> around::Program {
+        around::Program::new(App(app.clone()))
+    }
+}
+
+impl around::Around for App {
+    fn bin(&self) -> Result<PathBuf, String> {
+        crate::adb::bin_dir(&self.0)
+    }
+
+    fn start_adb(&self) -> Result<(), String> {
+        crate::adb::run_adb(&self.0, &["start-server"]).map(|_| ())
+    }
+
+    fn settings(&self) -> Option<PathBuf> {
+        self.0.path().app_config_dir().ok()
+    }
+
+    fn sound(&self) -> (bool, bool) {
+        crate::scrcpy::audio_forwarding(&self.0)
+    }
+
+    fn set_sound(&self, serial: &str, forward: bool, duplicate: bool) {
+        crate::scrcpy::set_audio_forwarding(&self.0, serial, forward, duplicate);
+    }
+
+    /// Asked for here, or lifted by the phone itself when its last window
+    /// closed: its companion stops or starts, and the windows' speakers show it.
+    fn muted_changed(&self, serial: &str) {
+        crate::scrcpy::sound_muted_changed(&self.0, serial);
+        #[cfg(any(windows, target_os = "macos"))]
+        show_muted();
+    }
+
+    /// The phone's notifications are asked for on the new connection, now.
+    fn reached_again(&self) {
+        crate::notifications::look_again();
+    }
+
+    fn copied_text(&self, phone: &str, text: &str, fresh: bool) {
+        if fresh {
+            #[cfg(any(windows, target_os = "macos"))]
+            clipboard::set(text);
+            #[cfg(not(any(windows, target_os = "macos")))]
+            from_phone_clipboard(&self.0, phone, text);
+        }
+        #[cfg(any(windows, target_os = "macos"))]
+        copied::text(phone, text);
+    }
+
+    #[cfg_attr(not(any(windows, target_os = "macos")), allow(unused_variables))]
+    fn copied_files(&self, serial: &str, phone: &str, said: &serde_json::Value) {
+        #[cfg(any(windows, target_os = "macos"))]
+        copied::files(serial, phone, said, || {
+            front_of(phone).map(|w| Arc::new(move |text, busy| note(&w, text, busy)) as fetch::Note)
+        });
+    }
+
+    fn said(&self, serial: &str, phone: &str, v: &serde_json::Value) {
+        match v["t"].as_str() {
+            Some("linux") => linux_event(&self.0, serial, v),
+            Some("notifs" | "notif" | "notifDone") => crate::notifications::phone_said(serial, phone, v),
+            Some("pad" | "padOn") => pad::said(serial, phone, v),
+            Some("controller" | "controllerOn") => controller::said(serial, phone, v),
+            _ => {}
+        }
+    }
+
+    fn edit_controls(&self, session: Arc<game::Session>) {
+        game::editor::open(&self.0, session);
+    }
+
+    fn controls_closed(&self, id: u64) {
+        game::editor::closed(&self.0, id);
+    }
+}
 
 /// Whether this computer has a window of ours for a phone app, rather than scrcpy's.
 const NATIVE_WINDOWS: bool = cfg!(any(windows, target_os = "macos"));
@@ -291,6 +386,16 @@ fn via(serial: &str) -> &'static str {
     }
 }
 
+/// What a window says when it goes on over another way to its phone.
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+fn now_over(serial: &str) -> &'static str {
+    if on_cable(serial) {
+        "Now connected by cable"
+    } else {
+        "Now connected over Wi\u{2011}Fi"
+    }
+}
+
 /// One phone, whichever way it is attached: its `ro.serialno`.
 pub(crate) fn phone_id(d: &crate::adb::DeviceInfo) -> String {
     d.hardware_serial.clone().unwrap_or_else(|| d.serial.clone())
@@ -388,7 +493,7 @@ pub fn apps_drop(app: tauri::AppHandle, serial: String, paths: Vec<String>, even
 fn to_download(app: &tauri::AppHandle, serial: &str, paths: Vec<PathBuf>, events: Channel<Note>) -> Result<(), String> {
     let way = way_to(app, serial);
     let server = host::ensure(app, &way.serial, &way.phone)?;
-    drops::send(way.serial, server.socket.clone(), paths, None, String::new(), move |note| {
+    drops::send(way.serial, server.socket.clone(), paths, None, String::new(), None, move |note| {
         let _ = events.send(note);
     });
     Ok(())
@@ -1089,6 +1194,7 @@ fn move_window(app: &tauri::AppHandle, w: &Arc<native::Window>, phone: &str, ser
                 k.asked = false;
                 k.said_waiting = false;
             }
+            server.forget_clipboard();
             // Reached this way: the phone as a whole (the clipboard, the sound) too.
             if !server.alive() {
                 let _ = host::ensure_for_window(app, serial, phone);
@@ -1103,7 +1209,7 @@ fn move_window(app: &tauri::AppHandle, w: &Arc<native::Window>, phone: &str, ser
             if from.serial != serial && !windows().lock().unwrap().values().any(|x| x.serial() == from.serial) {
                 crate::scrcpy::apps_audio(app, &from.serial, false);
             }
-            note(w, Some(format!("Now over {to}")), false);
+            note(w, Some(now_over(serial).into()), false);
             emit_windows(app);
             Ok(())
         }
@@ -1263,6 +1369,19 @@ fn open_window(
         HOOK.call_once(game::hook::start);
     }
     Ok(())
+}
+
+/// This program's stdin, stdout and stderr are its own. Windows hands them on to
+/// whatever is started from here, and some of that runs on: adb's server, a
+/// webview's programs. Whoever reads them to their end would then never see it.
+#[cfg(windows)]
+pub(crate) fn keep_our_pipes() {
+    use std::os::windows::io::AsRawHandle;
+    use ::windows::Win32::Foundation::{SetHandleInformation, HANDLE, HANDLE_FLAGS, HANDLE_FLAG_INHERIT};
+    for pipe in [std::io::stdin().as_raw_handle(), std::io::stdout().as_raw_handle(), std::io::stderr().as_raw_handle()] {
+        // SAFETY: a mark on a handle of our own. One that is not there says no.
+        let _ = unsafe { SetHandleInformation(HANDLE(pipe), HANDLE_FLAG_INHERIT.0, HANDLE_FLAGS(0)) };
+    }
 }
 
 /// Every window's speaker as its phone's Mute stands (sound.rs): crossed out while it is on.
@@ -1527,23 +1646,16 @@ impl link::Host for WindowHost {
         }
     }
 
-    fn clipboard(&self) -> Option<String> {
-        let text = clipboard::get(&self.app)?;
-        let server = host::running(&self.serial())?;
-        let mut last = server.clip_last.lock().unwrap();
-        if *last == text {
-            return None;
-        }
-        *last = text.clone();
-        Some(text)
+    fn clip(&self, why: clipboard::For) -> Result<Option<clipboard::Clip>, String> {
+        copied::for_phone(&self.serial(), why)
     }
 
     fn sound_menu(&self) -> Vec<sound::Item> {
-        sound::menu_for(&self.app, &self.serial())
+        sound::menu_for(&(&self.app).into(), &self.serial())
     }
 
     fn pick_sound(&self, choice: sound::Choice, window: Arc<dyn link::Surface>) {
-        sound::pick(&self.app, &self.serial(), choice, window);
+        sound::pick(&(&self.app).into(), &self.serial(), choice, window);
     }
 
     fn dropped(&self, paths: Vec<PathBuf>, on: Option<drops::On>, window: Arc<dyn link::Surface>) {
@@ -1551,7 +1663,7 @@ impl link::Host for WindowHost {
         // A Linux app's window: its app is X's, which hears no Android drop. To Download.
         let on = on.filter(|_| !self.pkg.starts_with("linux:"));
         let app = self.label.clone();
-        drops::send(route.serial, route.socket, paths, on, app, move |n| window.note(Some(n.text), n.busy));
+        drops::send(route.serial, route.socket, paths, on, app, None, move |n| window.note(Some(n.text), n.busy));
     }
 
     fn touchpad(&self, window: Arc<dyn link::Surface>) {
@@ -1606,55 +1718,9 @@ impl link::Host for WindowHost {
 
     fn copying(&self, window: Arc<dyn link::Surface>) {
         if let Some(phone) = self.phone() {
-            copy_asked(&phone, window);
+            copied::asked(&phone, window);
         }
     }
-}
-
-/// How long More's Copy waits for the phone to copy something before its window says nothing was.
-#[cfg(any(windows, target_os = "macos"))]
-const COPY_WAIT: Duration = Duration::from_millis(1500);
-/// What the phone copies is taken here up to this much, all its files
-/// together: a film copied there is not a clip, and dragging it out takes it.
-#[cfg(any(windows, target_os = "macos"))]
-const CLIP_FILES_MAX: u64 = 512 * 1024 * 1024;
-
-/// More's Copy in a window, waiting for its phone to copy something: by
-/// phone, the window that asked and which asking it was.
-#[cfg(any(windows, target_os = "macos"))]
-fn copy_waiting() -> &'static Mutex<HashMap<String, (u64, Arc<dyn link::Surface>)>> {
-    static W: OnceLock<Mutex<HashMap<String, (u64, Arc<dyn link::Surface>)>>> = OnceLock::new();
-    W.get_or_init(Default::default)
-}
-
-/// More's Copy went to the app as its copy key: the phone's next copy is
-/// this window's to answer, and none within COPY_WAIT says nothing was —
-/// nothing selected, or an app that copies nothing with the key.
-#[cfg(any(windows, target_os = "macos"))]
-fn copy_asked(phone: &str, window: Arc<dyn link::Surface>) {
-    static SEQ: AtomicU64 = AtomicU64::new(0);
-    let n = SEQ.fetch_add(1, Ordering::SeqCst) + 1;
-    copy_waiting().lock().unwrap().insert(phone.to_string(), (n, window));
-    let phone = phone.to_string();
-    std::thread::spawn(move || {
-        std::thread::sleep(COPY_WAIT);
-        let unanswered = {
-            let mut waiting = copy_waiting().lock().unwrap();
-            match waiting.get(&phone) {
-                Some((m, _)) if *m == n => waiting.remove(&phone).map(|(_, w)| w),
-                _ => None,
-            }
-        };
-        if let Some(w) = unanswered {
-            w.note(Some("Nothing was copied. Select something first, or use the app's Share › Copy.".into()), false);
-        }
-    });
-}
-
-/// The phone copied something: the window whose Copy was waiting for it, if one was.
-#[cfg(any(windows, target_os = "macos"))]
-pub(crate) fn copy_answered(phone: &str) -> Option<Arc<dyn link::Surface>> {
-    copy_waiting().lock().unwrap().remove(phone).map(|(_, w)| w)
 }
 
 /// Text the phone sent ("Send to computer", send/inbox.rs), on this computer's
@@ -1666,6 +1732,9 @@ pub(crate) fn from_phone_clipboard(app: &tauri::AppHandle, phone: &str, text: &s
     if let Some(server) = host::of_phone(phone) {
         *server.clip_last.lock().unwrap() = text.to_string();
     }
+    if clipboard::left_alone() {
+        return false;
+    }
     // Whether it is there: "Copied" is said only when it is.
     match app.clipboard().write_text(text.to_string()) {
         Ok(()) => true,
@@ -1674,80 +1743,6 @@ pub(crate) fn from_phone_clipboard(app: &tauri::AppHandle, phone: &str, text: &s
             false
         }
     }
-}
-
-/// The phone copied text, which is this computer's to paste now: the window
-/// whose Copy asked for it says so, with the start of it.
-#[cfg(any(windows, target_os = "macos"))]
-pub(crate) fn copied_text(phone: &str, text: &str) {
-    let Some(w) = copy_answered(phone) else { return };
-    let words: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let shown: String = words.chars().take(32).collect();
-    let more = if words.chars().count() > 32 { "…" } else { "" };
-    w.note(Some(format!("Copied “{shown}{more}”")), false);
-}
-
-/// The phone copied pictures or files (doc/apps-on-pc.md, "The clipboard"):
-/// taken here at once, and put on this computer's clipboard as files — a
-/// paste in Finder or Explorer is the file, and in a document or a message,
-/// for a picture, the picture. Said in the window whose Copy asked for it,
-/// else in the phone's window in front, if one is.
-#[cfg(any(windows, target_os = "macos"))]
-pub(crate) fn clip_files(serial: &str, phone: &str, v: &serde_json::Value) {
-    let Some(offer) = fetch::Offer::parse(v) else { return };
-    let Some(server) = host::of_phone(phone).or_else(|| host::running(serial)) else { return };
-    let route = link::Route { serial: serial.to_string(), socket: server.socket.clone(), direct: false, via: "" };
-    let say: Option<fetch::Note> = match copy_answered(phone) {
-        Some(w) => Some(Arc::new(move |text, busy| w.note(text, busy))),
-        None => front_of(phone).map(|w| Arc::new(move |text, busy| note(&w, text, busy)) as fetch::Note),
-    };
-    let size: u64 = offer.files().filter_map(|(_, i)| i.size).sum();
-    if size > CLIP_FILES_MAX {
-        log::info!("apps [{serial}] the phone copied {size} bytes of files: too much for a clipboard");
-        if let Some(say) = &say {
-            say(Some("That's too big to copy over. Drag it out of the window instead.".into()), false);
-        }
-        return;
-    }
-    let serial = serial.to_string();
-    std::thread::spawn(move || {
-        let taking = fetch::Taking::start(route, &offer, "clip", say.clone());
-        let mut paths = Vec::new();
-        let mut failed = None;
-        for (i, item) in offer.files() {
-            match taking.wait(i, Duration::from_secs(600)) {
-                Ok(p) => paths.push(p),
-                Err(e) => failed = Some(format!("{} couldn't be copied: {e}", fetch::short(&item.name))),
-            }
-        }
-        let said = if paths.is_empty() {
-            failed.unwrap_or_else(|| "Nothing came from your phone".into())
-        } else {
-            match clipboard::set_files(&paths) {
-                Ok(()) => {
-                    log::info!("apps [{serial}] the phone copied {} file(s); on this computer's clipboard now", paths.len());
-                    copied_files(&paths)
-                }
-                Err(e) => {
-                    log::warn!("apps [{serial}] the phone's files could not go on this computer's clipboard: {e}");
-                    format!("They couldn't be put on {}'s clipboard", fetch::this_computer())
-                }
-            }
-        };
-        if let Some(say) = &say {
-            say(Some(said), false);
-        }
-    });
-}
-
-/// What a window says once files the phone copied are this computer's to paste.
-#[cfg(any(windows, target_os = "macos"))]
-fn copied_files(paths: &[PathBuf]) -> String {
-    let what = match paths {
-        [one] => fetch::short(&one.file_name().unwrap_or_default().to_string_lossy()),
-        many => format!("{} files", many.len()),
-    };
-    format!("Copied {what} — paste it anywhere on {}", fetch::this_computer())
 }
 
 /// The window of `phone` in front, or else its first: where what happens to the phone as a whole is said.
@@ -1813,34 +1808,14 @@ fn note_phone(phone: &str, text: Option<String>, busy: bool) {
     }
 }
 
-/// What is copied on this computer, to every phone with a window here, as it
-/// is copied — so the phone's own clipboard history has it, not only the
-/// next paste (doc/apps-on-pc.md, "The clipboard"). Watched from the first
-/// window on, for the rest of the run: with no window open nothing is sent.
-///
-/// Something copied that does not go (a password, an image) still changes
-/// what this computer holds: each phone forgets the text last handed over
-/// either way, so the same text copied on the phone after it is taken again.
+/// What is copied on this computer goes to every phone with a window here (copied.rs).
 #[cfg(any(windows, target_os = "macos"))]
 fn watch_clipboard() {
-    static WATCHING: std::sync::Once = std::sync::Once::new();
-    WATCHING.call_once(|| {
-        clipboard::watch(|text| {
-            let mut serials: Vec<String> = windows().lock().unwrap().values().map(|w| w.serial()).collect();
-            serials.sort();
-            serials.dedup();
-            for serial in serials {
-                let Some(server) = host::running(&serial) else { continue };
-                match &text {
-                    Some(text) => {
-                        if server.give_clipboard(text) {
-                            log::debug!("apps [{serial}] this computer's clipboard went to the phone ({} chars)", text.chars().count());
-                        }
-                    }
-                    None => server.forget_clipboard(),
-                }
-            }
-        });
+    copied::watch(|| {
+        let mut serials: Vec<String> = windows().lock().unwrap().values().map(|w| w.serial()).collect();
+        serials.sort();
+        serials.dedup();
+        serials
     });
 }
 
@@ -2099,8 +2074,8 @@ impl link::Host for ProbeHost {
         }
     }
 
-    fn clipboard(&self) -> Option<String> {
-        None
+    fn clip(&self, _why: clipboard::For) -> Result<Option<clipboard::Clip>, String> {
+        Ok(None)
     }
 
     fn sound_menu(&self) -> Vec<sound::Item> {
@@ -2111,7 +2086,7 @@ impl link::Host for ProbeHost {
 
     fn dropped(&self, paths: Vec<PathBuf>, on: Option<drops::On>, window: Arc<dyn link::Surface>) {
         let app = window.label();
-        drops::send(self.serial.clone(), self.socket.clone(), paths, on, app, move |n| window.note(Some(n.text), n.busy));
+        drops::send(self.serial.clone(), self.socket.clone(), paths, on, app, None, move |n| window.note(Some(n.text), n.busy));
     }
 
     fn touchpad(&self, window: Arc<dyn link::Surface>) {
@@ -2312,5 +2287,7 @@ mod tests {
         assert_eq!(via("emulator-5554"), "USB");
         assert_eq!(via("192.168.1.20:5555"), "Wi\u{2011}Fi");
         assert_eq!(via("adb-R5CT30ABC-vWgJpq._adb-tls-connect._tcp"), "Wi\u{2011}Fi");
+        assert_eq!(now_over("R5CT30ABC"), "Now connected by cable");
+        assert_eq!(now_over("192.168.1.20:5555"), "Now connected over Wi\u{2011}Fi");
     }
 }

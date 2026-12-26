@@ -13,9 +13,11 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 
 /**
- * The computer's mouse and keyboard, put into one app window's display.
+ * The computer's mouse and keyboard, put into one app window's display. (On the
+ * phone's own screen the mouse is a finger: {@link ScreenInput}.)
  *
  * <p>Injected events, as the desktop's own stream injected them
  * (doc/apps-on-pc.md, "Input"): the pointer the person sees is the computer's
@@ -37,7 +39,7 @@ import java.util.Map;
  * <p>Every event is aimed at the window's display by id: an event without one
  * goes to whichever display has focus, which may be the phone's own.
  */
-final class AppInput {
+class AppInput {
 
     /** InputManager.INJECT_INPUT_EVENT_MODE_ASYNC: queue it and return. */
     private static final int INJECT_ASYNC = 0;
@@ -54,8 +56,8 @@ final class AppInput {
 
     private final KeyCharacterMap chars = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD);
     private final int display;
-    /** The phone's clipboard, which lends itself to paste what no key types; null where the shell has none. */
-    private final AppClipboard clipboard;
+    /** The phone's clipboard, which lends itself to paste what no key types; gives null where the shell has none. */
+    private final Supplier<AppClipboard> clipboard;
 
     // the mouse, as Android last heard of it
     private int buttons;
@@ -63,7 +65,7 @@ final class AppInput {
     private int lastX;
     private int lastY;
     /** The press carries a drop in (AppWindow.dropIn): it is the drop's to let go, where the drop goes. */
-    private boolean carrying;
+    boolean carrying;
     /** A hover has been sent and not ended: only then does the pointer leaving say so. */
     private boolean hovering;
 
@@ -103,11 +105,22 @@ final class AppInput {
     /** The modifier keys pressed here for the keys held with them, in the order pressed (see {@link #key}). */
     private final List<Integer> modifiersDown = new ArrayList<>();
     private long refusedSaidAt;
+    /** Told when Android refuses an event for want of the right to it ({@link #whenBarred}); null, nobody is. */
+    private volatile Runnable barred;
 
-    AppInput(int display, AppClipboard clipboard) {
+    AppInput(int display, Supplier<AppClipboard> clipboard) {
         this.display = display;
         this.clipboard = clipboard;
         manager();
+    }
+
+    /**
+     * {@code told} hears of each event Android refuses because the shell may
+     * not make any: some phones (Xiaomi's) keep that from it until a switch of
+     * their developer options is on.
+     */
+    void whenBarred(Runnable told) {
+        barred = told;
     }
 
     private static synchronized Object manager() {
@@ -255,6 +268,11 @@ final class AppInput {
     synchronized void releaseAll() {
         if (!fingers.isEmpty()) touches(new byte[]{0});
         if (buttons != 0 && !carrying) pointer(lastX, lastY, 0, 0);
+        releaseKeys();
+    }
+
+    /** The keys held let go. Under this object's lock. */
+    final void releaseKeys() {
         // A key's let-go takes the modifiers pressed here with it: those are not let go twice.
         for (Integer code : keysDown.keySet().toArray(new Integer[0])) {
             if (keysDown.containsKey(code)) key(false, code, 0, 0);
@@ -326,8 +344,21 @@ final class AppInput {
         if (!fingers.isEmpty()) fingersTo(new java.util.TreeMap<>());
     }
 
-    /** The fingers down made exactly {@code want}: computer's id → x, y. */
-    private void fingersTo(java.util.TreeMap<Integer, int[]> want) {
+    /** Whether any finger is down now, as Android last heard. */
+    final synchronized boolean fingersDown() {
+        return !fingers.isEmpty();
+    }
+
+    /** The fingers down taken back, as if they had never been: what they were on is not clicked. */
+    final synchronized void cancelFingers() {
+        if (fingers.isEmpty()) return;
+        touch(MotionEvent.ACTION_CANCEL, SystemClock.uptimeMillis());
+        fingers.clear();
+        byPointer.clear();
+    }
+
+    /** The fingers down made exactly {@code want}: computer's id → x, y. Under this object's lock. */
+    final void fingersTo(java.util.TreeMap<Integer, int[]> want) {
         long now = SystemClock.uptimeMillis();
         for (Integer id : fingers.keySet().toArray(new Integer[0])) {
             if (want.containsKey(id)) continue;
@@ -486,12 +517,16 @@ final class AppInput {
      * key held with them.
      */
     synchronized void key(boolean down, int code, int repeat, int meta) {
+        // Let go of, and not down: a computer says so again on a new connection, as it
+        // cannot know what the last one still carried. Of Home, that alone is a Home.
+        if (!down && !keysDown.containsKey(code)) return;
         // The person's own paste: it pastes what they copied, never text lent
         // to an earlier paste of characters — and is handled before the next
         // such paste can lend the clipboard again.
         boolean paste = code == KeyEvent.KEYCODE_PASTE
                 || (code == KeyEvent.KEYCODE_V && (meta & KeyEvent.META_CTRL_ON) != 0);
-        if (paste && down && clipboard != null) clipboard.giveBackNow();
+        AppClipboard lent = paste && down ? clipboard.get() : null;
+        if (lent != null) lent.giveBackNow();
         if (KeyEvent.isModifierKey(code)) {
             // A modifier key itself: one of ours let go by releaseAll, or one a
             // computer sent as a key (none does), which goes as it came.
@@ -623,6 +658,7 @@ final class AppInput {
 
     /** Characters no key types, pasted: the phone's clipboard lends itself to one paste (AppClipboard.lend). */
     private void paste(String text) {
+        AppClipboard clipboard = this.clipboard.get();
         if (clipboard == null) {
             AppServer.log("no clipboard here: " + text.codePointCount(0, text.length())
                     + " typed characters no key types were dropped");
@@ -659,6 +695,8 @@ final class AppInput {
                 refusedSaidAt = now;
                 AppServer.log("input refused on display " + display + " (" + err.getMessage() + ")");
             }
+            Runnable told = barred;
+            if (told != null && String.valueOf(err.getMessage()).contains("INJECT_EVENTS")) told.run();
             return false;
         }
     }

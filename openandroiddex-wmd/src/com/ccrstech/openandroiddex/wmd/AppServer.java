@@ -24,6 +24,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -85,6 +86,9 @@ public final class AppServer {
     /** In a window being used, how often the phone is asked whether it sleeps ({@link #awakeForUse}). */
     private static final long ASK_AWAKE_MS = 1000;
 
+    /** PowerManager.GO_TO_SLEEP_REASON_POWER_BUTTON. */
+    private static final int SLEPT_BY_POWER_BUTTON = 4;
+
     // DisplayManager.VIRTUAL_DISPLAY_FLAG_*, the hidden ones by value
     private static final int FLAG_PUBLIC = DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC;
     private static final int FLAG_PRESENTATION = DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION;
@@ -117,21 +121,31 @@ public final class AppServer {
     private static volatile boolean shellHeld = true;
 
     private final String socketName;
+    /** What has this server's second name while none of its computers says anything ({@link AppServers#SILENT}); null while one is heard. */
+    private LocalSocket silence;
     /** The computer's game controllers, as the phone's own (doc/game-mode.md). */
     private final AppGamepads gamepads;
     private LocalServerSocket server;
     private DisplayManager displays;
     private volatile AppCatalog catalog;
-    private final AppClipboard clipboard;
+    private volatile AppClipboard clipboard;
     /** What the clipboard, and with it the process's Context, took to make. */
-    private final long clipboardMs;
+    private volatile long clipboardMs;
     /** The phone's sound outputs, for the windows' menus; null where the shell may not ask. */
-    private final AppAudio audio;
+    private volatile AppAudio audio;
+    /** Open once all a connection may ask for is there ({@link #furnish}). */
+    private final CountDownLatch whole = new CountDownLatch(1);
     private final List<AppWindow> windows = new CopyOnWriteArrayList<>();
     /** Every window from its first message until it has ended, app handed back: what stopping waits for. */
     private final List<AppWindow> running = new CopyOnWriteArrayList<>();
     /** Files on their way from the computer: stopping ends them too, and waits for their ".part" to go. */
     private final List<AppDrop> drops = new CopyOnWriteArrayList<>();
+    /** When the last bytes of one of them came: what a window's computer says may wait behind them. */
+    volatile long fileAt;
+    /** The drops on an app under way: their files are on the phone already. */
+    private final List<AppDropIn> dropsIn = new CopyOnWriteArrayList<>();
+    /** How long the server's end waits for those to be where they go: as long as the computer waits for its answer. */
+    private static final long LANDING_MS = 200_000;
     /**
      * The keys of windows that ended while their computer was away — their app
      * opened on the phone, or the computer late — so a computer that comes back
@@ -201,7 +215,7 @@ public final class AppServer {
     public static void main(String[] args) {
         try {
             if (args.length < 1) {
-                System.out.println("usage: AppServer socket-name [--no-warm-up]");
+                System.out.println("usage: AppServer socket-name [--no-warm-up | --screen]");
                 System.exit(2);
             }
             // Started for a window that is already waiting (a pinned taskbar
@@ -209,7 +223,9 @@ public final class AppServer {
             // side by side would only slow it. Started for the phone's
             // notifications alone, it would sit beside a desktop that may be
             // starting: the Apps page asks for it when it is looked at ("warm").
-            boolean warm = !(args.length > 1 && "--no-warm-up".equals(args[1]));
+            boolean warm = args.length == 1;
+            // Started for a window of the phone's own screen: its encoder is made beside everything else.
+            if (args.length > 1 && "--screen".equals(args[1])) AppVideo.ahead();
             // MediaCodec and the framework's managers make Handlers, which need a looper.
             Looper.prepareMainLooper();
             AppServer s = new AppServer(args[0]);
@@ -219,6 +235,9 @@ public final class AppServer {
             s.watchStdin();
             s.watchLease();
             say("apps ready on @" + args[0] + " (Android " + Build.VERSION.RELEASE + ", API " + Build.VERSION.SDK_INT + ")");
+            // A phone has two fast cores or so, and the encoder a window waits for is still being made on one.
+            AppVideo.madeAhead();
+            s.furnish();
             log("ready " + sinceStart() + " ms after the process started; the clipboard and its Context took "
                     + s.clipboardMs + " ms");
             if (warm) s.warmUp();
@@ -252,6 +271,19 @@ public final class AppServer {
     private AppServer(String socketName) throws IOException {
         this.socketName = socketName;
         this.gamepads = new AppGamepads(socketName);
+        server = new LocalServerSocket(socketName);
+        Thread accept = new Thread(this::acceptLoop, "apps-accept");
+        accept.setDaemon(true);
+        accept.start();
+    }
+
+    /**
+     * What takes a while to make. The socket is there before it, for a window
+     * of the phone's own screen: that needs none of this, and the 100 ms it
+     * takes are a tenth of what the person waits for the picture. Everything
+     * else that connects waits for it.
+     */
+    private void furnish() {
         long t0 = SystemClock.uptimeMillis();
         clipboard = AppClipboard.open();
         clipboardMs = SystemClock.uptimeMillis() - t0;
@@ -284,10 +316,19 @@ public final class AppServer {
         }
         audio = AppAudio.open(this::audioChanged, socketName);
         AppDrop.sweep();
-        server = new LocalServerSocket(socketName);
-        Thread accept = new Thread(this::acceptLoop, "apps-accept");
-        accept.setDaemon(true);
-        accept.start();
+        drags.recover();
+        // Left dark by a server that adbd took with it: lit by whichever of ours comes next, not
+        // only by one that has a window of the phone's screen.
+        if (phoneAwake()) ScreenDark.recover();
+        whole.countDown();
+    }
+
+    private void whole() {
+        try {
+            whole.await();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     /**
@@ -317,7 +358,7 @@ public final class AppServer {
                 // A phone-sized window: what most first windows are.
                 AppVideo v = AppVideo.open("warm", 400, 864);
                 try {
-                    v.start(1_000_000, 30, () -> 0, new com.ccrstech.openandroiddex.launcher.LinuxStreamEncoder.Output() {
+                    v.start(1_000_000, 30, AppVideo.Link.CABLE, () -> 0, new com.ccrstech.openandroiddex.launcher.LinuxStreamEncoder.Output() {
                         @Override
                         public void packet(byte[] data, int len, long ptsUs, int flags) {
                         }
@@ -341,13 +382,15 @@ public final class AppServer {
         t.start();
     }
 
-    /** This computer's text, for the phone's next paste. */
-    void setClipboard(String text) {
-        if (clipboard != null) clipboard.set(text);
+    /** This computer's text ({@code clip}), for the phone's next paste. */
+    void setClipboard(JSONObject clip) {
+        AppClipboard c = clipboard();
+        if (c != null) c.set(clip.optString("text"), clip.optBoolean("private"));
     }
 
     /** The phone's clipboard, which the windows' typing borrows; null where the shell has none. */
     AppClipboard clipboard() {
+        whole();
         return clipboard;
     }
 
@@ -489,6 +532,11 @@ public final class AppServer {
         return displays;
     }
 
+    /** Android's own object for display {@code id}; null if there is none. */
+    Display display(int id) {
+        return createDisplayManager().getDisplay(id);
+    }
+
     /**
      * A display for one app window, drawing into {@code sink}: trusted where
      * the shell may make one (input focus, the keyboard), its own power group
@@ -561,7 +609,7 @@ public final class AppServer {
     }
 
     /** The phone's own screen is on; taken to be, where Android will not say. */
-    private static boolean phoneAwake() {
+    static boolean phoneAwake() {
         try {
             Object power = power();
             if (power == null) return true;
@@ -570,6 +618,23 @@ public final class AppServer {
                     ? Refl.callSig(power, "isDisplayInteractive", new Class<?>[]{int.class}, Display.DEFAULT_DISPLAY)
                     : Refl.call(power, "isInteractive");
             return !Boolean.FALSE.equals(on);
+        } catch (Refl.WmError e) {
+            return true;
+        }
+    }
+
+    /**
+     * The phone, which sleeps, was put to sleep by its power button, not by its
+     * cover or of itself; taken to be, where Android will not say. Nor does it
+     * while another display is awake, an app window's: the reason it knows is
+     * then the last time's that everything slept.
+     */
+    static boolean sleptByButton() {
+        try {
+            Object power = power();
+            if (power == null || !Refl.hasMethod(power.getClass(), "getLastSleepReason")
+                    || Boolean.TRUE.equals(Refl.call(power, "isInteractive"))) return true;
+            return Integer.valueOf(SLEPT_BY_POWER_BUTTON).equals(Refl.call(power, "getLastSleepReason"));
         } catch (Refl.WmError e) {
             return true;
         }
@@ -715,6 +780,7 @@ public final class AppServer {
             closeQuietly(s);
             return;
         }
+        if (!hello.optBoolean("screen")) whole();
         switch (hello.optString("t")) {
             case "control":
                 control(s, wire);
@@ -726,7 +792,8 @@ public final class AppServer {
                 windowAsked = true;
                 int serial = serials.incrementAndGet();
                 Thread.currentThread().setName("app-window-" + serial);
-                AppWindow w = new AppWindow(this, s, wire, hello, serial);
+                AppWindow w = hello.optBoolean("screen") ? new AppScreen(this, s, wire, hello, serial)
+                        : new AppOwnDisplay(this, s, wire, hello, serial);
                 running.add(w);
                 try {
                     w.run();
@@ -744,7 +811,7 @@ public final class AppServer {
                 break;
             case "put": {
                 Thread.currentThread().setName("apps-put");
-                AppDrop d = new AppDrop(s, wire, hello);
+                AppDrop d = new AppDrop(s, wire, hello, () -> fileAt = SystemClock.uptimeMillis());
                 drops.add(d);
                 try {
                     d.run();
@@ -753,11 +820,18 @@ public final class AppServer {
                 }
                 break;
             }
-            case "dropIn":
+            case "dropIn": {
                 // The files of a drop on a window's app, staged: dropped on the app.
                 Thread.currentThread().setName("apps-drop-in");
-                new AppDropIn(this, s, wire, hello).run();
+                AppDropIn d = new AppDropIn(this, s, wire, hello);
+                dropsIn.add(d);
+                try {
+                    d.run();
+                } finally {
+                    dropsIn.remove(d);
+                }
                 break;
+            }
             case "send":
                 send.serve(s, wire, hello);
                 break;
@@ -793,7 +867,7 @@ public final class AppServer {
      * The window the phone's own controller plays in (AppController): the one in
      * front on the computer — or, while the computer's front is something of its
      * own, the one that was last — or the only window open; null for none.
-     * Never a Linux app's window.
+     * Never a Linux app's window, nor the phone's own screen.
      */
     AppWindow controllerTarget() {
         AppWindow w = front;
@@ -810,7 +884,7 @@ public final class AppServer {
     }
 
     private boolean playable(AppWindow w) {
-        return w != null && !w.closing && !w.linux() && w.displayId >= 0 && running.contains(w);
+        return w != null && !w.closing && w.playable() && w.displayId >= 0 && running.contains(w);
     }
 
     /** The window with {@code key}, or null. */
@@ -905,7 +979,7 @@ public final class AppServer {
                         break;
                     }
                     case "clip":
-                        if (clipboard != null) clipboard.set(j.optString("text"));
+                        setClipboard(j);
                         break;
                     case "clipNow": {
                         String text = clipboard != null ? clipboard.read() : null;
@@ -1280,7 +1354,7 @@ public final class AppServer {
         t.start();
     }
 
-    /** Tell each window's display it is in use every few seconds, for as long as it exists. */
+    /** Tell each window's display it is in use every few seconds, for as long as the window wants it awake. */
     private void keepAwake() {
         Object power = power();
         if (power == null) {
@@ -1299,12 +1373,17 @@ public final class AppServer {
                     long now = SystemClock.uptimeMillis();
                     if (perDisplay) {
                         for (AppWindow w : windows) {
+                            if (!w.keepsAwake()) continue;
                             Refl.callSig(power, "userActivity",
                                     new Class<?>[]{int.class, long.class, int.class, int.class}, w.displayId(), now, 0, 0);
                         }
-                    } else if (!windows.isEmpty()) {
-                        Refl.callSig(power, "userActivity",
-                                new Class<?>[]{long.class, int.class, int.class}, now, 0, 0);
+                    } else {
+                        for (AppWindow w : windows) {
+                            if (!w.keepsAwake()) continue;
+                            Refl.callSig(power, "userActivity",
+                                    new Class<?>[]{long.class, int.class, int.class}, now, 0, 0);
+                            break; // once is for all of them: it is the phone that is told
+                        }
                     }
                 } catch (Throwable e) {
                     if (!said) {
@@ -1356,7 +1435,14 @@ public final class AppServer {
             long lostAt = 0;
             while (!stopping) {
                 boolean held = shellHeld || control != null;
-                for (AppWindow w : running) held |= w.held();
+                boolean heard = false;
+                boolean windows = false;
+                for (AppWindow w : running) {
+                    if (!w.held()) continue;
+                    held = windows = true;
+                    heard |= !w.silent();
+                }
+                silent(windows && !heard);
                 long now = SystemClock.uptimeMillis();
                 if (held) {
                     lostAt = 0;
@@ -1371,6 +1457,19 @@ public final class AppServer {
         }, "apps-lease");
         t.setDaemon(true);
         t.start();
+    }
+
+    /** Its computers have all gone silent, or one of them is heard again: for the other servers to know ({@link AppServers#inUse}). */
+    private void silent(boolean now) {
+        if (now == (silence != null)) return;
+        LocalSocket named = now ? new LocalSocket() : silence;
+        silence = now ? named : null;
+        try {
+            if (now) named.bind(new LocalSocketAddress(socketName + AppServers.SILENT));
+            else named.close();
+        } catch (IOException e) {
+            log("the other servers do not hear that this one's computers " + (now ? "are silent" : "are there again") + " (" + e.getMessage() + ")");
+        }
     }
 
     private void shutdown(String why) {
@@ -1404,7 +1503,7 @@ public final class AppServer {
         // Each window's own thread lets its display go as its socket closes and
         // hands its app back behind the phone's screen: ending first would leave
         // the apps where Android puts a dead display's tasks — on top.
-        long until = SystemClock.uptimeMillis() + AppWindow.STOP_MS + 3000;
+        long until = SystemClock.uptimeMillis() + AppOwnDisplay.STOP_MS + 3000;
         while ((!running.isEmpty() || !drops.isEmpty()) && SystemClock.uptimeMillis() < until) {
             SystemClock.sleep(20);
         }
@@ -1413,6 +1512,14 @@ public final class AppServer {
         gamepads.stop();
         // The phone's media plays again, if the windows' Mute still had it silent.
         if (audio != null) audio.lift("the server is stopping");
+        // What a drop on an app brought is on the phone already, on its way from the launcher to
+        // Download maybe: that needs no computer, and a film is not cut short because one has gone.
+        until = SystemClock.uptimeMillis() + LANDING_MS;
+        while (!dropsIn.isEmpty() && SystemClock.uptimeMillis() < until) SystemClock.sleep(50);
+        // Not without end. Its ".part" is deleted on its own thread, too.
+        for (AppDropIn d : dropsIn) d.stop();
+        until = SystemClock.uptimeMillis() + 3000;
+        while (!dropsIn.isEmpty() && SystemClock.uptimeMillis() < until) SystemClock.sleep(50);
         System.out.flush();
         System.exit(0);
     }

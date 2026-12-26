@@ -10,20 +10,100 @@
 //! pasted into a window, which is a person handing it over.
 //!
 //! What the phone copies comes here too when it is a picture or a file
-//! (mod.rs, `clip_files`): as files, which Finder and Explorer paste, and a
+//! (copied.rs): as files, which Finder and Explorer paste, and a
 //! picture as the picture as well, on a Mac, for a paste into a document.
 //! Nothing goes the other way but text.
 
-use tauri_plugin_clipboard_manager::ClipboardExt;
+/// `OADX_TEST_NO_CLIPBOARD=1`: a test beside a person at work. What is in this
+/// computer's clipboard is theirs, and nothing here reads it or puts anything in.
+pub fn left_alone() -> bool {
+    static SET: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SET.get_or_init(|| {
+        let set = std::env::var("OADX_TEST_NO_CLIPBOARD").is_ok_and(|v| v == "1");
+        if set {
+            log::info!("a test: this computer's clipboard is left alone");
+        }
+        set
+    })
+}
 
-pub fn set(app: &tauri::AppHandle, text: &str) {
-    if let Err(e) = app.clipboard().write_text(text.to_string()) {
-        log::debug!("apps: cannot set this computer's clipboard: {e}");
+/// Text a phone copied, this computer's to paste now. By the crate the app's
+/// clipboard plugin is made of: the small program (screen.rs) has no plugins.
+#[cfg(any(windows, target_os = "macos"))]
+pub fn set(text: &str) -> bool {
+    if left_alone() {
+        return false;
+    }
+    match arboard::Clipboard::new().and_then(|mut c| c.set_text(text)) {
+        Ok(()) => true,
+        Err(e) => {
+            log::warn!("apps: cannot set this computer's clipboard: {e}");
+            false
+        }
     }
 }
 
-pub fn get(app: &tauri::AppHandle) -> Option<String> {
-    app.clipboard().read_text().ok().filter(|t| !t.is_empty())
+/// This computer's text, on its way to a phone.
+pub struct Clip {
+    pub text: String,
+    /// Marked by the program it was copied in as not for other devices or
+    /// histories, as password managers mark theirs.
+    pub private: bool,
+}
+
+/// What a phone is given this computer's text for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum For {
+    /// It was copied just now, or one of the phone's windows came to the front: nobody asked for it there.
+    Front,
+    /// A paste in one of the phone's windows, which is a person handing it over: whatever it is.
+    Paste,
+}
+
+/// More text than this does not go by itself: a whole document is not a clip. A paste still takes it.
+const MAX_BY_ITSELF: usize = 256 * 1024;
+/// More than this no phone takes at all: Android hands a clipboard over in one
+/// call, of a megabyte at the most, and a letter may be two bytes of it.
+const MAX_PASTED: usize = 500_000;
+
+impl Clip {
+    pub fn may_go(&self, to: For) -> bool {
+        match to {
+            For::Front => !self.private && self.text.len() <= MAX_BY_ITSELF,
+            For::Paste => self.text.len() <= MAX_PASTED,
+        }
+    }
+}
+
+/// The text there now, if it is text.
+#[cfg(windows)]
+pub fn get() -> Option<Clip> {
+    if left_alone() {
+        return None;
+    }
+    unsafe { read(None) }
+}
+
+#[cfg(target_os = "macos")]
+pub fn get() -> Option<Clip> {
+    use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
+
+    if left_alone() {
+        return None;
+    }
+    objc2::rc::autoreleasepool(|_| {
+        let board = NSPasteboard::generalPasteboard();
+        let text = board.stringForType(unsafe { NSPasteboardTypeString })?.to_string();
+        // What 1Password and its kind mark concealed or passing
+        // (nspasteboard.org): not for other devices, nor histories.
+        let private = board.types().is_some_and(|types| {
+            types.iter().any(|t| {
+                let t = t.to_string();
+                t == "org.nspasteboard.ConcealedType" || t == "org.nspasteboard.TransientType"
+            })
+        });
+        (!text.is_empty()).then_some(Clip { text, private })
+    })
 }
 
 /// The files on this computer's clipboard — what Explorer's Copy puts there,
@@ -39,6 +119,9 @@ pub fn files() -> Vec<std::path::PathBuf> {
     const CF_HDROP: u32 = 15;
 
     let mut paths = Vec::new();
+    if left_alone() {
+        return paths;
+    }
     unsafe {
         // One at a time: whoever just wrote it may hold it a moment longer.
         let mut open = false;
@@ -76,6 +159,9 @@ pub fn files() -> Vec<std::path::PathBuf> {
     use objc2_app_kit::{NSPasteboard, NSPasteboardTypeFileURL};
     use objc2_foundation::NSURL;
 
+    if left_alone() {
+        return Vec::new();
+    }
     objc2::rc::autoreleasepool(|_| {
         let Some(items) = NSPasteboard::generalPasteboard().pasteboardItems() else { return Vec::new() };
         items
@@ -95,14 +181,9 @@ pub fn files() -> Vec<std::path::PathBuf> {
     Vec::new()
 }
 
-/// More text than this is not sent as it is copied: the phone takes its
-/// clipboard in one binder call, and a whole document is not a clip. A paste
-/// into a window still takes it.
-pub const MAX_WATCHED: usize = 256 * 1024;
-
 /// Watch this computer's clipboard for the rest of the run: `changed` hears
-/// each change as it happens — the text copied, or None for what is not to
-/// be handed over (marked private, too long, or not text at all).
+/// each change as it happens — the text copied, or None for what does not go
+/// by itself ([`For::Front`]: marked private, too long, or not text at all).
 #[cfg(windows)]
 pub fn watch(changed: impl Fn(Option<String>) + Send + 'static) {
     use windows::core::w;
@@ -114,6 +195,9 @@ pub fn watch(changed: impl Fn(Option<String>) + Send + 'static) {
         WNDCLASSW,
     };
 
+    if left_alone() {
+        return;
+    }
     let _ = std::thread::Builder::new().name("apps-clipboard".into()).spawn(move || unsafe {
         CHANGED.with(|c| *c.borrow_mut() = Some(Box::new(changed)));
         let instance = GetModuleHandleW(None).unwrap_or_default();
@@ -164,10 +248,18 @@ unsafe extern "system" fn watcher(
     wp: windows::Win32::Foundation::WPARAM,
     lp: windows::Win32::Foundation::LPARAM,
 ) -> windows::Win32::Foundation::LRESULT {
-    use windows::Win32::UI::WindowsAndMessaging::{DefWindowProcW, WM_CLIPBOARDUPDATE};
+    use windows::Win32::UI::WindowsAndMessaging::{DefWindowProcW, PeekMessageW, MSG, PM_REMOVE, WM_CLIPBOARDUPDATE};
     unsafe {
         if msg == WM_CLIPBOARDUPDATE {
-            let text = read(hwnd);
+            // Whoever copies is not done yet: .NET's programs and Office first say
+            // what they have, which is this message, and then write it. Read at
+            // once, the clipboard is ours just as they need it, and they fail
+            // ("Requested Clipboard operation did not succeed", after a second).
+            // A paste into the phone does not wait for this: it reads by itself.
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            let mut again = MSG::default();
+            while PeekMessageW(&mut again, Some(hwnd), WM_CLIPBOARDUPDATE, WM_CLIPBOARDUPDATE, PM_REMOVE).as_bool() {}
+            let text = read(Some(hwnd)).filter(|c| c.may_go(For::Front)).map(|c| c.text);
             CHANGED.with(|c| {
                 if let Some(f) = c.borrow().as_ref() {
                     f(text);
@@ -179,15 +271,15 @@ unsafe extern "system" fn watcher(
     }
 }
 
-/// The clipboard's text, unless it is marked private, too long, or not text.
+/// The clipboard's text and whether it is marked private, both of one moment.
 #[cfg(windows)]
-unsafe fn read(owner: windows::Win32::Foundation::HWND) -> Option<String> {
+unsafe fn read(owner: Option<windows::Win32::Foundation::HWND>) -> Option<Clip> {
     use windows::Win32::System::DataExchange::{CloseClipboard, OpenClipboard};
     unsafe {
         // One at a time: whoever just wrote it may hold it a moment longer.
         let mut open = false;
         for _ in 0..10 {
-            if OpenClipboard(Some(owner)).is_ok() {
+            if OpenClipboard(owner).is_ok() {
                 open = true;
                 break;
             }
@@ -196,9 +288,9 @@ unsafe fn read(owner: windows::Win32::Foundation::HWND) -> Option<String> {
         if !open {
             return None;
         }
-        let text = if private() { None } else { text() };
+        let clip = text().filter(|t| !t.is_empty()).map(|text| Clip { text, private: private() });
         let _ = CloseClipboard();
-        text.filter(|t| !t.is_empty() && t.len() <= MAX_WATCHED)
+        clip
     }
 }
 
@@ -274,6 +366,9 @@ pub fn set_files(paths: &[std::path::PathBuf]) -> Result<(), String> {
     use objc2_app_kit::{NSPasteboard, NSPasteboardItem, NSPasteboardTypeFileURL, NSPasteboardWriting};
     use objc2_foundation::{NSArray, NSData, NSString, NSURL};
 
+    if left_alone() {
+        return Err("the clipboard is left alone in this test".into());
+    }
     objc2::rc::autoreleasepool(|_| {
         let board = NSPasteboard::generalPasteboard();
         let mut items: Vec<Retained<ProtocolObject<dyn NSPasteboardWriting>>> = Vec::new();
@@ -323,6 +418,9 @@ fn picture_type(p: &std::path::Path) -> Option<&'static str> {
 #[cfg(windows)]
 pub fn set_files(paths: &[std::path::PathBuf]) -> Result<(), String> {
     use windows::Win32::System::Ole::{OleFlushClipboard, OleInitialize, OleSetClipboard, OleUninitialize};
+    if left_alone() {
+        return Err("the clipboard is left alone in this test".into());
+    }
     let paths = paths.to_vec();
     // OLE's own thread: the clipboard's calls want an apartment of their own.
     std::thread::spawn(move || unsafe {
@@ -412,39 +510,23 @@ pub(super) unsafe fn shell_data_object(
 /// asked twice a second instead, which costs nothing it would notice.
 #[cfg(target_os = "macos")]
 pub fn watch(changed: impl Fn(Option<String>) + Send + 'static) {
-    use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
+    use objc2_app_kit::NSPasteboard;
 
+    if left_alone() {
+        return;
+    }
     let _ = std::thread::Builder::new().name("apps-clipboard".into()).spawn(move || {
         let mut seen = objc2::rc::autoreleasepool(|_| NSPasteboard::generalPasteboard().changeCount());
         loop {
             std::thread::sleep(std::time::Duration::from_millis(500));
-            // Some(the change), whose text is None when it is not to be handed over.
-            let change = objc2::rc::autoreleasepool(|_| {
-                let board = NSPasteboard::generalPasteboard();
-                let now = board.changeCount();
-                if now == seen {
-                    return None;
-                }
-                seen = now;
-                // Files the phone copied, put there by this app: nothing to hand back.
-                if now == OWN_CHANGE.load(std::sync::atomic::Ordering::SeqCst) {
-                    return None;
-                }
-                // What 1Password and its kind mark concealed or passing
-                // (nspasteboard.org): not for other devices, nor histories.
-                let private = board.types().is_some_and(|types| {
-                    types.iter().any(|t| {
-                        let t = t.to_string();
-                        t == "org.nspasteboard.ConcealedType" || t == "org.nspasteboard.TransientType"
-                    })
-                });
-                if private {
-                    return Some(None);
-                }
-                Some(board.stringForType(unsafe { NSPasteboardTypeString }).map(|s| s.to_string()))
-            });
-            if let Some(text) = change {
-                changed(text.filter(|t| !t.is_empty() && t.len() <= MAX_WATCHED));
+            let now = objc2::rc::autoreleasepool(|_| NSPasteboard::generalPasteboard().changeCount());
+            if now == seen {
+                continue;
+            }
+            seen = now;
+            // Files the phone copied, put there by this app: nothing to hand back.
+            if now != OWN_CHANGE.load(std::sync::atomic::Ordering::SeqCst) {
+                changed(get().filter(|c| c.may_go(For::Front)).map(|c| c.text));
             }
         }
     });
@@ -453,3 +535,17 @@ pub fn watch(changed: impl Fn(Option<String>) + Send + 'static) {
 /// A Linux computer's app windows are scrcpy's, which carries the clipboard itself.
 #[cfg(not(any(windows, target_os = "macos")))]
 pub fn watch(_changed: impl Fn(Option<String>) + Send + 'static) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_password_goes_only_with_a_paste_and_a_book_not_at_all() {
+        let clip = |len: usize, private| Clip { text: "a".repeat(len), private };
+        assert!(clip(10, false).may_go(For::Front) && clip(10, false).may_go(For::Paste));
+        assert!(!clip(10, true).may_go(For::Front) && clip(10, true).may_go(For::Paste), "marked private");
+        assert!(!clip(300_000, false).may_go(For::Front) && clip(300_000, false).may_go(For::Paste), "a document");
+        assert!(!clip(500_001, false).may_go(For::Paste), "more than a phone takes");
+    }
+}

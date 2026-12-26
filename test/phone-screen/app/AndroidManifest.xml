@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A throwaway app for test/phone-screen-test.mjs, installed and uninstalled by
+     it: a picture that is dragged with a finger, as a gallery's is on many
+     phones. Its file is private: only the drag's grant lets anyone else read it.
+     Asked to ("hide"), it hides the other apps' overlays, as Android's own Files
+     app does. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.ccrstech.openandroiddex.dragtest"
+    android:versionCode="1"
+    android:versionName="1">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
+    <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
+    <application android:label="oadx drag test">
+        <provider
+            android:name=".Files"
+            android:authorities="com.ccrstech.openandroiddex.dragtest.files"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+        <activity
+            android:name=".Drag"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:configChanges="orientation|screenSize|screenLayout"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+    </application>
+</manifest>

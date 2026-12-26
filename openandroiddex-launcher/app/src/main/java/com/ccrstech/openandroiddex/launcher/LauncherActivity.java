@@ -3018,7 +3018,8 @@ public class LauncherActivity extends Activity implements WidgetLaunch.Desktop {
 
     /**
      * The desktop's own tiles: Settings, Linux, Docker where the ABI can run
-     * it, and the Web viewer.
+     * it, the Web viewer, and beside a computer File transfer and the phone's
+     * own screen.
      *
      * These are the in-desktop tools, and they exist as tiles precisely because
      * nothing else will list them: loadApps skips our own package, so an app
@@ -3028,11 +3029,12 @@ public class LauncherActivity extends Activity implements WidgetLaunch.Desktop {
      * shows them the same way — the DeX drawer puts them in a labelled row
      * above the app list, the Windows 11 Start menu pins them into its grid.
      *
-     * Two of the tiles are conditional, and for the same kind of reason: an
+     * Some of the tiles are conditional, and for the same kind of reason: an
      * offer that cannot be honoured is worse than no offer. Docker is absent
-     * where the APK ships no QEMU for the ABI, and File transfer is absent on
-     * the phone's own screen, where the computer whose drives fill its left
-     * pane does not exist.
+     * where the APK ships no QEMU for the ABI, and File transfer and Phone
+     * screen are absent on the phone's own screen, where the computer whose
+     * drives fill the one's left pane and whose screen has the other's window
+     * does not exist.
      *
      * Docker sits beside Linux rather than inside it, because it is not a guest
      * of the Ubuntu container and could never be one: it is a whole virtual
@@ -3081,6 +3083,9 @@ public class LauncherActivity extends Activity implements WidgetLaunch.Desktop {
         if (!onPhone()) {
             tiles.add(glyphTile("📁", getString(R.string.ft_label),
                     v -> launchFileTransfer(), this::showFileTransferMenu));
+            // The computer opens this one too: a window over there, not here.
+            tiles.add(glyphTile("📱", getString(R.string.lx_phone_screen),
+                    v -> showPhoneScreen(), null));
         }
         return tiles;
     }
@@ -3093,20 +3098,23 @@ public class LauncherActivity extends Activity implements WidgetLaunch.Desktop {
      *
      * Right-click (forwarded by scrcpy) and long-press both reach the tile's
      * menu — the one place you can do what a broken container will not let you
-     * do from inside it: throw it away.
+     * do from inside it: throw it away. Null for a tile that has nothing to
+     * say beyond its click, as Settings has none.
      */
     private LinearLayout glyphTile(String glyph, String label,
                                    View.OnClickListener onClick, Consumer<View> onMenu) {
         LinearLayout tile = newIconTile(iconDp());
         tile.setOnClickListener(onClick);
-        tile.setOnContextClickListener(v -> {
-            onMenu.accept(v);
-            return true;
-        });
-        tile.setOnLongClickListener(v -> {
-            onMenu.accept(v);
-            return true;
-        });
+        if (onMenu != null) {
+            tile.setOnContextClickListener(v -> {
+                onMenu.accept(v);
+                return true;
+            });
+            tile.setOnLongClickListener(v -> {
+                onMenu.accept(v);
+                return true;
+            });
+        }
 
         TextView icon = new TextView(this);
         icon.setText(glyph);
@@ -3140,24 +3148,14 @@ public class LauncherActivity extends Activity implements WidgetLaunch.Desktop {
                     ViewGroup.LayoutParams.WRAP_CONTENT));
         }
 
-        if (compact) {
-            // Four system tiles still overrun a phone's width once "Desktop
-            // icons" is set to large, and the ones that would be clipped are
-            // Docker and the Web viewer. Scrolling costs nothing here and
-            // clipping costs a tile.
-            //
-            // Still four in this branch, not five: File transfer is gated on
-            // !onPhone(), and compact() is only ever true on a display narrow
-            // enough that it is either the phone's own screen or a desktop
-            // driven at phone width. The fifth tile can appear here — a narrow
-            // desktop — which is exactly why this stays a scroller.
-            HorizontalScrollView rowScroll = new HorizontalScrollView(this);
-            rowScroll.setHorizontalScrollBarEnabled(false);
-            rowScroll.addView(row);
-            wrap.addView(rowScroll);
-        } else {
-            wrap.addView(row);
-        }
+        // A scroller at every width. Four tiles overrun a phone's own screen
+        // once "Desktop icons" is set to large, and the six beside a computer a
+        // desktop in a narrow window; the ones that would be clipped are the
+        // last. Scrolling costs nothing here and clipping costs a tile.
+        HorizontalScrollView rowScroll = new HorizontalScrollView(this);
+        rowScroll.setHorizontalScrollBarEnabled(false);
+        rowScroll.addView(row);
+        wrap.addView(rowScroll);
 
         View divider = new View(this);
         divider.setBackgroundColor(theme.divider);
@@ -3797,6 +3795,29 @@ public class LauncherActivity extends Activity implements WidgetLaunch.Desktop {
             Toast.makeText(this, getString(R.string.ft_cannot_open),
                     Toast.LENGTH_SHORT).show();
         }
+    }
+
+    /**
+     * The phone's own screen, in a window of its own on the computer beside
+     * this desktop.
+     *
+     * The computer's to open, so it is asked the way it is asked for everything
+     * else it does for this desktop. One window: with it open already, that one
+     * comes to the front.
+     */
+    private void showPhoneScreen() {
+        hideDrawer();
+        dismissPopups();
+        if (!pcAlive()) {
+            Toast.makeText(this, getString(R.string.ft_host_unreachable),
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        RequestProvider.enqueue("screen", "open");
+        // The window takes a second or two, and nothing on this desktop shows
+        // that it is on its way.
+        Toast.makeText(this, getString(R.string.lw_opening, getString(R.string.lx_phone_screen)),
+                Toast.LENGTH_SHORT).show();
     }
 
     /**

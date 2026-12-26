@@ -18,8 +18,9 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "apk": "node scripts/build-launcher-apk.mjs",
+    "tray": "node scripts/build-tray.mjs",
     "preview": "vite preview",
-    "tauri": "tauri"
+    "tauri": "node scripts/tauri.mjs"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.3",

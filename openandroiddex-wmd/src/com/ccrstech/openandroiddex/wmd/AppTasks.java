@@ -32,6 +32,13 @@ final class AppTasks {
 
     /** WindowConfiguration.WINDOWING_MODE_FULLSCREEN: the app fills its window's display. */
     private static final int FULLSCREEN = 1;
+    /** WINDOWING_MODE_PINNED: a video that goes on in a small picture over the rest. */
+    static final int PINNED = 2;
+    /** WINDOWING_MODE_FREEFORM: an app in a window of its own (Samsung's pop-up view). */
+    private static final int FREEFORM = 5;
+    /** WindowConfiguration.ACTIVITY_TYPE_HOME and _RECENTS: the phone's launcher, and its recent apps. */
+    private static final int HOME = 2;
+    private static final int RECENTS = 3;
 
     private AppTasks() {
     }
@@ -42,6 +49,9 @@ final class AppTasks {
         String pkg = "";
         String activity = "";
         boolean visible;
+        /** WindowConfiguration's windowing mode and activity type; 0 when unknown. */
+        int mode;
+        int type;
         /** ActivityInfo.screenOrientation of the top activity; -1 when unknown. */
         int orientation = -1;
         /** The task's own colour (TaskDescription), 0 when it has none. */
@@ -202,6 +212,13 @@ final class AppTasks {
             if (id == null) id = fieldOr(info, "stackId", -1);
             t.id = (Integer) id;
             t.visible = Boolean.TRUE.equals(fieldOr(info, Build.VERSION.SDK_INT >= 31 ? "isVisible" : "visible", false));
+            try {
+                Object window = Refl.field(Refl.field(info, "configuration"), "windowConfiguration");
+                t.mode = (Integer) Refl.call(window, "getWindowingMode");
+                t.type = (Integer) Refl.call(window, "getActivityType");
+            } catch (Refl.WmError ignored) {
+                // taken for an app that fills the display
+            }
             ComponentName top = (ComponentName) fieldOr(info, "topActivity", null);
             if (top == null) top = (ComponentName) fieldOr(info, "baseActivity", null);
             if (top != null) {
@@ -221,6 +238,19 @@ final class AppTasks {
             out.add(t);
         }
         return out;
+    }
+
+    /**
+     * The task with the app in front on {@code displayId}: the topmost one that
+     * shows and fills it. A small picture over the rest and an app in a window
+     * of its own are passed over. Null at home, and among the recent apps.
+     */
+    static Task front(int displayId) {
+        for (Task t : onDisplay(displayId)) {
+            if (!t.visible || t.mode == PINNED || t.mode == FREEFORM) continue;
+            return t.type == HOME || t.type == RECENTS ? null : t;
+        }
+        return null;
     }
 
     private static Object fieldOr(Object target, String name, Object fallback) {

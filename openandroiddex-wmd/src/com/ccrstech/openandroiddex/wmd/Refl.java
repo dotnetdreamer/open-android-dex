@@ -2,8 +2,8 @@ package com.ccrstech.openandroiddex.wmd;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
-import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Reflection helpers.
@@ -16,12 +16,13 @@ import java.util.Map;
  * outside the hidden-API blocklist.
  *
  * Lookups are cached because the drag path calls a handful of them per frame and
- * {@code getMethod} walks the class hierarchy on every call.
+ * {@code getMethod} walks the class hierarchy on every call. From many threads:
+ * each of the app server's windows has several.
  */
 final class Refl {
 
-    private static final Map<String, Method> METHODS = new HashMap<>();
-    private static final Map<String, Field> FIELDS = new HashMap<>();
+    private static final Map<String, Method> METHODS = new ConcurrentHashMap<>();
+    private static final Map<String, Field> FIELDS = new ConcurrentHashMap<>();
 
     private Refl() {
     }

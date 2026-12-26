@@ -18,6 +18,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
 TAURI="$REPO/open-android-dex-tauri/src-tauri"
 PROFILE="$TAURI/embedded.provisionprofile"
+FILES_PROFILE="$TAURI/embedded.files.provisionprofile" # of Finder's side, if there is one (README.md)
 WORK="${OADX_APPSTORE_WORK:-$HOME/Library/Caches/open-android-dex-appstore}"
 RELEASES=https://github.com/dotnetdreamer/open-android-dex/releases/download
 APPLE_ID=6847154992 # the app's number in the App Store
@@ -29,6 +30,9 @@ conf() { plutil -extract "$2" raw -o - "$TAURI/$1"; }
 [ "$(uname)" = Darwin ] || die "this needs a Mac. Apple's tools run nowhere else."
 NAME="$(conf tauri.conf.json productName)"
 BUNDLE_ID="$(conf tauri.conf.json identifier)"
+# Finder's side has another name here than in the edition from GitHub (.files). macOS keeps a folder for each such name,
+# and when a program with another signature comes for it, the person is asked. Whoever changed editions would be.
+FILES_ID="$BUNDLE_ID.finder"
 VERSION="$(conf tauri.conf.json version)"
 BUILD="$(conf tauri.appstore.conf.json bundle.macOS.bundleVersion)"
 BUILT="$WORK/target/universal-apple-darwin/release/bundle/macos/$NAME.app"
@@ -87,10 +91,14 @@ build() {
   rm -rf "$WORK/src"
   mkdir -p "$WORK/src"
   (cd "$REPO" && git ls-files -co --exclude-standard -z -- \
-    open-android-dex-tauri openandroiddex-pmos openandroiddex-remote openandroiddex-scrcpy |
+    open-android-dex-tauri openandroiddex-pmos openandroiddex-remote openandroiddex-scrcpy openandroiddex-tray openandroiddex-tun |
     tar -cf - --null -T -) | tar -xf - -C "$WORK/src"
   cp "$PROFILE" "$src/src-tauri/embedded.provisionprofile"
   chmod 644 "$src/src-tauri/embedded.provisionprofile"
+  if [ -f "$FILES_PROFILE" ]; then
+    cp "$FILES_PROFILE" "$src/src-tauri/embedded.files.provisionprofile"
+    chmod 644 "$src/src-tauri/embedded.files.provisionprofile"
+  fi
   mkdir -p "$bin"
   cp -a "$arm/." "$bin/"
   lipo -create "$arm/scrcpy" "$x86/scrcpy" -output "$bin/scrcpy"
@@ -102,9 +110,10 @@ build() {
   cd "$src"
   npm ci --no-audit --no-fund
   # Unsigned here: the next step signs. Tauri would try to if it saw any of these.
+  # OADX_BUILD: the parts below carry the app's own number, or Apple's check says that they do not match (90473).
   env -u APPLE_SIGNING_IDENTITY -u APPLE_ID -u APPLE_PASSWORD -u APPLE_TEAM_ID -u APPLE_API_KEY \
     -u APPLE_API_ISSUER -u APPLE_API_KEY_PATH -u APPLE_CERTIFICATE -u APPLE_CERTIFICATE_PASSWORD \
-    SKIP_LAUNCHER_APK=1 SKIP_WMD_DEX=1 SKIP_SCRCPY_SERVER=1 CARGO_TARGET_DIR="$WORK/target" \
+    SKIP_LAUNCHER_APK=1 SKIP_WMD_DEX=1 SKIP_SCRCPY_SERVER=1 OADX_BUILD="$BUILD" OADX_FILES_ID="$FILES_ID" CARGO_TARGET_DIR="$WORK/target" \
     nice npx tauri build --target universal-apple-darwin --config src-tauri/tauri.appstore.conf.json --bundles app
 
   say "signing"
@@ -179,16 +188,44 @@ sign() {
   # App Review rejects a program that names this private function (adb-unwind/).
   if grep -rlaF _dyld_find_unwind_sections "$APP"; then die "a private function is named in the files above."; fi
 
+  # What the app carries for the menu bar, for a phone's screen and for a phone in Finder (openandroiddex-tray/mac). Finder's
+  # side is started by macOS and has a sandbox of its own; the others are started by the app or its icon and share the app's.
+  local files="$APP/Contents/PlugIns/OpenAndroidDeXFiles.appex" fent="$WORK/entitlements.files.plist"
+  cp "$REPO/openandroiddex-tray/mac/files/Files.entitlements" "$fent"
+  # The store wants a folder shared with the app to be named (90360). Only the older kind of this extension keeps files in
+  # one, so nothing is ever put there. A name that begins with the team's needs no profile. The app needs the same right
+  # (below): macOS looks the folder up when a phone is put into Finder.
+  plutil -insert NSExtension.NSExtensionFileProviderDocumentGroup -string "$team.$BUNDLE_ID" "$files/Contents/Info.plist"
+  plutil -insert 'com\.apple\.security\.application-groups' -json "[\"$team.$BUNDLE_ID\"]" "$fent"
+  if [ -f "$FILES_PROFILE" ]; then
+    cp -X "$FILES_PROFILE" "$files/Contents/embedded.provisionprofile"
+    plutil -insert 'com\.apple\.application-identifier' -string "$team.$FILES_ID" "$fent"
+    plutil -insert 'com\.apple\.developer\.team-identifier' -string "$team" "$fent"
+  fi
+  codesign --force --options runtime --timestamp --entitlements "$fent" --sign "$cert" "$files"
+  codesign --force --options runtime --timestamp --entitlements "$TAURI/Entitlements.helper.plist" --sign "$cert" \
+    --identifier "$BUNDLE_ID.phones" "$APP/Contents/MacOS/oadx-phones"
+  codesign --force --options runtime --timestamp --entitlements "$TAURI/Entitlements.helper.plist" --sign "$cert" \
+    "$APP/Contents/Helpers/OpenAndroidDeXBar.app" "$APP/Contents/Helpers/Open Android DeX.app"
+
   # The two keys that tie the app to the profile come from the profile.
   cp "$TAURI/Entitlements.appstore.plist" "$ent"
   plutil -insert 'com\.apple\.application-identifier' -string "$team.$BUNDLE_ID" "$ent"
   plutil -insert 'com\.apple\.developer\.team-identifier' -string "$team" "$ent"
+  plutil -insert 'com\.apple\.security\.application-groups' -json "[\"$team.$BUNDLE_ID\"]" "$ent"
   codesign --force --timestamp --sign "$cert" "$bin/libadbunwind.dylib"
   for h in adb scrcpy; do
     codesign --force --options runtime --timestamp --entitlements "$TAURI/Entitlements.helper.plist" --sign "$cert" "$bin/$h"
   done
   codesign --force --options runtime --timestamp --entitlements "$ent" --sign "$cert" "$APP"
   codesign --verify --deep --strict --verbose=2 "$APP"
+  # A program the app starts takes the app's sandbox over with these two keys. With one more of them macOS ends it as it starts.
+  local two="$WORK/entitlements.two.plist"
+  plutil -convert xml1 -o "$two" "$TAURI/Entitlements.helper.plist"
+  for h in "$bin/adb" "$bin/scrcpy" "$APP/Contents/MacOS/oadx-phones" "$APP/Contents/Helpers/"*.app; do
+    codesign -d --entitlements - --xml "$h" 2>/dev/null | plutil -convert xml1 -o - - | cmp -s - "$two" ||
+      die "$(basename "$h") does not have the app's sandbox, or more than that."
+  done
   productbuild --sign "$inst" --component "$APP" /Applications "$PKG"
   pkgutil --check-signature "$PKG"
   if pkgutil --payload-files "$PKG" | grep '/\._'; then die "the package holds ._ files, the ones above."; fi
@@ -204,19 +241,30 @@ try_here() {
   # In a folder named after the package: a test build's app never replaces this one.
   local from="${PKG##*/}"
   local dir="$WORK/test/${from%.pkg}"
-  local t="$dir/$NAME.app" ent="$dir/entitlements.plist"
-  local bin="$t/Contents/Resources/resources/bin"
+  local t="$dir/$NAME.app" ent="$dir/entitlements.plist" fent="$dir/entitlements.files.plist"
+  local bin="$t/Contents/Resources/resources/bin" files="$dir/$NAME.app/Contents/PlugIns/OpenAndroidDeXFiles.appex"
   rm -rf "$dir"
   mkdir -p "$dir"
   pkgutil --expand-full "$PKG" "$dir/package"
   mv "$dir/package/"*.pkg"/Payload/$NAME.app" "$t"
   rm -rf "$dir/package"
-  # The two keys that tie the app to the store's profile can't be signed here.
+  # The two keys that tie the app to the store's profile can't be signed here. The folder shared with Finder's side goes
+  # with them: this signature doesn't show whose app it is, and macOS would ask the person about that folder.
   codesign -d --entitlements - --xml "$t" > "$ent"
   plutil -remove 'com\.apple\.application-identifier' "$ent"
   plutil -remove 'com\.apple\.developer\.team-identifier' "$ent"
+  plutil -remove 'com\.apple\.security\.application-groups' "$ent"
+  codesign -d --entitlements - --xml "$files" > "$fent"
+  plutil -remove 'com\.apple\.security\.application-groups' "$fent"
+  plutil -remove NSExtension.NSExtensionFileProviderDocumentGroup "$files/Contents/Info.plist"
+  # Finder's side has them only if it has a profile of its own.
+  plutil -remove 'com\.apple\.application-identifier' "$fent" &>/dev/null || true
+  plutil -remove 'com\.apple\.developer\.team-identifier' "$fent" &>/dev/null || true
   codesign --force --sign - "$bin/libadbunwind.dylib"
   codesign --force --sign - --preserve-metadata=entitlements "$bin/adb" "$bin/scrcpy"
+  codesign --force --sign - --preserve-metadata=entitlements,identifier "$t/Contents/MacOS/oadx-phones" \
+    "$t/Contents/Helpers/OpenAndroidDeXBar.app" "$t/Contents/Helpers/Open Android DeX.app"
+  codesign --force --sign - --entitlements "$fent" "$files"
   codesign --force --sign - --entitlements "$ent" "$t"
   codesign --verify --deep --strict "$t"
   echo "This is the app in $from, made $(made)."

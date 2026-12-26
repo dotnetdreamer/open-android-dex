@@ -18,6 +18,7 @@ openandroiddex-remote/target/
 # tracked, so the test in a container (openandroiddex-tun/test) builds the
 # same versions every time.
 openandroiddex-tun/target/
+openandroiddex-tray/target/
 
 # test/send-test.mjs builds a throwaway sharing app from test/send/ (aapt2,
 # javac, d8, apksigner) and removes it when it is done; a run cut short leaves it.

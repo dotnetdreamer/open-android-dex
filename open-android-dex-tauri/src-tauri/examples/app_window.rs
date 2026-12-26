@@ -6,6 +6,12 @@
 //! Starts the phone's app server itself (pushing the dex from resources/bin),
 //! as the app's own host.rs does, and opens one window on it. Logs to stderr.
 //! A developer's tool only: nothing ships it.
+//!
+//! The phone's own screen has a program of its own that can be started by hand
+//! the same way (from src-tauri):
+//!
+//!   cargo run --features screen --bin openandroiddex-screen -- --alone \
+//!     --serial <serial> --name <name> --bin resources/bin
 
 #[cfg(windows)]
 fn main() {

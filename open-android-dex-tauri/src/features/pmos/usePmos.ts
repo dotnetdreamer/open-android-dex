@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { info as logInfo, warn as logWarn } from "@tauri-apps/plugin-log";
 import type { PmosPhone, PmosSessionEvent } from "../../lib/types";
+import { comeBack, tuckAway } from "../close/tray";
 
 /**
  * A postmarketOS phone on the Desktop tab (pmos.rs): which one is on the
@@ -95,12 +95,8 @@ export function usePmos(androidBusy: boolean): Pmos {
       if (!live) return;
       // As DeX does: the phone's desktop window is the star while it is up,
       // and this one comes back to say why when it goes.
-      const main = getCurrentWindow();
-      if (e.state === "running") setTimeout(() => main.minimize().catch(() => {}), 1400);
-      else if (e.state === "ended" || e.state === "failed") {
-        main.unminimize().catch(() => {});
-        main.setFocus().catch(() => {});
-      }
+      if (e.state === "running") setTimeout(tuckAway, 1400);
+      else if (e.state === "ended" || e.state === "failed") comeBack();
     };
     // A session that outlived this page (the main window reloaded).
     invoke<PmosSessionEvent | null>("pmos_session")

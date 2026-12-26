@@ -243,6 +243,7 @@ export function MenuItem({
   danger,
   hint,
   checked,
+  toggles,
 }: {
   icon?: IconName;
   children: ReactNode;
@@ -252,11 +253,13 @@ export function MenuItem({
   hint?: string;
   /** One choice of several: whether it is the one chosen, ticked at the end. */
   checked?: boolean;
+  /** With `checked`: not one of several, but on or off by itself. */
+  toggles?: boolean;
 }) {
   return (
     <button
       type="button"
-      role={checked === undefined ? "menuitem" : "menuitemradio"}
+      role={checked === undefined ? "menuitem" : toggles ? "menuitemcheckbox" : "menuitemradio"}
       aria-checked={checked}
       className={`menu-item ${danger ? "danger" : ""}`}
       onClick={onSelect}
@@ -517,7 +520,7 @@ export interface ToastMessage {
   id: number;
   text: string;
   tone: Tone;
-  /** A second, quieter line: a path, a detail. */
+  /** What comes under it, quieter: a path, or a sentence on what to do. Up to three lines are shown. */
   detail?: string;
 }
 
@@ -565,7 +568,7 @@ export function Toast({ toast, onDismiss }: { toast: ToastMessage | null; onDism
         <Icon name={icon} size={16} className={color} />
         <div className="min-w-0 flex-1">
           <p className="text-[var(--ink-1)]">{toast.text}</p>
-          {toast.detail && <p className="mt-0.5 truncate text-[11.5px] text-[var(--ink-3)]">{toast.detail}</p>}
+          {toast.detail && <p className="mt-0.5 line-clamp-3 text-[11.5px] [overflow-wrap:anywhere] text-[var(--ink-3)]">{toast.detail}</p>}
         </div>
         <button type="button" className="btn btn-quiet btn-sm btn-icon -my-1" onClick={onDismiss} aria-label="Dismiss">
           <Icon name="x" size={14} />

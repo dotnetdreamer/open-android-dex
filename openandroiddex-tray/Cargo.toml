@@ -1,0 +1,96 @@
+# The small program that stays by the clock (Windows) or in the menu bar (macOS)
+# when Open Android DeX is closed, and gives a phone's files to Explorer or
+# Finder. See doc/tray-and-files.md.
+#
+# A crate of its own rather than a part of the app: the app is a webview and
+# takes 150 MB open, and the whole point of this one is that it takes about 2.
+# So: no webview, no async runtime, no image or font library, and nothing in
+# [dependencies] but the systems' own bindings.
+[package]
+name = "openandroiddex-tray"
+version = "0.1.0"
+description = "Open Android DeX by the clock: a phone's files in Explorer and Finder"
+edition = "2021"
+publish = false
+
+# What the Mac's Swift programs link (src/mac.rs, mac/build.sh). Elsewhere it is empty.
+[lib]
+name = "oadx"
+path = "src/lib.rs"
+crate-type = ["staticlib"]
+
+[[bin]]
+name = "openandroiddex-tray"
+path = "src/main.rs"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+# Everything that stays in memory uses these: plain bindings, no code of their own.
+windows-sys = { version = "0.60", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Dwm",
+  "Win32_Graphics_Gdi",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_Storage_CloudFilters",
+  "Win32_Storage_FileSystem",
+  "Win32_Storage_Packaging_Appx",
+  "Win32_System_Com",
+  "Win32_System_CorrelationVector",
+  "Win32_System_DataExchange",
+  "Win32_System_Diagnostics_ToolHelp",
+  "Win32_System_IO",
+  "Win32_System_Ioctl",
+  "Win32_System_JobObjects",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Memory",
+  "Win32_System_Ole",
+  "Win32_System_Registry",
+  "Win32_System_SystemInformation",
+  "Win32_System_Threading",
+  "Win32_UI_Accessibility",
+  "Win32_UI_Controls",
+  "Win32_UI_HiDpi",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+] }
+# Only the short runs use these (register a phone with Explorer, draw a
+# thumbnail, show the copy window): COM and WinRT, with their wrappers.
+windows = { version = "0.62", features = [
+  "Foundation",
+  "Foundation_Collections",
+  "Storage",
+  "Storage_FileProperties",
+  "Storage_Provider",
+  "Storage_Search",
+  "Storage_Streams",
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_Graphics_Imaging",
+  "Win32_System_Com",
+  "Win32_System_Ole",
+  "Win32_System_Registry",
+  "Win32_System_Variant",
+  "Win32_System_WinRT",
+  "Win32_UI_Shell",
+  "Win32_UI_Shell_PropertiesSystem",
+  "Win32_UI_WindowsAndMessaging",
+] }
+windows-core = "0.62"
+
+[target.'cfg(windows)'.build-dependencies]
+# The icons, the version and the manifest (tray.rc).
+embed-resource = "3"
+
+[profile.release]
+# Small before fast: nothing here is a hot loop, the copying is the cable's speed.
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[workspace]

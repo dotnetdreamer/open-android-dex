@@ -1,0 +1,112 @@
+<!doctype html>
+<!-- What the phone shows while a window of its screen is timed (test/phone-screen-speed.mjs).
+     The strip at the top is the number of this picture, written so that a program can read it off the computer's screen:
+     a magenta cell, 16 bits, 4 bits to check them by, a cyan cell. Below it a page of text and pictures that moves
+     evenly, and at the bottom a field that changes its colour the moment it is pressed. What was drawn when, and when
+     each press arrived, is kept here and handed over at the end. -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>speed</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #fff; overscroll-behavior: none; touch-action: none; user-select: none; }
+  #strip { position: absolute; left: 0; top: 0; width: 100%; height: 24px; image-rendering: pixelated; z-index: 3; }
+  #desk { position: absolute; left: 0; right: 0; top: 24px; bottom: 0; overflow: hidden; }
+  #paper { position: absolute; left: 0; right: 0; top: 0; will-change: transform; font: 15px/1.4 sans-serif; color: #111; background: #fff; }
+  #paper p { margin: 0; padding: 8px 12px; }
+  #paper b { font-size: 19px; }
+  #paper canvas { display: block; width: 100%; height: 150px; }
+  #pad { position: absolute; left: 0; right: 0; bottom: 0; height: 30%; z-index: 2; background: #203040; }
+  #pad.on { background: #f0e0a0; }
+</style>
+<div id="desk"><div id="paper"></div></div>
+<div id="pad"></div>
+<canvas id="strip" width="22" height="1"></canvas>
+<script>
+const strip = document.getElementById('strip').getContext('2d'), paper = document.getElementById('paper'), pad = document.getElementById('pad')
+// The same page on every phone and in every run: a chance that is always the same.
+let seed = 7
+const chance = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+const words = 'the phone sends its picture and a person looks at it while the page moves on under the finger every line of small letters has to stay sharp enough to be read or it is no use at all to anybody who works with it'.split(' ')
+const text = n => Array.from({ length: n }, () => words[Math.floor(chance() * words.length)]).join(' ')
+function photo() {
+  const c = document.createElement('canvas'); c.width = 360; c.height = 150
+  const g = c.getContext('2d'), hue = chance() * 360
+  for (let i = 0; i < 260; i++) {
+    g.fillStyle = `hsl(${hue + chance() * 90} ${40 + chance() * 50}% ${20 + chance() * 60}% / ${0.25 + chance() * 0.6})`
+    g.beginPath(); g.ellipse(chance() * 360, chance() * 150, 3 + chance() * 60, 2 + chance() * 30, chance() * 3, 0, 7); g.fill()
+  }
+  return c
+}
+function fill() {
+  for (let i = 0; i < 9; i++) {
+    const p = document.createElement('p'); p.innerHTML = `<b>${text(4)}</b><br>${text(34)}`
+    paper.append(p, photo())
+  }
+}
+fill(); const long = paper.scrollHeight; seed = 7; fill()
+
+let n = 0, moving = false, speed = 900, at = 0, last = 0, frames = [], presses = [], asked = 0, hold = null, held = null, moves = 0
+function number(v) {
+  v &= 0xffff
+  const all = v << 4 | (v ^ v >> 4 ^ v >> 8 ^ v >> 12) & 15
+  strip.fillStyle = '#f0f'; strip.fillRect(0, 0, 1, 1)
+  for (let i = 0; i < 20; i++) { strip.fillStyle = all >> 19 - i & 1 ? '#fff' : '#000'; strip.fillRect(i + 1, 0, 1, 1) }
+  strip.fillStyle = '#0ff'; strip.fillRect(21, 0, 1, 1)
+}
+function place() { paper.style.transform = `translate3d(0,${-(at % long)}px,0)` }
+function draw(t) {
+  asked = 0
+  if (moving && last) at += speed * Math.min(t - last, 100) / 1000
+  last = t
+  n++; number(n); place()
+  frames.push([n & 0xffff, t, performance.now(), at % long, held])
+  if (moving) ask()
+}
+const ask = () => { if (!asked) asked = requestAnimationFrame(draw) }
+addEventListener('pointerdown', e => {
+  // The field takes its other colour, and the picture that shows it gets a number of its own.
+  if (e.target === pad) pad.classList.toggle('on')
+  else hold = { y: e.clientY, at }
+  presses.push([e.timeStamp, performance.now(), (n + 1) & 0xffff])
+  ask()
+})
+// The paper goes with whoever drags it.
+addEventListener('pointermove', e => {
+  if (!hold) return
+  moves += e.getCoalescedEvents().length || 1
+  at = hold.at + hold.y - e.clientY; held = e.clientY
+  ask()
+})
+addEventListener('pointerup', () => { hold = held = null })
+addEventListener('pointercancel', () => { hold = held = null })
+// Something else came in front of it: what was measured meanwhile is worth nothing.
+let covered = document.hidden
+document.addEventListener('visibilitychange', () => { if (document.hidden) covered = true })
+addEventListener('contextmenu', e => e.preventDefault())
+
+/// How this page's clock stands to the computer's: the quickest of many questions knows it best.
+async function clock() {
+  let best
+  for (let i = 0; i < 60; i++) {
+    const a = performance.now(), s = +await (await fetch('/clock', { cache: 'no-store' })).text(), b = performance.now()
+    if (!best || b - a < best.round) best = { round: b - a, ahead: s - (a + b) / 2 }
+  }
+  return best
+}
+new EventSource('/do').onmessage = async e => {
+  const d = JSON.parse(e.data)
+  if (d.reload) return location.reload()
+  // It may close itself, as nothing else was ever shown in its tab.
+  if (d.close) return window.close()
+  if ('speed' in d) speed = d.speed
+  if ('moving' in d) { moving = d.moving; last = 0; if (moving) ask() }
+  if ('at' in d) { at = d.at; ask() }
+  if (d.reset) { frames = []; presses = []; moves = 0; covered = document.hidden }
+  if (d.log) {
+    const r = pad.getBoundingClientRect(), log = { id: d.log, frames, presses, moves, covered, origin: performance.timeOrigin, wide: innerWidth, high: innerHeight, dpr: devicePixelRatio, long, pad: [r.left, r.top, r.width, r.height] }
+    if (d.clock) log.clock = await clock()
+    fetch('/log', { method: 'POST', body: JSON.stringify(log) })
+  }
+}
+number(0); place()
+</script>

@@ -282,13 +282,55 @@ its own to have one open, beside a helper (`test/apps-mute/MuteHelper.java`)
 that reads the music stream and captures the phone's output as the audio
 companion does (on Android 11 as scrcpy does there too: the shell's own
 HeapDumpActivity is put in front of the phone's screen while the recording
-starts, or Android refuses it). It mutes the phone's media for seconds at a time. It will not
+starts, or Android refuses it). A server that starts beside one in use leaves
+that one's Mute alone, and a server whose computer says nothing any more keeps
+no Mute from the next one. It mutes the phone's media for seconds at a time. It will not
 start while a Mute is on (that server's mark would be undone by its own);
 media muted before it is unmuted for the run and muted again after; by the
 end the phone is as it was, and nothing it pushed is left. It removes a mark
 only if one of its own servers, by name, left it, and leaves the servers'
 lock file be: the app's servers make it, and share it. Give it the running
 app's adb (`ADB=…`), so its adb server is not restarted under the app.
+
+The phone's own screen in a window (`doc/phone-screen.md`) has its phone's half
+checked over the wire:
+
+```sh
+node test/phone-screen-test.mjs [serial] [--only=part,part] [--wifi] [--also=serial]
+```
+
+It needs a JDK, the Android SDK's adb, the window daemon's dex (build it
+first), and Chrome on the phone. It starts the phone's server as the program
+does and speaks the wire to it. A page of its own, opened in the phone's
+Chrome, says what reached it and where: a press, a drag, two fingers, the
+wheel, keys, text, dropped files. What the phone says about the app in front is
+looked at too, and a picture of a screen that stands still (`front`: both are for
+the computer's game controls). The pictures are decoded with ffmpeg and held
+against the phone's own screenshot, upright and on each side; without ffmpeg
+they are not looked at. It drops files into apps and drags a file out of a
+small app of its own (`test/phone-screen/app`), which it builds, puts on the
+phone and takes off again. It counts the pictures before and after a turn, a
+resize and a new connection, imitates a link that carries little (`slow`: how
+long the picture stands still), falls silent as a computer does that sleeps,
+and lets the phone's panel go dark. Drops, drags and `slow` need Android 12,
+drops and drags this build's launcher too. What it changes on the phone, how it
+is held above all, it puts back. A phone at its lock screen is left there, and
+only what can be looked at is checked. `--only=size` needs no phone. `sleep`
+runs only when it is named, and leaves the phone at its lock screen.
+
+How fast a window is that shows a phone's screen (ours, scrcpy's or any other)
+is measured by `phone-screen-speed.mjs`, on Windows and on a Mac, all alike and
+from outside: the time to the first picture, the time from a press to its
+picture, how old and how even the pictures are, how sharp, and what it costs.
+It needs a phone on a cable with a browser on it, and Rust; it ran with Android
+11 and 16. It says in its head what more it can do (a network that is gone now
+and then, a phone that is turned, or lies on its side all the while (`--side`),
+no use of the mouse):
+
+```sh
+node test/phone-screen-speed.mjs --serial <serial> --window scrcpy \
+  --window "ours=<openandroiddex-screen> --alone --serial {serial} --at {at} ..."
+```
 
 The desktop's taskbar under a window that hides overlays (a permission prompt,
 an app lock's PIN screen; issue #11) is checked by hand, on a phone with a
@@ -379,7 +421,7 @@ The phone's screen as the touchpad of its apps' windows on the computer
 (`doc/phone-touchpad.md`, §10) has its phone's half checked the same way:
 
 ```sh
-node test/pad-test.mjs [serial]
+node test/pad-test.mjs [serial] [--sleep]
 ```
 
 It needs this build's launcher on the phone (a desktop session installs it).
@@ -394,10 +436,13 @@ desktop's own gestures reaching nothing; Settings in a window of its own
 keeping the pad off the phone's screen, as Android does every app's overlay,
 and the pad saying so and then that it is back (Android 15 and later) — with
 its toast on the phone where the launcher may post notifications, Android
-dropping it otherwise — but not the shade pulled over it, nor the screen
-going dark and lit again; an app put in front on the phone's screen, and ✕,
-each putting the pad away; and withdrawn, the app-op as it was. It puts the
-launcher's app-op back to what it found.
+dropping it otherwise — but not the shade pulled over it, nor, with
+`--sleep`, the screen going dark and lit again (which leaves the phone at its
+lock screen, to be unlocked by hand); an app put in front on the phone's
+screen, and ✕, each putting the pad away; and withdrawn, the app-op as it was.
+It puts the launcher's app-op back to what it found. This test and
+`controller-test.mjs` unlock nothing: a phone that is locked or asleep is said
+so, and left as it is.
 
 Game mode (`doc/game-mode.md`) has its phone's half checked the same way:
 

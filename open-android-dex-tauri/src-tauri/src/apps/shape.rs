@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use tauri::Manager;
 
 use super::link::DisplaySize;
+use super::place::At;
 
 /// The two sizes an app is given in a window: a phone's, or a tablet's from
 /// 600 dp on the shorter side.
@@ -73,7 +74,9 @@ fn fit_within(want: (f64, f64), room: (f64, f64), bar: f64) -> (f64, f64) {
 /// off has every line of its text blurred into the next. A display's sides are
 /// even and an area's may be odd (a phone's 915 points on a screen of one pixel
 /// to the point), so the picture may be a pixel short of it. That pixel is left
-/// empty, at the right or the bottom, not stretched over.
+/// empty, at the right or the bottom, not stretched over. One that has to be
+/// made larger or smaller anyway is stretched over it: a last pixel is no
+/// reason for a black line then.
 pub fn place(cw: u32, ch: u32, aw: u32, ah: u32) -> (i32, i32, u32, u32) {
     if cw == 0 || ch == 0 {
         return (0, 0, aw, ah);
@@ -82,9 +85,110 @@ pub fn place(cw: u32, ch: u32, aw: u32, ah: u32) -> (i32, i32, u32, u32) {
         return (0, 0, cw, ch);
     }
     let scale = (aw as f64 / cw as f64).min(ah as f64 / ch as f64);
-    let w = ((cw as f64 * scale).round() as u32).min(aw).max(1);
-    let h = ((ch as f64 * scale).round() as u32).min(ah).max(1);
+    let side = |c: u32, a: u32| {
+        let s = ((c as f64 * scale).round() as u32).min(a).max(1);
+        if s + 1 == a { a } else { s }
+    };
+    let (w, h) = (side(cw, aw), side(ch, ah));
     ((aw.saturating_sub(w) / 2) as i32, (ah.saturating_sub(h) / 2) as i32, w, h)
+}
+
+// ── a window of the phone's own screen (doc/phone-screen.md) ──
+//
+// It has the phone's shape, whatever is done with it: pulled at an edge,
+// turned with the phone, on a smaller screen. What it is given is only how
+// long its longer side is. Where it first stands is place.rs's.
+
+/// The largest picture of `shape` that fits in `room`.
+pub fn fit_shape(shape: (u32, u32), room: (f64, f64)) -> (f64, f64) {
+    let (sw, sh) = (shape.0.max(1) as f64, shape.1.max(1) as f64);
+    let k = (room.0.max(1.0) / sw).min(room.1.max(1.0) / sh);
+    (sw * k, sh * k)
+}
+
+/// A picture of `shape` with its longer side `long`, or as large as fits in
+/// `room` where that is less. So a phone that is turned keeps the size of its
+/// picture as far as there is room, and has it back when it is turned back.
+pub fn sized(long: f64, shape: (u32, u32), room: (f64, f64)) -> (f64, f64) {
+    fit_shape(shape, (room.0.min(long), room.1.min(long)))
+}
+
+/// What the phone's picture of its screen, `shape`, has of that screen where
+/// there is room for `w`×`h` pixels: reckoned as the phone does it
+/// (openandroiddex-wmd's ScreenSize), for a window to be exactly as large. An
+/// encoder wants both sides even, and a shape seldom has two that suit it: one
+/// side of what is shown may be a pixel less than the picture's, and odd. It
+/// may be one more than the room, which was rounded to whole pixels itself.
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+pub fn shown_by_phone((sw, sh): (u32, u32), (w, h): (u32, u32)) -> (u32, u32) {
+    let (sw, sh) = (sw.max(1) as u64, sh.max(1) as u64);
+    let (most_w, most_h) = (sw.min(w as u64 + 1), sh.min(h as u64 + 1));
+    let mut w = most_w & !1;
+    while w > 2 {
+        let below = (sh * w / sw) & !1;
+        for h in [below + 2, below] {
+            if h < 2 || h > most_h {
+                continue;
+            }
+            // Android fits the screen into the picture and leaves the rest
+            // black: a line of it at most, behind the screen, or the size is not taken.
+            let (across, down) = (w * sh, h * sw);
+            let (sees_w, sees_h) = if across < down { (w, across / sw) } else { (down / sh, h) };
+            if w - sees_w <= 1 && h - sees_h <= 1 {
+                return (sees_w as u32, sees_h as u32);
+            }
+        }
+        w -= 2;
+    }
+    (2, 2)
+}
+
+/// `at` moved as little as it takes to lie in `room`; one that is larger than
+/// that begins at its top left.
+pub fn within(at: At, room: At) -> At {
+    At {
+        x: at.x.min(room.x + room.w - at.w).max(room.x),
+        y: at.y.min(room.y + room.h - at.h).max(room.y),
+        ..at
+    }
+}
+
+/// Whether two shapes are the same but for the rounding to whole pixels.
+pub fn same_shape(a: (u32, u32), b: (u32, u32)) -> bool {
+    let (aw, ah, bw, bh) = (a.0 as f64, a.1 as f64, b.0 as f64, b.1 as f64);
+    // How far off b's shorter side is from what a's shape would make it.
+    let off = if bw >= bh { (bw * ah / aw.max(1.0) - bh).abs() } else { (bh * aw / ah.max(1.0) - bw).abs() };
+    off <= 2.0
+}
+
+/// Whether a picture `cw`×`ch` big can be one of a screen of that `shape`. An
+/// encoder that takes the phone's picture only smaller wants each side a
+/// multiple of up to 16, cut for itself, and the picture made to fit: its own
+/// shape is the screen's only nearly then, and [`same_shape`] says no to most.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn shows(shape: (u32, u32), (cw, ch): (u32, u32)) -> bool {
+    /// What the encoder cuts off a side, and what is lost in rounding it twice.
+    const CUT: f64 = 16.0 + 2.0;
+    // As much smaller than the screen as its width allows, and as its height does.
+    let smaller = |cut: u32, side: u32| {
+        let (cut, side) = (cut as f64, side.max(1) as f64);
+        ((cut - 1.0) / side, (cut + CUT) / side)
+    };
+    let (w, h) = (smaller(cw, shape.0), smaller(ch, shape.1));
+    w.0.max(h.0) <= w.1.min(h.1)
+}
+
+/// Where a `picture` of the phone's screen, which has that `shape`, goes in an
+/// area of `aw`×`ah` ([`place`]). One the encoder took only smaller has the
+/// screen's own shape again there, rather than a black line beside it.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn place_screen(shape: (u32, u32), picture: (u32, u32), aw: u32, ah: u32) -> (i32, i32, u32, u32) {
+    let placed = place(picture.0, picture.1, aw, ah);
+    if (placed.2, placed.3) == picture || !shows(shape, picture) {
+        placed
+    } else {
+        place(shape.0, shape.1, aw, ah)
+    }
 }
 
 /// What a window does to give its app a size.
@@ -241,6 +345,102 @@ mod tests {
         // no picture yet, and no room
         assert_eq!(place(0, 0, 300, 200), (0, 0, 300, 200));
         assert_eq!(place(400, 800, 0, 0), (0, 0, 1, 1));
+    }
+
+    #[test]
+    fn a_turned_phone_keeps_its_size_where_there_is_room_and_has_it_back() {
+        let room = (1920.0, 1008.0);
+        let near = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).abs() < 0.01 && (a.1 - b.1).abs() < 0.01;
+        assert!(near(sized(900.0, (1080, 2400), room), (405.0, 900.0)));
+        assert!(near(sized(900.0, (2400, 1080), room), (900.0, 405.0)));
+        // Lying down it was pulled wider than the screen is high: standing up it is as high as that is…
+        assert!(near(sized(1600.0, (2400, 1080), room), (1600.0, 720.0)));
+        assert!(near(sized(1600.0, (1080, 2400), room), (453.6, 1008.0)));
+        // …and lying down again it is as wide as before, since the size kept is the one it was given.
+        assert!(near(sized(1600.0, (2400, 1080), room), (1600.0, 720.0)));
+    }
+
+    #[test]
+    fn the_phones_picture_has_as_much_of_its_screen_as_the_phone_says() {
+        let phone = (720, 1612);
+        // Its own pixels, where there is room for all of them, and never more.
+        assert_eq!(shown_by_phone(phone, phone), phone);
+        assert_eq!(shown_by_phone(phone, (1512, 1700)), phone);
+        // 392×878 is the picture, the last line of it black: the phone's screen is 877 of it.
+        assert_eq!(shown_by_phone(phone, (392, 878)), (392, 877));
+        assert_eq!(shown_by_phone(phone, (392, 877)), (392, 877), "asked for what it said, it says the same");
+        // On its side it is the other way about.
+        assert_eq!(shown_by_phone((1612, 720), (878, 392)), (877, 392));
+        // No room to speak of is no reason to divide by nothing.
+        assert_eq!(shown_by_phone(phone, (0, 0)), (2, 2));
+    }
+
+    /// The pictures encoders make of phones' screens that are taken only smaller:
+    /// each side cut to a multiple of the encoder's own, 2 to 16.
+    fn cut_by_encoders() -> impl Iterator<Item = ((u32, u32), (u32, u32))> {
+        let phones = [(1080, 2340), (1080, 2400), (1080, 2408), (1200, 2670), (1220, 2712), (1440, 3120), (720, 1600), (720, 1612), (1200, 1920)];
+        phones.into_iter().flat_map(|(w, h)| [(w, h), (h, w)]).flat_map(|shape: (u32, u32)| {
+            [2u32, 8, 16].into_iter().flat_map(move |by| {
+                (280..=1080).step_by(7).filter_map(move |short| {
+                    let k = short as f64 / shape.0.min(shape.1) as f64;
+                    let cut = |side: u32| ((side as f64 * k).round() as u32) / by * by;
+                    (k <= 1.0).then(|| (shape, (cut(shape.0), cut(shape.1))))
+                })
+            })
+        })
+    }
+
+    #[test]
+    fn a_picture_an_encoder_has_cut_is_the_phones_screen_and_not_a_turned_one() {
+        let mut other_shape = 0;
+        for (shape, cut) in cut_by_encoders() {
+            assert!(shows(shape, cut), "{cut:?} is {shape:?}'s");
+            assert!(!shows((shape.1, shape.0), cut), "{cut:?} is not {shape:?}'s turned");
+            other_shape += !same_shape(shape, cut) as u32;
+        }
+        // Which is no more than the shape alone could say of them.
+        assert!(other_shape > 1000, "{other_shape}");
+        // Another screen's picture is not this one's, however large it is shown.
+        assert!(!shows((1080, 2400), (832, 832)));
+        assert!(!shows((1080, 2400), (374, 780)));
+        // The phone's own size, and a size of the window's own, a line of it black.
+        assert!(shows((720, 1612), (720, 1612)) && shows((720, 1612), (392, 878)));
+    }
+
+    #[test]
+    fn a_picture_an_encoder_has_cut_leaves_no_black_beside_it() {
+        for (shape, cut) in cut_by_encoders() {
+            // The window has the screen's shape, whatever the encoder made of it.
+            let short = 400.0 / shape.0.min(shape.1) as f64;
+            let (w, h) = ((shape.0 as f64 * short).round() as u32, (shape.1 as f64 * short).round() as u32);
+            let (x, y, pw, ph) = place_screen(shape, cut, w, h);
+            if (pw, ph) != cut {
+                assert_eq!((x, y, pw, ph), (0, 0, w, h), "{cut:?} of {shape:?}");
+            }
+        }
+        // One that fits as it is keeps its pixels, and a turned one its shape.
+        assert_eq!(place_screen((720, 1612), (392, 877), 392, 877), (0, 0, 392, 877));
+        assert_eq!(place_screen((1612, 720), (392, 877), 877, 392), place(392, 877, 877, 392));
+    }
+
+    #[test]
+    fn a_window_is_moved_onto_the_screen_no_further_than_it_takes() {
+        let room = At { x: 1920, y: 0, w: 1920, h: 1040 };
+        let at = |x, y| At { x, y, w: 900, h: 437 };
+        assert_eq!(within(at(2000, 100), room), at(2000, 100));
+        assert_eq!(within(at(3500, 900), room), at(2940, 603));
+        assert_eq!(within(at(1500, -50), room), at(1920, 0));
+        // Larger than the screen: its beginning is on it.
+        assert_eq!(within(At { x: 5000, y: 0, w: 3000, h: 500 }, room).x, 1920);
+    }
+
+    #[test]
+    fn a_shape_is_the_same_but_for_whole_pixels() {
+        assert!(same_shape((1080, 2400), (374, 832)));
+        assert!(same_shape((1080, 2400), (374, 830)));
+        assert!(!same_shape((1080, 2400), (832, 374)));
+        assert!(!same_shape((1080, 2400), (374, 800)));
+        assert!(same_shape((2400, 1080), (900, 405)));
     }
 
     #[test]

@@ -53,6 +53,8 @@ final class AppDropIn {
     private final LocalSocket sock;
     private final Wire wire;
     private final JSONObject ask;
+    /** The server cannot wait any longer: what is being copied ends, and with it its ".part". */
+    private volatile boolean stopped;
 
     AppDropIn(AppServer server, LocalSocket sock, Wire wire, JSONObject ask) {
         this.server = server;
@@ -73,16 +75,21 @@ final class AppDropIn {
                 .appendPath("drop").appendPath(batch).appendPath(String.valueOf(i)).appendPath(name).build();
     }
 
+    /** The server is stopping, and has waited long enough. */
+    void stop() {
+        stopped = true;
+    }
+
     /** Drop them, say how it went, and close. On the connection's own thread. */
     void run() {
         JSONObject answer;
         try {
             answer = drop();
         } catch (Exception e) {
-            AppServer.log("a drop on an app: " + e);
+            AppServer.log("a drop on an app: " + AppDrop.nameless(e, null));
             answer = new JSONObject();
             try {
-                answer.put("t", "dropIn").put("ok", false).put("message", String.valueOf(e.getMessage()));
+                answer.put("t", "dropIn").put("ok", false).put("message", AppDrop.told(e));
             } catch (Exception ignored) {
             }
         }
@@ -153,7 +160,7 @@ final class AppDropIn {
     }
 
     /** Each of {@code files} of {@code batch} copied to Download, as {@link AppDrop} answers for a file. */
-    private static JSONArray toDownload(String batch, JSONArray files) throws Exception {
+    private JSONArray toDownload(String batch, JSONArray files) throws Exception {
         JSONArray landed = new JSONArray();
         for (int k = 0; k < files.length(); k++) {
             JSONObject f = files.optJSONObject(k);
@@ -164,12 +171,12 @@ final class AppDropIn {
                 if (uri == null) throw new IOException("no such file");
                 r = AppDrop.saveToDownload(name, "", part -> {
                     try (Content.Opened staged = Content.open(uri)) {
-                        AppDrop.copy(staged.in, part);
+                        AppDrop.copy(staged.in, part, () -> stopped);
                     }
                 });
             } catch (Exception e) {
-                AppServer.log("a file for an app, to Download after all: " + name + ": " + e);
-                r = new JSONObject().put("t", "put").put("ok", false).put("message", String.valueOf(e.getMessage()));
+                AppServer.log("a file for an app, to Download after all: " + AppDrop.nameless(e, name));
+                r = new JSONObject().put("t", "put").put("ok", false).put("message", AppDrop.told(e));
             }
             landed.put(r);
         }

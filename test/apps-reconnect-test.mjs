@@ -9,9 +9,10 @@
 // built by its build script or `npm run apk`) to a path of its own, runs the
 // server under app_process as the app does, and speaks the window wire to it
 // through adb forwards: a window that waits for its computer and takes a new
-// connection, one taken over by a second, one closed after it came back, an
-// app opened on the phone while its window was away, an unknown window, the
-// server's lease running out, and "stop". It opens the phone's Settings in
+// connection, one taken over by a second, a Back let go of on both sides of a
+// new connection, one closed after it came back, an app opened on the phone
+// while its window was away, an unknown window, the server's lease running
+// out, and "stop". It opens the phone's Settings in
 // windows of its own; every one goes back to the phone by the end. About a
 // minute, most of it the lease.
 //
@@ -29,7 +30,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const sdk = process.env.ANDROID_HOME || path.join(os.homedir(), "Library", "Android", "sdk");
 const ADB = path.join(sdk, "platform-tools", process.platform === "win32" ? "adb.exe" : "adb");
 const DEX = path.join(here, "..", "openandroiddex-wmd", "openandroiddex-wmd.dex");
-const PHONE_DEX = "/data/local/tmp/oadx-apps-test.dex";
+// Not "oadx-apps-…": the program, started for this phone meanwhile, tidies files of that name away (host.rs, bring).
+const PHONE_DEX = "/data/local/tmp/oadx-reconnect-test.dex";
 const serialArg = process.argv[2];
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -128,6 +130,15 @@ class Wire {
     head[0] = 0x01;
     head.writeUInt32BE(body.length, 1);
     this.socket.write(Buffer.concat([head, body]));
+  }
+  /** A key down or up. */
+  key(down, code) {
+    const m = Buffer.alloc(13);
+    m[0] = 0x22;
+    m.writeUInt32BE(8, 1);
+    m[5] = down ? 1 : 0;
+    m.writeUInt16BE(code, 7);
+    this.socket.write(m);
   }
   /** The next message, or null at the end (or after `ms`). */
   async read(ms = 15000) {
@@ -244,6 +255,26 @@ while (await b.read(5000)) {}
 check("the connection it replaced is closed", b.ended);
 const { v: cVideo } = await c.until("video");
 check("on a cable the picture goes straight into the encoder", cVideo?.paced === false, JSON.stringify(cVideo)?.slice(0, 120));
+
+// A computer cannot know whether its last connection still carried a key's letting go, and says it again on the
+// next one. To the app that is no second press: a Back by itself takes a page, too. Two pages to see it by.
+const pages = () => adb("shell", "dumpsys activity activities").split("\n").filter((l) => /\bHist\s+#\d+: ActivityRecord\{/.test(l) && l.includes(` t${t1}`)).length;
+adb("shell", `am start --display ${d1?.id} --task ${t1} -a android.settings.DISPLAY_SETTINGS`);
+for (let i = 0; i < 20 && pages() < 2; i++) await sleep(150);
+if (pages() !== 2) console.log(`     Settings shows ${pages()} page(s) in the window: a Back over a new connection is not looked at`);
+else {
+  await sleep(1000);
+  c.key(true, 4);
+  await sleep(40);
+  c.key(false, 4);
+  c.close();
+  const next = attach(server, k1);
+  next.key(false, 4);
+  await next.answer();
+  await sleep(2500);
+  check("a Back just before the connection goes is pressed once", pages() === 1 && displayOf(t1) === d1?.id, `${pages()} of 2 pages left, on display ${displayOf(t1)}`);
+  next.close();
+}
 
 // Closed after it came back: the app goes back to the phone.
 c.close();

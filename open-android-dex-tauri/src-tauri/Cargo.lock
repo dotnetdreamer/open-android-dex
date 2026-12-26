@@ -4192,6 +4192,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "33fafba39597d6dc1fb709123dfa8289d39406734be322956a69f0931c73bb15"
 dependencies = [
  "bitflags 2.13.1",
+ "dispatch2",
  "libc",
  "objc2-core-foundation",
 ]
@@ -4216,6 +4217,7 @@ dependencies = [
  "bitflags 2.13.1",
  "objc2",
  "objc2-core-foundation",
+ "objc2-core-graphics",
  "objc2-foundation",
 ]
 
@@ -4328,10 +4330,12 @@ dependencies = [
 name = "open-android-dex-tauri"
 version = "0.3.40"
 dependencies = [
+ "arboard",
  "base64 0.22.1",
  "block2",
  "dispatch2",
  "gilrs",
+ "libc",
  "log",
  "objc2",
  "objc2-app-kit",
@@ -4340,6 +4344,7 @@ dependencies = [
  "objc2-core-graphics",
  "objc2-core-media",
  "objc2-foundation",
+ "objc2-io-kit",
  "objc2-quartz-core",
  "objc2-user-notifications",
  "openandroiddex-remote",

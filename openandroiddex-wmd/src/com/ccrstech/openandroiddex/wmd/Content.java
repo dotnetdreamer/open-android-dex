@@ -151,6 +151,37 @@ final class Content {
             return (Cursor) call(held.provider, "query", uri, projection, args);
         }
 
+        /**
+         * A provider's own {@code method} with one argument, as {@code content
+         * call} asks it: the media store's "scan_file" (FileServer). The first
+         * parameters changed from release to release, like the others'.
+         */
+        android.os.Bundle own(String method, String arg) throws IOException {
+            for (Method m : held.provider.getClass().getMethods()) {
+                if (!m.getName().equals("call")) continue;
+                Class<?>[] p = m.getParameterTypes();
+                Object[] a;
+                // (attribution, authority, method, arg, extras) · (pkg, tag, authority, …) · (pkg, authority, …)
+                if (p.length == 5 && p[0].getName().equals("android.content.AttributionSource")) {
+                    a = new Object[]{PhoneContext.get().getAttributionSource(), held.authority, method, arg, null};
+                } else if (p.length == 6 && p[0] == String.class) {
+                    a = new Object[]{PhoneContext.SHELL_PACKAGE, null, held.authority, method, arg, null};
+                } else if (p.length == 5 && p[0] == String.class) {
+                    a = new Object[]{PhoneContext.SHELL_PACKAGE, held.authority, method, arg, null};
+                } else {
+                    continue;
+                }
+                try {
+                    return (android.os.Bundle) m.invoke(held.provider, a);
+                } catch (InvocationTargetException e) {
+                    throw new IOException(method + ": " + e.getCause(), e.getCause());
+                } catch (IllegalAccessException e) {
+                    throw new IOException(e);
+                }
+            }
+            throw new IOException("no call on the provider of " + held.authority);
+        }
+
         @Override
         public void close() {
             held.close();

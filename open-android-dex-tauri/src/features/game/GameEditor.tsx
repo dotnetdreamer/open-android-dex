@@ -22,7 +22,7 @@ import {
   type Control,
   type Loaded,
 } from "./model";
-import { decodeStill } from "./still";
+import { decodeStill, type Still } from "./still";
 
 /**
  * The game controls' editor (doc/game-mode.md, "The editor"): its own window,
@@ -56,7 +56,7 @@ export function GameEditor({ id }: { id: string }) {
   const [room, setRoom] = useState({ w: 0, h: 0 });
   const stage = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
-  const still = useRef<VideoFrame | null>(null);
+  const still = useRef<Still | null>(null);
   const file = useRef<HTMLInputElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
   const keepCancel = useRef<HTMLButtonElement>(null);
@@ -72,34 +72,32 @@ export function GameEditor({ id }: { id: string }) {
         setWarning(!l.warned);
         invoke<ArrayBuffer>("game_still")
           .then((buf) => decodeStill(buf))
-          .then((frame) => {
-            if (gone) {
-              frame?.close();
-              return;
-            }
-            still.current = frame;
-            setPicture(frame ? "shown" : "none");
+          .then((s) => {
+            // A phone turned meanwhile shows the game the other way round: no picture of these controls.
+            const fits = !!s && s.w >= s.h === l.picture.w >= l.picture.h;
+            if (gone || !fits) s?.frame.close();
+            if (gone) return;
+            still.current = fits ? s : null;
+            setPicture(fits ? "shown" : "none");
           })
           .catch(() => !gone && setPicture("none"));
       })
       .catch((e) => !gone && setFailed(String(e)));
     return () => {
       gone = true;
-      still.current?.close();
+      still.current?.frame.close();
     };
   }, [id]);
 
-  // The still, drawn once its canvas is there: the app's part, the encoder's padding left off.
+  // The still, drawn once its canvas is there, over the whole of it: a phone's own screen may come smaller than it is.
   useLayoutEffect(() => {
     const c = canvas.current;
-    const frame = still.current;
-    if (!c || !frame || !loaded || picture !== "shown") return;
+    const s = still.current;
+    if (!c || !s || !loaded || picture !== "shown") return;
     const { w, h } = loaded.picture;
     c.width = w;
     c.height = h;
-    const sw = Math.min(w, frame.displayWidth);
-    const sh = Math.min(h, frame.displayHeight);
-    c.getContext("2d")?.drawImage(frame, 0, 0, sw, sh, 0, 0, sw, sh);
+    c.getContext("2d")?.drawImage(s.frame, 0, 0, s.w, s.h, 0, 0, w, h);
   }, [picture, loaded]);
 
   // The room the picture has: the window between its bars.

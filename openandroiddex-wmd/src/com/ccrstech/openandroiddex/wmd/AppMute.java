@@ -27,9 +27,12 @@ import java.util.function.Supplier;
  *     rather than stay silent for a capture that is not coming.
  * <li>Ended by itself — its last window gone, the server stopping — it undoes
  *     what it muted, and anything of its own still marked, while the mark is
- *     still its own: a server started after it owns the phone's sound from
- *     then on. A mute the phone had of its own, or one whose state the phone
- *     would not say when it came on, is never undone by it.
+ *     still its own: a server started after its computer went owns the phone's
+ *     sound from then on. A mute the phone had of its own, or one whose state
+ *     the phone would not say when it came on, is never undone by it.
+ * <li>A server started beside one a computer is on (the program that shows the
+ *     phone's own screen has one of its own, beside the app's) leaves that
+ *     one's Mute alone, as it does a mute of the phone's own.
  * <li>Reading the mark and changing the stream are one turn against every
  *     other server ({@link #exclusive}): one started meanwhile waits. With no
  *     turn to be had, nothing is changed.
@@ -55,6 +58,9 @@ final class AppMute {
 
         /** The computer's capture has the phone's output now; null if the phone will not say. */
         Boolean capturing();
+
+        /** The server of that name is running, with a computer on it. */
+        boolean inUse(String server);
 
         void log(String line);
     }
@@ -119,7 +125,8 @@ final class AppMute {
      * killed while it held, or it could not undo it, or it is still running
      * for a computer that has gone — undone now. This server owns the phone's
      * sound from here: the earlier one, finding the mark gone, leaves it be.
-     * One that cannot be undone, or not confirmed, stays marked.
+     * One that cannot be undone, or not confirmed, stays marked. The Mute of a
+     * server that a computer is on is no leftover, and stays as it is.
      */
     void recover() {
         synchronized (lock) {
@@ -127,6 +134,10 @@ final class AppMute {
                 boolean turn = exclusive(() -> {
                     String was = readMark();
                     if (was == null) return true;
+                    if (phone.inUse(was)) {
+                        phone.log("sound: the phone's media is muted for " + name(was) + ", which a computer is on: left so");
+                        return true;
+                    }
                     Boolean muted = read();
                     boolean undid = false;
                     if (Boolean.TRUE.equals(muted) && call(phone::unmute, "undoing the mute " + name(was) + " left")) {

@@ -4,6 +4,7 @@ import type { DeviceInfo } from "../../lib/types";
 import { Icon, type IconName } from "../../ui/Icon";
 import { Segmented } from "../../ui/kit";
 import { Stage, type Scene } from "../../ui/Stage";
+import { FILE_MANAGER } from "../close/tray";
 import { PmosSignIn } from "../pmos/PmosSignIn";
 import type { Pmos } from "../pmos/usePmos";
 import { deviceName, otherPhones, routeName, type AdbState, type Phase, type Progress } from "./model";
@@ -32,6 +33,8 @@ export interface DesktopActions {
   diagnostics: () => void;
   showDesktop: (d: DeviceInfo) => void;
   goWireless: (d: DeviceInfo) => void;
+  /** Its storage as a folder in Explorer or Finder; none in a build without it. */
+  files?: (d: DeviceInfo) => void;
   home: () => void;
   closeTop: () => void;
   disconnect: (d: DeviceInfo) => void;
@@ -222,7 +225,14 @@ function content(props: Props): View {
               {more && (
                 <div className="card px-4 py-3.5">
                   <p className="section-label mb-2">What to do</p>
-                  <p className="body whitespace-pre-wrap select-text">{more}</p>
+                  {/* Sometimes it is what the phone itself said, pages of it: that scrolls here, and what helps stays in sight below. */}
+                  <p className="body max-h-36 overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere] select-text">{more}</p>
+                </div>
+              )}
+              {/* Its files need no desktop: a phone that cannot show one still has those. */}
+              {ready && actions.files && (
+                <div className="card rows">
+                  <FilesRow phone={ready} onFiles={actions.files} />
                 </div>
               )}
               {also(props, otherPhones(devices, ready))}
@@ -247,10 +257,22 @@ function content(props: Props): View {
           title: `${deviceName(ready)} is ready`,
           lede: ready.connection === "wifi" ? "Connected over Wi‑Fi." : "Connected with a USB cable.",
           actions: (
-            <button className="btn btn-primary btn-lg" onClick={() => actions.launch(ready)}>
-              <Icon name="play" size={15} />
-              Open desktop
-            </button>
+            <>
+              <button className="btn btn-primary btn-lg" onClick={() => actions.launch(ready)}>
+                <Icon name="play" size={15} />
+                Open desktop
+              </button>
+              {actions.files && (
+                <button
+                  className="btn btn-secondary btn-lg"
+                  onClick={() => actions.files?.(ready)}
+                  title={`${deviceName(ready)} as a folder in ${FILE_MANAGER}`}
+                >
+                  <Icon name="folder" size={16} />
+                  Files
+                </button>
+              )}
+            </>
           ),
           top: also(props, otherPhones(devices, ready)),
           switcher: true,
@@ -429,6 +451,7 @@ function content(props: Props): View {
                   onClick={() => actions.goWireless(d)}
                 />
               )}
+              <FilesRow phone={d} onFiles={actions.files} />
               <ActionRow
                 icon="home"
                 title="Home screen"
@@ -467,10 +490,33 @@ function content(props: Props): View {
             </button>
           </>
         ),
-        top: also(props, otherPhones(devices, d)),
+        top: (
+          <div className="flex flex-col gap-3">
+            {actions.files && (
+              <div className="card rows">
+                <FilesRow phone={d} onFiles={actions.files} />
+              </div>
+            )}
+            {also(props, otherPhones(devices, d))}
+          </div>
+        ),
       };
     }
   }
+}
+
+/** The phone as a folder in Explorer, where this build can (close/tray.ts). */
+function FilesRow({ phone, onFiles }: { phone: DeviceInfo; onFiles?: (d: DeviceInfo) => void }) {
+  return (
+    onFiles && (
+      <ActionRow
+        icon="folder"
+        title="Files"
+        detail={`Everything on the phone, as a folder in ${FILE_MANAGER}`}
+        onClick={() => onFiles(phone)}
+      />
+    )
+  );
 }
 
 // ── a postmarketOS phone ───────────────────────────────────────────────
@@ -674,10 +720,20 @@ function also(props: Props, phones: DeviceInfo[]): ReactNode {
   const s = pm?.session.kind;
   const withPmos = !!pm && (!!pm.phone || s === "launching" || s === "running");
   if (!withPmos && phones.length === 0) return undefined;
-  return <Also pm={withPmos ? pm : undefined} phones={phones} onOpen={props.actions.launch} />;
+  return <Also pm={withPmos ? pm : undefined} phones={phones} onOpen={props.actions.launch} onFiles={props.actions.files} />;
 }
 
-function Also({ pm, phones, onOpen }: { pm?: Pmos; phones: DeviceInfo[]; onOpen: (d: DeviceInfo) => void }) {
+function Also({
+  pm,
+  phones,
+  onOpen,
+  onFiles,
+}: {
+  pm?: Pmos;
+  phones: DeviceInfo[];
+  onOpen: (d: DeviceInfo) => void;
+  onFiles?: (d: DeviceInfo) => void;
+}) {
   const [asking, setAsking] = useState(false);
   const s = pm?.session;
   const dismiss = pm?.dismiss;
@@ -707,10 +763,18 @@ function Also({ pm, phones, onOpen }: { pm?: Pmos; phones: DeviceInfo[]; onOpen:
               key={d.serial}
               chip={<DeviceChip device={d} />}
               action={
-                <button className="btn btn-secondary" onClick={() => onOpen(d)}>
-                  <Icon name="play" size={14} />
-                  Open its desktop
-                </button>
+                <>
+                  {onFiles && (
+                    <button className="btn btn-secondary" onClick={() => onFiles(d)} title={`${deviceName(d)} as a folder in ${FILE_MANAGER}`}>
+                      <Icon name="folder" size={14} />
+                      Files
+                    </button>
+                  )}
+                  <button className="btn btn-secondary" onClick={() => onOpen(d)}>
+                    <Icon name="play" size={14} />
+                    Open its desktop
+                  </button>
+                </>
               }
             />
           ))}

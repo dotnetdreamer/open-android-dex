@@ -19,18 +19,25 @@ Files, macOS: `scrcpy`, `scrcpy-server`, `LICENSE`
 Files, Linux: `scrcpy`, `scrcpy-server`, `LICENSE`
 
 `scrcpy-server` is not the release's own file: it is built from scrcpy's
-source at that release with three changes by this project, in
+source at that release with eight changes by this project, in
 `openandroiddex-scrcpy/`: `display-scale.patch` (a resizable display follows
 its window in the computer screen's pixels), `desktop-splash.patch` (the
-desktop opens on a splash rather than a black window) and `desktop-wake.patch`
-(a sleeping phone is woken before the desktop's display is made). The files
-they change say so.
+desktop opens on a splash rather than a black window), `desktop-wake.patch`
+(a sleeping phone is woken before the desktop's display is made),
+`flex-encoder-limit.patch` (a display grows no larger than the phone can
+encode), `desktop-rotation.patch` (a rotation held for the desktop comes off
+when it ends), `desktop-fps.patch` (the pictures of each second are counted),
+`desktop-mouse.patch` (the computer's left button is a mouse's on the desktop)
+and `phone-wake.patch` (a left click wakes a sleeping phone). The files they
+change say so.
 
 Neither is `scrcpy` (`scrcpy.exe` on Windows), the client: it is built from
-scrcpy's source at that release, by scrcpy's own release scripts, with one
-change by this project, `openandroiddex-scrcpy/pointer-shapes.patch` (the
+scrcpy's source at that release, by scrcpy's own release scripts, with two
+changes by this project, `openandroiddex-scrcpy/pointer-shapes.patch` (the
 desktop window's cursor takes the shape the phone asks for, such as a double
-arrow over a window's resize edge). The files it changes say so. Everything
+arrow over a window's resize edge) and `openandroiddex-scrcpy/hover-leave.patch`
+(the phone is told when the pointer leaves the window). The files they change
+say so. Everything
 else in the release archive — adb, the Windows libraries, the images — is the
 release's own.
 

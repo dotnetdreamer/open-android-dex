@@ -1041,6 +1041,11 @@ pub(crate) fn link_lost(_app: &AppHandle, phone: &str) {
     }
 }
 
+/// Whether anything a phone sent is on its way here.
+pub(crate) fn on_the_way() -> bool {
+    !flights().is_empty()
+}
+
 /// This app is exiting: everything on its way stops, its part and reservation removed.
 pub(crate) fn stop_all() {
     let all: Vec<Arc<Flight>> = flights().values().cloned().collect();

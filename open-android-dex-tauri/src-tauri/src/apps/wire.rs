@@ -127,6 +127,15 @@ pub fn pointer(buttons: u8, x: u16, y: u16, meta: u32) -> Vec<u8> {
     frame(POINTER, &p)
 }
 
+/// What a [`pointer`] message says besides where it is: the buttons and the
+/// modifiers held. None of any other message.
+pub fn pointer_of(message: &[u8]) -> Option<(u8, u32)> {
+    match message {
+        [POINTER, _, _, _, _, buttons, _, _, _, _, meta @ ..] => Some((*buttons, u32::from_be_bytes(meta.try_into().ok()?))),
+        _ => None,
+    }
+}
+
 pub fn scroll(x: u16, y: u16, h: f32, v: f32, meta: u32) -> Vec<u8> {
     let mut p = Vec::with_capacity(16);
     p.extend_from_slice(&x.to_be_bytes());
@@ -146,6 +155,14 @@ pub fn key(down: bool, repeat: u8, code: u16, meta: u32) -> Vec<u8> {
     frame(KEY, &p)
 }
 
+/// What a [`key`] message says: down or up, and which key. None of any other message.
+pub fn key_of(message: &[u8]) -> Option<(bool, u16)> {
+    match message {
+        [KEY, _, _, _, _, down, _, hi, lo, ..] => Some((*down != 0, u16::from_be_bytes([*hi, *lo]))),
+        _ => None,
+    }
+}
+
 pub fn text(s: &str) -> Vec<u8> {
     frame(TEXT, s.as_bytes())
 }
@@ -162,6 +179,14 @@ pub fn touch(fingers: &[super::game::engine::Finger]) -> Vec<u8> {
         p.extend_from_slice(&f.y.to_be_bytes());
     }
     frame(TOUCH, &p)
+}
+
+/// Which fingers a [`touch`] message says are down. None of any other message.
+pub fn fingers_of(message: &[u8]) -> Option<impl Iterator<Item = u8> + Clone + '_> {
+    match message {
+        [TOUCH, _, _, _, _, _, fingers @ ..] => Some(fingers.chunks(5).map(|f| f[0])),
+        _ => None,
+    }
 }
 
 /// A game controller's state, in its slot.
@@ -186,6 +211,9 @@ pub fn video(data: &[u8]) -> Option<(u8, u64, &[u8])> {
 /// The phone's mark on a key frame (the decoder needs no telling; a still does, link.rs).
 pub const VIDEO_KEY: u8 = 1;
 pub const VIDEO_CONFIG: u8 = 2;
+/// Not the phone's mark but link.rs's, for the window: the phone waits to hear
+/// that this picture has been decoded (link::Link::decoded).
+pub const VIDEO_OWED: u8 = 0x80;
 
 #[cfg(test)]
 mod tests {
@@ -202,6 +230,8 @@ mod tests {
         assert_eq!(String::from_utf8(a.data).unwrap(), r#"{"pkg":"com.android.settings","t":"open"}"#);
         let b = read(&mut r).unwrap().unwrap();
         assert_eq!((b.kind, b.data), (POINTER, vec![1, 1, 44, 2, 188, 0, 0, 16, 0]));
+        assert_eq!(pointer_of(&pointer(1, 300, 700, 0x1000)), Some((1, 0x1000)));
+        assert_eq!(pointer_of(&key(true, 2, 66, 0)), None);
         let c = read(&mut r).unwrap().unwrap();
         assert_eq!((c.kind, c.data), (KEY, vec![1, 2, 0, 66, 0, 0, 0, 0]));
         assert!(read(&mut r).unwrap().is_none());

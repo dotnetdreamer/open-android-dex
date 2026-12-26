@@ -206,6 +206,11 @@ final class AppAudio {
         }
 
         @Override
+        public boolean inUse(String server) {
+            return AppServers.inUse(server);
+        }
+
+        @Override
         public void log(String line) {
             AppServer.log(line);
         }

@@ -12,7 +12,9 @@
     <true/>
     <!--
       Two more, the application and team identifiers, have to match the
-      provisioning profile. appstore/appstore.sh adds them from it when it signs.
+      provisioning profile. appstore/appstore.sh adds them from it when it signs,
+      and the name of a folder shared with Finder's side, which begins with the
+      team's identifier.
     -->
     <!-- adb talks to the phone over the USB cable. -->
     <key>com.apple.security.device.usb</key>

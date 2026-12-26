@@ -13,7 +13,11 @@ Mac: Apple's tools run nowhere else.
    Mac.
 3. **Provisioning profile.** Download the app's Mac App Store profile from
    developer.apple.com and save it as `src-tauri/embedded.provisionprofile`. Git
-   ignores it.
+   ignores it. The part of the app that shows a phone in Finder has an identifier
+   of its own, `com.ccrstech.openandroiddex.finder` (`.files` in the edition from
+   GitHub, see FILES_ID in `appstore.sh`). A profile for that one may go to
+   `src-tauri/embedded.files.provisionprofile`. Without it that part is signed
+   with no identifier, and Apple's check takes it like that.
 4. **API key**, from App Store Connect → Users and Access → Integrations. Put
    `AuthKey_….p8` in `~/.appstoreconnect/private_keys/`, and the issuer ID in
    `~/.appstoreconnect/open-android-dex.env`:
@@ -45,6 +49,9 @@ Keep all of these out of this repo: it is public.
    that package and signs it to run on this Mac, to try with a phone before
    uploading. `upload` sends the same package, and only if it passed the check and
    hasn't changed since.
+   macOS keeps the folders of a sandboxed program for its signature. So on a Mac
+   where the copy from `test` has run, it may ask once whether the app from the
+   store may access data from other apps. Choose Allow. Nobody else is asked.
 4. On App Store Connect, choose the new build for the version, paste
    `review-notes.txt` into the App Review notes, and submit.
 

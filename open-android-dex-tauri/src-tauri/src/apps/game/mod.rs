@@ -1,20 +1,29 @@
 //! Game controls: keyboard and mouse for touch-only games, in an Android
-//! app's window (doc/game-mode.md).
+//! app's window (doc/game-mode.md) and in the one of the phone's own screen
+//! (doc/phone-screen.md, "Game controls").
 //!
-//! Each Android app's window has a [`Session`]. While its controls are on,
+//! Each of these windows has a [`Session`]. While its controls are on,
 //! the window hands it the keys a control is bound to and every mouse event,
 //! and sends the phone no mouse of its own; the session runs the engine
 //! (engine.rs) on a thread of its own and sends the fingers it makes on the
 //! window's connection (Wire's 0x24), and asks the window to capture the
 //! pointer while a look area wants it. The controls themselves are the game's
-//! file (layout.rs), set up in the editor (editor.rs).
+//! file (layout.rs), set up in the editor: a page (page.rs) in a window of the
+//! app's (editor.rs), or of a program of its own (apart.rs).
+//!
+//! An app's window has one app, the phone's own screen whichever is in front
+//! there. The controls stay that app's: they rest while another one is in
+//! front, or none, or the phone is held the way they are not made for, and are
+//! back as soon as they fit again ([`Session::follow`]).
 
+pub mod apart;
 pub mod editor;
 pub mod engine;
 #[cfg(debug_assertions)]
 pub mod hook;
 pub mod keys;
 pub mod layout;
+pub mod page;
 
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
@@ -25,9 +34,9 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use serde_json::json;
-use tauri::Manager;
 
-use super::link::Link;
+use super::around::Program;
+use super::link::{App, Link};
 use super::wire;
 use engine::{Engine, Event, Finger, Input};
 use layout::{Control, Layout, Shape};
@@ -74,13 +83,26 @@ enum Msg {
     Stop(Option<Sender<()>>),
 }
 
-/// An Android app's window's game controls.
+/// The controls that are on: whose they are, and the way to their engine.
+struct Running {
+    pkg: String,
+    engine: Sender<Msg>,
+}
+
+/// A window's game controls.
 pub struct Session {
     me: Weak<Session>,
-    app: tauri::AppHandle,
+    program: Program,
     pub id: u64,
-    pub pkg: String,
-    label: Mutex<String>,
+    /// Whose the controls are: the window's app, or on the phone's own screen
+    /// the one in front there. None: there is none in front.
+    app: Mutex<Option<App>>,
+    /// The window shows the phone's own screen.
+    screen: bool,
+    /// One change at a time, the person's, the editor's or the phone's: none
+    /// starts controls for an app that has just left. The engine's thread, which
+    /// the others wait for, never asks for it.
+    changing: Mutex<()>,
     on: AtomicBool,
     captured: AtomicBool,
     /// What the window must hand the session instead of the phone, while on.
@@ -91,19 +113,31 @@ pub struct Session {
     /// in each new engine, which starts with nothing held ([`Engine::press_again`]).
     held: Mutex<HashSet<Input>>,
     window: Mutex<Option<(Arc<Link>, Arc<dyn Shell>)>>,
-    running: Mutex<Option<Sender<Msg>>>,
+    running: Mutex<Option<Running>>,
     /// The window has shown its app: the controls may come on by themselves.
     live: AtomicBool,
 }
 
 impl Session {
-    pub fn new(app: &tauri::AppHandle, id: u64, pkg: &str, label: &str) -> Arc<Session> {
+    /// The controls of the app `pkg`, in a window of its own.
+    pub fn new(program: impl Into<Program>, id: u64, pkg: &str, label: &str) -> Arc<Session> {
+        Session::make(program.into(), id, Some(App { pkg: pkg.to_string(), label: label.to_string() }), false)
+    }
+
+    /// The controls of whichever app is in front on the phone's own screen: none, until the phone has said so ([`Session::in_front`]).
+    #[cfg_attr(not(feature = "screen"), allow(dead_code))]
+    pub fn of_screen(program: impl Into<Program>, id: u64) -> Arc<Session> {
+        Session::make(program.into(), id, None, true)
+    }
+
+    fn make(program: Program, id: u64, app: Option<App>, screen: bool) -> Arc<Session> {
         Arc::new_cyclic(|me| Session {
             me: me.clone(),
-            app: app.clone(),
+            program,
             id,
-            pkg: pkg.to_string(),
-            label: Mutex::new(label.to_string()),
+            app: Mutex::new(app),
+            screen,
+            changing: Mutex::new(()),
             on: AtomicBool::new(false),
             captured: AtomicBool::new(false),
             bound: Mutex::new(HashSet::new()),
@@ -136,20 +170,27 @@ impl Session {
     /// An event for the engine.
     pub fn event(&self, e: Event) {
         hold(&mut self.held.lock().unwrap(), &e);
-        if let Some(tx) = self.running.lock().unwrap().as_ref() {
-            let _ = tx.send(Msg::Event(e, Instant::now()));
+        if let Some(r) = self.running.lock().unwrap().as_ref() {
+            let _ = r.engine.send(Msg::Event(e, Instant::now()));
         }
     }
 
-    pub fn label(&self) -> String {
-        self.label.lock().unwrap().clone()
+    /// Whose the controls are now. None: no app is in front on the phone's own screen, so there is nothing to set any up for.
+    pub fn app(&self) -> Option<App> {
+        self.app.lock().unwrap().clone()
     }
 
     /// The phone's own name for the app, once it says it.
     pub fn named(&self, name: &str) {
-        if !name.is_empty() {
-            *self.label.lock().unwrap() = name.to_string();
+        if let Some(app) = self.app.lock().unwrap().as_mut().filter(|_| !name.is_empty()) {
+            app.label = name.to_string();
         }
+    }
+
+    /// The phone's own screen shows this app now, or none.
+    pub fn in_front(&self, app: Option<App>) {
+        *self.app.lock().unwrap() = app;
+        self.follow();
     }
 
     fn link(&self) -> Option<Arc<Link>> {
@@ -160,7 +201,8 @@ impl Session {
         self.window.lock().unwrap().as_ref().map(|(_, s)| s.clone())
     }
 
-    fn note(&self, text: &str) {
+    /// A note in the window, which fades.
+    pub fn note(&self, text: &str) {
         if let Some(s) = self.shell() {
             s.game_note(Some(text.to_string()), false);
         }
@@ -171,19 +213,24 @@ impl Session {
     }
 
     /// Where this computer keeps the games' controls.
-    pub fn dir(app: &tauri::AppHandle) -> Option<PathBuf> {
-        app.path().app_config_dir().ok().map(|d| d.join("game-controls"))
+    fn dir(&self) -> Option<PathBuf> {
+        self.program.settings().map(|d| d.join("game-controls"))
     }
 
-    /// This game's file, as it is now.
+    /// The file of the game `pkg`, as it is now.
+    fn file(&self, pkg: &str) -> Option<Layout> {
+        layout::load(&self.dir()?, pkg)
+    }
+
+    /// The file of the game in the window.
     pub fn layout(&self) -> Option<Layout> {
-        layout::load(&Session::dir(&self.app)?, &self.pkg)
+        self.file(&self.app()?.pkg)
     }
 
     /// The shape of the window's picture now.
     pub fn shape(&self) -> Option<Shape> {
-        let asked = self.link()?.asked();
-        (asked.w > 0 && asked.h > 0).then(|| Shape::of(asked.w, asked.h))
+        let d = self.link()?.display();
+        (d.w > 0 && d.h > 0).then(|| Shape::of(d.w, d.h))
     }
 
     /// Whether F8 and ⌘G are the controls' in this window: only once its game
@@ -202,10 +249,10 @@ impl Session {
             self.set_on(false, true);
             return;
         }
-        let Some(shape) = self.shape() else { return };
+        let (Some(_), Some(shape)) = (self.app(), self.shape()) else { return };
         match self.layout() {
             Some(l) if l.warned && l.controls(shape).is_some() => self.set_on(true, true),
-            Some(l) if l.warned && l.controls(shape.other()).is_some() => self.note(&other_shape_note(shape.other())),
+            Some(l) if l.warned && l.controls(shape.other()).is_some() => self.note(&other_shape_note(shape.other(), self.screen)),
             _ => self.set_up(),
         }
     }
@@ -213,25 +260,56 @@ impl Session {
     /// More's "Set up game controls…": the editor, on a thread of its own.
     pub fn set_up(&self) {
         let Some(me) = self.me.upgrade() else { return };
-        let _ = std::thread::Builder::new().name("game-editor".into()).spawn(move || editor::open(me));
+        let _ = std::thread::Builder::new().name("game-editor".into()).spawn(move || me.program.clone().edit_controls(me));
     }
 
     /// The controls on or off; `say` from a person's own asking, which this
     /// game remembers for its next window.
     pub fn set_on(&self, on: bool, say: bool) {
-        self.switch(on, say);
+        {
+            let _one = self.changing.lock().unwrap();
+            self.switch(on, say);
+        }
         self.game_mode();
+    }
+
+    /// The controls as they are to be on the phone's own screen: those of the
+    /// app in front, if they are on for it and made for the way the phone is
+    /// held, and else none. What the app remembers stays as it is. Heard on the
+    /// link's thread, which waits for nobody: done on one of its own.
+    pub fn follow(&self) {
+        let Some(me) = self.me.upgrade().filter(|me| me.screen) else { return };
+        let _ = std::thread::Builder::new().name("game-front".into()).spawn(move || {
+            let _one = me.changing.lock().unwrap();
+            let file = me.layout();
+            let fit = me.shape().is_some_and(|shape| file.as_ref().is_some_and(|l| l.controls(shape).is_some()));
+            let whose = me.running.lock().unwrap().as_ref().map(|r| r.pkg.clone());
+            if me.is_on() && !(fit && whose == me.app().map(|app| app.pkg)) {
+                me.stop();
+                log::info!("game: {}: controls rest", whose.unwrap_or_default());
+            }
+            if !me.is_on() && me.live.load(Ordering::SeqCst) && fit && file.is_some_and(|l| l.on && l.warned) {
+                me.switch(true, false);
+            }
+        });
     }
 
     /// Game mode, for the phone's own controller (apps/controller.rs): whether
     /// this window has its controls on now — its phone's notification offers
-    /// the controller while one of its windows does.
+    /// the controller while one of its windows does. Not the phone's own screen's:
+    /// the controller would be on that very screen.
     fn game_mode(&self) {
+        if self.screen {
+            return;
+        }
         let on = self.is_on();
         super::controller::game_controls(self.id, if on { super::phone_of_window(self.id) } else { None }, on);
     }
 
+    /// Under `changing`.
     fn switch(&self, on: bool, say: bool) {
+        // Another app may have come to the phone's front since this was asked for: its own controls, then, or none.
+        let app = self.app().unwrap_or_default();
         if on {
             // The controls there were go first, whatever comes of these: Done with
             // every control removed leaves none working.
@@ -241,20 +319,20 @@ impl Session {
             let Some(controls) = self.layout().and_then(|l| l.controls(shape).cloned()) else {
                 if was {
                     self.note("Game controls off.");
-                    log::info!("game: {}: controls off, none set up for this shape", self.pkg);
+                    log::info!("game: {}: controls off, none set up for this shape", app.pkg);
                 }
                 return;
             };
-            let Some(layout) = self.layout() else { return };
             // Whatever the mouse held on the phone is let go: the fingers' stream is the display's now.
             link.send(wire::json(&json!({"t": "leave"})));
             let takes: Vec<String> = engine::mouse_keys(&controls).iter().map(|k| keys::label(k.name(), Session::is_mac())).collect();
-            self.start(link, shell, controls, shape);
+            let many = controls.len();
+            self.start(link, shell, &app.pkg, controls, shape);
             if say {
                 self.remember(true);
             }
             self.note(&on_note(&takes, keys::has_key_under_escape()));
-            log::info!("game: {}: controls on ({} of them, {})", self.pkg, layout.controls(shape).map_or(0, |c| c.len()), shape.name());
+            log::info!("game: {}: controls on ({many} of them, {})", app.pkg, shape.name());
         } else {
             let was = self.is_on();
             self.stop();
@@ -263,29 +341,37 @@ impl Session {
             }
             if was && say {
                 self.note("Game controls off.");
-                log::info!("game: {}: controls off", self.pkg);
+                log::info!("game: {}: controls off", app.pkg);
             }
         }
     }
 
-    /// The editor's Done: stored, on, and the game brought forward.
-    pub fn apply(&self, mut layout: Layout) -> Result<(), String> {
-        let dir = Session::dir(&self.app).ok_or("no place for the controls on this computer")?;
-        layout.pkg = self.pkg.clone();
+    /// The editor's Done, for the `app` it was opened for: stored, on, and the
+    /// window brought forward. While the phone's own screen shows another app
+    /// they only wait for that one.
+    pub fn apply(&self, app: &App, mut layout: Layout) -> Result<(), String> {
+        let dir = self.dir().ok_or("no place for the controls on this computer")?;
+        layout.pkg = app.pkg.clone();
         layout.warned = true;
         layout.on = true;
         self.store(&dir, &layout)?;
-        self.set_on(true, false);
+        {
+            let _one = self.changing.lock().unwrap();
+            if self.app().is_some_and(|there| there.pkg == app.pkg) {
+                self.switch(true, false);
+            }
+        }
+        self.game_mode();
         if let Some(s) = self.shell() {
             s.bring_forward();
         }
         Ok(())
     }
 
-    /// The warning was read and accepted for this game: remembered on this computer.
-    pub fn warned(&self) -> Result<(), String> {
-        let dir = Session::dir(&self.app).ok_or("no place for the controls on this computer")?;
-        let mut l = self.layout().unwrap_or_else(|| Layout { pkg: self.pkg.clone(), name: self.label(), ..Layout::default() });
+    /// The warning was read and accepted for the game `app`: remembered on this computer.
+    pub fn warned(&self, app: &App) -> Result<(), String> {
+        let dir = self.dir().ok_or("no place for the controls on this computer")?;
+        let mut l = self.file(&app.pkg).unwrap_or_else(|| Layout { pkg: app.pkg.clone(), name: app.label.clone(), ..Layout::default() });
         l.warned = true;
         self.store(&dir, &l)
     }
@@ -295,7 +381,7 @@ impl Session {
         let stored = layout::store(dir, l)?;
         if let Some(aside) = stored.set_aside {
             let name = aside.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            log::warn!("game: {}: the controls file there did not read; it is kept as {}", self.pkg, aside.display());
+            log::warn!("game: {}: the controls file there did not read; it is kept as {}", l.pkg, aside.display());
             self.note(&set_aside_note(&name));
         }
         Ok(())
@@ -303,11 +389,11 @@ impl Session {
 
     /// `on` kept in the game's file for its next window.
     fn remember(&self, on: bool) {
-        let (Some(dir), Some(mut l)) = (Session::dir(&self.app), self.layout()) else { return };
+        let (Some(dir), Some(mut l)) = (self.dir(), self.layout()) else { return };
         if l.on != on {
             l.on = on;
             if let Err(e) = self.store(&dir, &l) {
-                log::warn!("game: {}: could not keep the controls' state: {e}", self.pkg);
+                log::warn!("game: {}: could not keep the controls' state: {e}", l.pkg);
             }
         }
     }
@@ -322,6 +408,10 @@ impl Session {
         if self.live.swap(true, Ordering::SeqCst) {
             return;
         }
+        if self.screen {
+            self.follow();
+            return;
+        }
         let (Some(shape), Some(l)) = (self.shape(), self.layout()) else { return };
         if l.on && l.warned && l.controls(shape).is_some() {
             self.set_on(true, false);
@@ -330,22 +420,28 @@ impl Session {
 
     /// The window is gone.
     pub fn closed(&self) {
-        self.stop();
-        super::controller::game_controls(self.id, None, false);
-        editor::closed(&self.app, self.id);
-        *self.window.lock().unwrap() = None;
+        {
+            let _one = self.changing.lock().unwrap();
+            self.stop();
+            // From here on nothing starts them again.
+            *self.window.lock().unwrap() = None;
+        }
+        if !self.screen {
+            super::controller::game_controls(self.id, None, false);
+        }
+        self.program.controls_closed(self.id);
     }
 
     fn stop(&self) {
         let was = self.on.swap(false, Ordering::SeqCst);
         self.bound.lock().unwrap().clear();
-        let Some(tx) = self.running.lock().unwrap().take() else { return };
+        let Some(Running { pkg, engine }) = self.running.lock().unwrap().take() else { return };
         let (done_tx, done_rx) = mpsc::channel();
         // Its last fingers lifted and the mouse given back before anything starts again.
-        let ended = tx.send(Msg::Stop(Some(done_tx))).is_ok() && done_rx.recv_timeout(Duration::from_millis(300)).is_ok();
+        let ended = engine.send(Msg::Stop(Some(done_tx))).is_ok() && done_rx.recv_timeout(Duration::from_millis(300)).is_ok();
         if !ended {
             // Its thread did not answer: the same here, so nothing stays held whatever it is doing.
-            log::warn!("game: {}: the controls' thread did not stop in time; their fingers are lifted and the mouse given back here", self.pkg);
+            log::warn!("game: {pkg}: the controls' thread did not stop in time; their fingers are lifted and the mouse given back here");
             if let Some(link) = self.link() {
                 link.send(wire::touch(&[]));
             }
@@ -361,18 +457,19 @@ impl Session {
         }
     }
 
-    fn start(&self, link: Arc<Link>, shell: Arc<dyn Shell>, controls: Vec<Control>, shape: Shape) {
+    fn start(&self, link: Arc<Link>, shell: Arc<dyn Shell>, pkg: &str, controls: Vec<Control>, shape: Shape) {
         let (tx, rx) = mpsc::channel();
-        let asked = link.asked();
-        let engine = Engine::new(&controls, (asked.w as u16, asked.h as u16), asked.dpi as u16);
+        let d = link.display();
+        let engine = Engine::new(&controls, (d.w as u16, d.h as u16), d.dpi as u16);
         *self.bound.lock().unwrap() = engine.bound();
         self.on.store(true, Ordering::SeqCst);
-        *self.running.lock().unwrap() = Some(tx);
+        *self.running.lock().unwrap() = Some(Running { pkg: pkg.to_string(), engine: tx });
         shell.controls(true);
         let Some(me) = self.me.upgrade() else { return };
+        let pkg = pkg.to_string();
         let _ = std::thread::Builder::new()
             .name(format!("game-{}", self.id))
-            .spawn(move || me.run(engine, link, shell, shape, rx));
+            .spawn(move || me.run(engine, &pkg, link, shell, shape, rx));
     }
 
     /// The keys held as the controls' now.
@@ -381,13 +478,13 @@ impl Session {
     }
 
     /// The engine's thread: events in, fingers out, the pointer taken and given back.
-    fn run(&self, mut engine: Engine, link: Arc<Link>, shell: Arc<dyn Shell>, mut shape: Shape, rx: Receiver<Msg>) {
+    fn run(&self, mut engine: Engine, pkg: &str, link: Arc<Link>, shell: Arc<dyn Shell>, mut shape: Shape, rx: Receiver<Msg>) {
         let origin = Instant::now();
         // A key held across F8 off and on is the new engine's at once.
         engine.press_again(&self.held(), origin.elapsed());
         let mut sent: Vec<Finger> = Vec::new();
         let mut captured = false;
-        let mut size = link.asked();
+        let mut size = link.display();
         let mut done: Option<Sender<()>> = None;
         // A new connection starts with nothing held on the phone: what is held is sent on it again, nothing included.
         let mut generation = link.generation();
@@ -408,21 +505,28 @@ impl Session {
             }
             let now = origin.elapsed();
             engine.tick(now);
-            let asked = link.asked();
-            if asked != size && asked.w > 0 && asked.h > 0 {
-                size = asked;
-                let now_shape = Shape::of(asked.w, asked.h);
+            let d = link.display();
+            if d != size && d.w > 0 && d.h > 0 {
+                size = d;
+                let now_shape = Shape::of(d.w, d.h);
                 if now_shape == shape {
                     // Everything let go for the new size; what is still held, held again.
-                    engine.handle(Event::Size { w: asked.w as u16, h: asked.h as u16, dpi: asked.dpi as u16 }, now);
+                    engine.handle(Event::Size { w: d.w as u16, h: d.h as u16, dpi: d.dpi as u16 }, now);
                     engine.press_again(&self.held(), now);
                 } else {
                     // Wide ↔ tall: the game's other set of controls, or off with a note.
-                    match self.layout().and_then(|l| l.controls(now_shape).cloned()) {
+                    match self.file(pkg).and_then(|l| l.controls(now_shape).cloned()) {
                         Some(controls) => {
-                            engine = Engine::new(&controls, (asked.w as u16, asked.h as u16), asked.dpi as u16);
+                            engine = Engine::new(&controls, (d.w as u16, d.h as u16), d.dpi as u16);
                             *self.bound.lock().unwrap() = engine.bound();
                             engine.press_again(&self.held(), now);
+                            shape = now_shape;
+                        }
+                        // The phone was turned, by the person or by the next app, and may be turned back:
+                        // nothing is held or taken until `follow`, which hears of the turn as well, ends this.
+                        None if self.screen => {
+                            engine = Engine::new(&[], (d.w as u16, d.h as u16), d.dpi as u16);
+                            self.bound.lock().unwrap().clear();
                             shape = now_shape;
                         }
                         None => {
@@ -430,7 +534,7 @@ impl Session {
                             self.bound.lock().unwrap().clear();
                             self.running.lock().unwrap().take();
                             shell.controls(false);
-                            shell.game_note(Some(other_shape_note(shape)), false);
+                            shell.game_note(Some(other_shape_note(shape, false)), false);
                             super::controller::game_controls(self.id, None, false);
                             break;
                         }
@@ -565,13 +669,20 @@ fn set_aside_note(name: &str) -> String {
     format!("Couldn't read this game's old controls. They were kept as “{name}”.")
 }
 
+/// What controls `made` for one shape are for, in words: a window of an app's, or the phone's own `screen`.
+fn made_for(made: Shape, screen: bool) -> &'static str {
+    match (made, screen) {
+        (Shape::Wide, false) => "a wide window",
+        (Shape::Tall, false) => "a tall window",
+        (Shape::Wide, true) => "a phone held sideways",
+        (Shape::Tall, true) => "a phone held upright",
+    }
+}
+
 /// The note for controls set up for `made` only.
-fn other_shape_note(made: Shape) -> String {
-    let (a, b) = match made {
-        Shape::Wide => ("wide", "wide"),
-        Shape::Tall => ("tall", "tall"),
-    };
-    format!("These controls are for a {a} window. Make this window {b}, or set them up again.")
+fn other_shape_note(made: Shape, screen: bool) -> String {
+    let then = if screen { "Turn your phone".to_string() } else { format!("Make this window {}", made.name()) };
+    format!("These controls are for {}. {then}, or set them up again.", made_for(made, screen))
 }
 
 /// The game's name as the editor's title says it.
@@ -585,8 +696,9 @@ mod tests {
 
     #[test]
     fn the_notes_say_what_the_plan_says() {
-        assert_eq!(other_shape_note(Shape::Wide), "These controls are for a wide window. Make this window wide, or set them up again.");
-        assert_eq!(other_shape_note(Shape::Tall), "These controls are for a tall window. Make this window tall, or set them up again.");
+        assert_eq!(other_shape_note(Shape::Wide, false), "These controls are for a wide window. Make this window wide, or set them up again.");
+        assert_eq!(other_shape_note(Shape::Tall, false), "These controls are for a tall window. Make this window tall, or set them up again.");
+        assert_eq!(other_shape_note(Shape::Wide, true), "These controls are for a phone held sideways. Turn your phone, or set them up again.");
         let named = |keys: &[&str]| keys.iter().map(|k| k.to_string()).collect::<Vec<_>>();
         assert_eq!(on_note(&named(&["the key under Esc"]), true), "Game controls on. Press the key under Esc to aim.");
         assert_eq!(on_note(&named(&["Q"]), true), "Game controls on. Press Q to aim.");
@@ -601,6 +713,105 @@ mod tests {
         assert!(keys::is_jis(u32::from_be_bytes(*b"JIS ")) && !keys::is_jis(u32::from_be_bytes(*b"ANSI")) && !keys::is_jis(u32::from_be_bytes(*b"ISO ")));
         assert_eq!(set_aside_note("a.b.unreadable.json"), "Couldn't read this game's old controls. They were kept as “a.b.unreadable.json”.");
         assert_eq!(editor_title("Calculator"), "Controls for Calculator");
+    }
+
+    /// The small program around a window, with a settings folder of the test's own.
+    struct Around(PathBuf);
+
+    impl crate::apps::around::Around for Around {
+        fn bin(&self) -> Result<PathBuf, String> {
+            Err("none".into())
+        }
+        fn start_adb(&self) -> Result<(), String> {
+            Ok(())
+        }
+        fn settings(&self) -> Option<PathBuf> {
+            Some(self.0.clone())
+        }
+        fn sound(&self) -> (bool, bool) {
+            (false, false)
+        }
+        fn set_sound(&self, _serial: &str, _forward: bool, _duplicate: bool) {}
+        fn muted_changed(&self, _serial: &str) {}
+        fn copied_text(&self, _phone: &str, _text: &str, _fresh: bool) {}
+        fn copied_files(&self, _serial: &str, _phone: &str, _said: &serde_json::Value) {}
+    }
+
+    /// A window that only remembers its notes.
+    #[derive(Default)]
+    struct Window(Mutex<Vec<String>>);
+
+    impl Shell for Window {
+        fn capture(&self, _on: bool) {}
+        fn game_note(&self, text: Option<String>, _busy: bool) {
+            self.0.lock().unwrap().extend(text);
+        }
+        fn bring_forward(&self) {}
+        fn picture_frame(&self) -> Option<Frame> {
+            None
+        }
+    }
+
+    #[test]
+    fn on_the_phone_s_own_screen_they_rest_and_come_back_with_their_app() {
+        use crate::apps::link::DisplaySize;
+        let settings = std::env::temp_dir().join(format!("oadx-game-front-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&settings);
+        let dir = settings.join("game-controls");
+        let game = App { pkg: "org.game".into(), label: "A game".into() };
+        let made = Layout { pkg: game.pkg.clone(), name: game.label.clone(), tall: Some(layout::starter(Shape::Tall, 1080.0, 2400.0)), on: true, warned: true, ..Layout::default() };
+        layout::store(&dir, &made).unwrap();
+        let (s, window) = (Session::of_screen(Program::new(Around(settings.clone())), 1), Arc::new(Window::default()));
+        let (link, _heard) = crate::apps::link::alone();
+        let (upright, turned) = (DisplaySize { w: 1080, h: 2400, dpi: 420 }, DisplaySize { w: 2400, h: 1080, dpi: 420 });
+        link.ask_size(upright);
+        s.attach(link.clone(), window.clone());
+        // It works on a thread of its own. What is not to happen is waited for a moment, too.
+        let comes_to = |on: bool| (0..100).any(|_| s.is_on() == on || { std::thread::sleep(Duration::from_millis(20)); false });
+        let stays_off = || { std::thread::sleep(Duration::from_millis(80)); !s.is_on() };
+
+        s.in_front(Some(game.clone()));
+        assert!(stays_off(), "the window has no picture yet");
+        s.live();
+        assert!(comes_to(true));
+        s.in_front(None);
+        assert!(comes_to(false), "the home screen");
+        assert!(!s.shortcut_is_ours(), "F8 is the phone's there");
+        s.in_front(Some(App { pkg: "org.other".into(), label: "Another".into() }));
+        assert!(stays_off(), "nothing is set up for this one");
+        s.in_front(Some(game.clone()));
+        assert!(comes_to(true));
+        // Held the way they are not made for, and upright again.
+        link.ask_size(turned);
+        s.follow();
+        assert!(comes_to(false));
+        window.0.lock().unwrap().clear();
+        s.toggle();
+        assert!(stays_off());
+        assert_eq!(window.0.lock().unwrap().as_slice(), [other_shape_note(Shape::Tall, true)]);
+        link.ask_size(upright);
+        s.follow();
+        assert!(comes_to(true));
+        assert!(layout::load(&dir, "org.game").unwrap().on, "resting is not turning off");
+        // Turned off by the person they stay off, also when the game comes back.
+        s.toggle();
+        assert!(!s.is_on() && !layout::load(&dir, "org.game").unwrap().on);
+        s.in_front(None);
+        s.in_front(Some(game.clone()));
+        assert!(stays_off());
+        s.toggle();
+        assert!(s.is_on());
+        // Done for the game while another app is in front: kept, and on once it is back.
+        s.in_front(Some(App { pkg: "org.other".into(), label: "Another".into() }));
+        assert!(comes_to(false));
+        s.apply(&game, made).unwrap();
+        assert!(stays_off());
+        s.in_front(Some(game.clone()));
+        assert!(comes_to(true));
+        s.closed();
+        s.in_front(Some(game));
+        assert!(stays_off(), "the window is gone");
+        let _ = std::fs::remove_dir_all(&settings);
     }
 
     #[test]
