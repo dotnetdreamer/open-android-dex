@@ -71,6 +71,7 @@ final class Bar: NSObject, NSApplicationDelegate, NSMenuDelegate {
       // What follows it, when that is no verb of its own.
       func more() -> String { w.first.map { !$0.hasPrefix("--") } ?? false ? w.removeFirst() : "" }
       switch verb {
+      case "--stay": stayed()
       case "--files": files(more(), open: true)
       case "--folder": files(more(), open: false)
       case "--screen": screen(more())
@@ -82,6 +83,15 @@ final class Bar: NSObject, NSApplicationDelegate, NSMenuDelegate {
       case "--app": _ = more()
       default: break
       }
+    }
+  }
+
+  /// The app's window has just been closed, and this icon is what is left of it: without a word the app would seem to have
+  /// gone, and to have been ended. In a moment, as a new icon is not in its place yet, and the card comes under it.
+  private func stayed() {
+    if leaving { dontQuit() }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [self] in
+      hint.show(on: icon, "Open Android DeX is still running", "Click its icon in the menu bar for your phone’s files and screen, to open the app, or to quit.")
     }
   }
 
@@ -402,13 +412,14 @@ enum Paths {
   static let remembered = home.appendingPathComponent("wireless-devices.json").path
 }
 
-/// The answer the app asks for at its first close, in the file both keep it in (the app's tray.rs).
+/// Whether this icon is here when the app's window is closed: it is until the person says otherwise, and in the App Store
+/// edition once they have said so. The app keeps the answer in this file too (its tray.rs).
 final class Settings {
   private let file = Paths.home.appendingPathComponent("tray.json")
   var stays: Bool {
     get {
       let all = (try? Data(contentsOf: file)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-      return all?["onClose"] as? String == "tray"
+      return (all?["onClose"] as? String).map { $0 == "tray" } ?? !sandboxed
     }
     set {
       try? FileManager.default.createDirectory(at: Paths.home, withIntermediateDirectories: true)

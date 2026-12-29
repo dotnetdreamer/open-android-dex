@@ -16,10 +16,11 @@
 //! slow work elsewhere, and the main thread is the window's.
 //!
 //! All of that is for a close that ends the app. Where the icon by the clock
-//! stays (tray.rs), a close loses nothing and asks nothing: with nothing open
-//! the app ends and the icon is what is left, and with something open only the
-//! window goes, and the app when that has ended too. Which of the two a close
-//! is, the first one asks ([`Question::first`]).
+//! stays (tray.rs), as it does until the person says otherwise, a close loses
+//! nothing and asks nothing: with nothing open the app ends and the icon is
+//! what is left, and with something open only the window goes, and the app when
+//! that has ended too. Only in the Mac App Store edition does the first close
+//! ask which of the two it is ([`Question::first`]).
 
 use std::sync::Mutex;
 use std::thread;

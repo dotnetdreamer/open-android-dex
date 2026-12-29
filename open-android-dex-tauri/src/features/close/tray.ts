@@ -12,7 +12,7 @@ import { IS_MAC } from "../../lib/host";
 export interface Tray {
   /** Whether this build has it. Without it nothing here is offered. */
   here: boolean;
-  /** What closing this window does; "ask": nobody has said yet. */
+  /** What closing this window does. "ask": the Mac App Store edition, before anybody has said. */
   onClose: "ask" | "tray" | "quit";
 }
 

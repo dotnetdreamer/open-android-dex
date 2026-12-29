@@ -149,9 +149,9 @@ impl Drop for Icon {
 const SEEN: &str = "Control Panel\\NotifyIconSettings";
 
 /// Windows 11 puts a new icon under the arrow "Show hidden icons". A person who
-/// just answered "Keep it there" saw it beside the clock in the question, and
-/// would look for it in vain. So it goes there, once: only while nobody has
-/// decided about it. Dragged under the arrow later, it stays there.
+/// has just read in the notice that it is by the clock would look for it in
+/// vain. So it goes there, once: only while nobody has decided about it. Dragged
+/// under the arrow later, it stays there.
 pub fn beside_the_clock() {
     std::thread::spawn(|| {
         let Ok(us) = std::env::current_exe() else { return };

@@ -2,9 +2,9 @@
 
 "Phone screen" opens what is on the phone's own screen in a window on the computer,
 to look at and to use with mouse and keyboard. It is offered at each phone of the
-small icon ([tray-and-files.md](tray-and-files.md)), as the first tile of the app's
-Apps page, and among our own tiles in the Apps window inside the desktop, which is
-also Start in the Windows 11 look.
+small icon ([tray-and-files.md](tray-and-files.md)), beside "Open desktop" on the
+app's Desktop page, as the first tile of its Apps page, and among our own tiles in
+the Apps window inside the desktop, which is also Start in the Windows 11 look.
 
 On Windows and on a Mac the window is our own: the one an app of the phone gets
 ([apps-on-pc.md](apps-on-pc.md)), with the whole screen in it. So it has what those

@@ -29,7 +29,7 @@ behind a program's back.
 | Pictures of files | `win/thumbs.rs` | Explorer's thumbnails, made small on the phone |
 | Cancel in Explorer | `win/cancelled.rs` | seeing it, and pressing it |
 | Dragged, cut or moved | `win/journal.rs`, `clip.rs`, `disk.rs` | where something came from, whether a move was meant, putting it back |
-| The app's side | `src-tauri/src/tray.rs`, `quit.rs`, `src/features/close/` | starting it, the first close's question, the Files buttons |
+| The app's side | `src-tauri/src/tray.rs`, `quit.rs`, `src/features/close/` | starting it, what a close does and asks, the Files buttons |
 | Into every build | `scripts/build-tray.mjs`, `src-tauri/windows/hooks.nsh` | built beside adb; ended before an installer replaces it |
 
 On a Mac the same Rust speaks to the phones, and what macOS wants is Swift:
@@ -45,12 +45,23 @@ On a Mac the same Rust speaks to the phones, and what macOS wants is Swift:
 
 ## Closing
 
-The first close asks once: **Keep it there**, **Quit** or **Cancel**. The
-answer is `onClose` in `tray.json`, beside the app's other settings. Both
-programs read and write it: the icon's menu has "Stay here when the app is
-closed", the window's Help menu "Keep the icon by the clock".
+The icon stays until the person says otherwise. What they said is `onClose` in
+`tray.json`, "tray" or "quit", beside the app's other settings. Both programs
+read and write it: the icon's menu has "Stay here when the app is closed", the
+window's Help menu "Keep the icon by the clock".
 
-With "tray", closing loses nothing and so asks nothing. With nothing open the
+Each time the window goes for it the icon says that it is there (`--stay`): a
+notice of Windows' own, on a Mac the card under the icon. Not one of macOS' own
+notifications, as a program has to ask before it may show those.
+
+In 0.3.41 this was a question at the first close: **Keep it there**, **Quit** or
+**Cancel**. A "Quit" that was meant for that one time held for good, and the
+question named the icon's menu as the place to change it, which is gone with the
+icon. **The Mac App Store edition still asks**: from there nothing may go on
+running after an app has quit without the person's consent (App Review guideline
+2.4.5), and `appstore/review-notes.txt` tells Apple that we ask.
+
+Where the icon stays, closing loses nothing and so asks nothing. With nothing open the
 app ends. With a desktop, a phone app's window or a Linux desktop open, or a
 file on its way from a phone, only the window goes; the app ends 45 seconds
 after the last of them has. A desktop that moves to Wi-Fi is closed for some
@@ -530,8 +541,22 @@ unlocked since it was started.
 - What Finder shows was asked of macOS and not looked at: the phone is in the list
   behind the sidebar, and its folder has our logo as its badge.
 
+**The icon without a question** (2026-12-29). On Windows 11, the app under a name of
+its own:
+
+- Never asked and with no `tray.json`, a close leaves the icon, and a second close
+  the same one. Each close brings one notice; what one looks like was seen by the
+  clock.
+- Switched off in the Help menu, a close ends everything, and so does Quit.
+
+On macOS 26.6 the icon's program alone: the card comes under an icon that is new in
+the menu bar, in the corner while a full-screen program hides the bar, and at the
+second close too.
+
 **Not run:**
 
+- The notice out of the Microsoft Store's package and in Windows 10; the whole Mac
+  app with the icon as its default; the App Store edition's question since then.
 - Android 10 and older, and 13 to 15: no such phone was here.
 - A phone that nobody has unlocked since it was started. What happens then is
   written after Android's documentation.

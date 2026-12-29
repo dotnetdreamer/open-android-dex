@@ -33,6 +33,8 @@ export interface DesktopActions {
   diagnostics: () => void;
   showDesktop: (d: DeviceInfo) => void;
   goWireless: (d: DeviceInfo) => void;
+  /** Its own screen in a window here, as the first tile of the Apps tab. */
+  screen: (d: DeviceInfo) => void;
   /** Its storage as a folder in Explorer or Finder; none in a build without it. */
   files?: (d: DeviceInfo) => void;
   home: () => void;
@@ -262,6 +264,7 @@ function content(props: Props): View {
                 <Icon name="play" size={15} />
                 Open desktop
               </button>
+              <ScreenButton phone={ready} onScreen={actions.screen} />
               {actions.files && (
                 <button
                   className="btn btn-secondary btn-lg"
@@ -485,6 +488,7 @@ function content(props: Props): View {
               <Icon name="play" size={15} />
               Open desktop again
             </button>
+            <ScreenButton phone={d} onScreen={actions.screen} />
             <button className="btn btn-secondary btn-lg" onClick={actions.chooseAnother}>
               Use another phone
             </button>
@@ -503,6 +507,20 @@ function content(props: Props): View {
       };
     }
   }
+}
+
+/** Beside "Open desktop": what the phone itself shows, for when its desktop is more than what is wanted. */
+function ScreenButton({ phone, onScreen }: { phone: DeviceInfo; onScreen: (d: DeviceInfo) => void }) {
+  return (
+    <button
+      className="btn btn-secondary btn-lg"
+      onClick={() => onScreen(phone)}
+      title={`${deviceName(phone)}'s own screen, in a window here`}
+    >
+      <Icon name="phone" size={16} />
+      Phone screen
+    </button>
+  );
 }
 
 /** The phone as a folder in Explorer, where this build can (close/tray.ts). */

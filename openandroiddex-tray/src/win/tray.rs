@@ -47,7 +47,7 @@ const REST: usize = 2;
 /// What this program can be told, by another run of it: `--files R5CT10TRY01`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Verb {
-    /// Be there.
+    /// Be there, and say so: the app's window has just been closed.
     Stay,
     /// A phone's files in Explorer, by its serial number or its adb serial.
     Files(String),
@@ -83,6 +83,7 @@ impl Verb {
         let of = |i: usize| args.get(i + 1).cloned().unwrap_or_default();
         for (i, a) in args.iter().enumerate() {
             match a.as_str() {
+                "--stay" => return Verb::Stay,
                 "--files" => return Verb::Files(of(i)),
                 "--folder" => return Verb::Folder(of(i)),
                 "--screen" => return Verb::Screen(of(i)),
@@ -174,8 +175,12 @@ fn settings() -> PathBuf {
     PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join(APP_ID)
 }
 
-/// Whether this icon is here when the app's window is closed: the app asks the
-/// first time, and keeps the answer in this file (quit.rs).
+/// Said each time the app's window is closed and this icon is what is left of
+/// it: without a word the app would seem to have gone, and to have been ended.
+const STAYS: &str = "Still running. Click its icon by the clock for your phone's files and screen, to open the app, or to quit.";
+
+/// Whether this icon is here when the app's window is closed: it is until the
+/// person says otherwise. The app keeps the answer in this file too (tray.rs there).
 fn stays() -> bool {
     let text = std::fs::read_to_string(settings().join("tray.json")).unwrap_or_default();
     Json::parse(&text).and_then(|j| j.get("onClose").and_then(Json::text).map(|t| t != "quit")).unwrap_or(true)
@@ -907,7 +912,11 @@ fn obey(verb: Verb) {
         *lock(&app.leaving) = None;
     }
     match verb {
-        Verb::Stay | Verb::Renew => icon::beside_the_clock(),
+        Verb::Stay => {
+            icon::beside_the_clock();
+            notice(STAYS.into(), false);
+        }
+        Verb::Renew => icon::beside_the_clock(),
         Verb::Panel => open_panel(false),
         Verb::Files(ref id) | Verb::Folder(ref id) => {
             let (id, window) = (id.clone(), matches!(verb, Verb::Files(_)));
@@ -1149,6 +1158,7 @@ mod tests {
     fn what_it_is_told() {
         let v = |a: &[&str]| Verb::parse(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
         assert_eq!(v(&[]), Verb::Stay);
+        assert_eq!(v(&["--app", "C:\\x.exe", "--stay"]), Verb::Stay);
         assert_eq!(v(&["--app", "C:\\x.exe", "--files", "R5"]), Verb::Files("R5".into()));
         assert_eq!(v(&["--app", "C:\\x.exe", "--hush", "R5"]), Verb::Hush("R5".into()));
         assert_eq!(v(&["--app", "C:\\x.exe", "--unhush", "R5"]), Verb::Unhush("R5".into()));

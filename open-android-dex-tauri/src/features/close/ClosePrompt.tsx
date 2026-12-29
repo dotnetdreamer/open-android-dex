@@ -48,8 +48,9 @@ export function listOf(names: string[], most = 3): string {
  * without a word, as it always did. This says it has the question at once,
  * before it is drawn: the Rust side quits anyway if a page never says so.
  *
- * The very first close asks something else: whether a small icon is to stay by
- * the clock. With a yes no close is ever asked about again, as none ends anything.
+ * None of that where a small icon stays by the clock, as no close ends anything
+ * then. It stays until the person says otherwise; only in the Mac App Store
+ * edition does the very first close ask for that (tray.rs, `unsaid`).
  */
 export function ClosePrompt({ devices }: { devices: DeviceInfo[] }) {
   const [asked, setAsked] = useState<Open | null>(null);
@@ -169,7 +170,8 @@ export function ClosePrompt({ devices }: { devices: DeviceInfo[] }) {
           </>
         )}
         {failed && <p className="mt-3 select-text text-[var(--bad)]">{failed}</p>}
-        <p className="dialog-note">You can change this any time in the icon's menu.</p>
+        {/* Not in the icon's menu: after "Quit" there is no icon. */}
+        <p className="dialog-note">You can change this any time in the ? menu at the top of this window.</p>
       </Dialog>
     );
   }

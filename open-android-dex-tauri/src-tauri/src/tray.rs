@@ -4,9 +4,10 @@
 //! closing the window starts that one and ends this one, and its "Open the
 //! app" starts this one again (doc/tray-and-files.md).
 //!
-//! Whether it stays is the person's to say: once, when the window is closed
-//! for the first time (ClosePrompt.tsx), and any time after that in the icon's
-//! menu or in this window's. Both programs keep the answer in one file.
+//! It stays, and says so itself each time, until the person says otherwise in
+//! its menu or in this window's. Both programs keep that answer in one file.
+//! Only the Mac App Store edition asks first, when the window is closed for the
+//! first time ([`unsaid`], ClosePrompt.tsx).
 //!
 //! On a Mac it is an app of its own inside this one, with its icon in the menu
 //! bar and the files in Finder (openandroiddex-tray/mac).
@@ -35,7 +36,7 @@ pub const PROGRAM: &str = "openandroiddex-tray";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum OnClose {
-    /// Nobody has been asked yet.
+    /// The person is asked which of the two it is ([`unsaid`]).
     Ask,
     /// The icon stays.
     Tray,
@@ -75,12 +76,24 @@ fn file(app: &AppHandle) -> Option<PathBuf> {
     app.path().app_config_dir().ok().map(|d| d.join("tray.json"))
 }
 
-fn read(file: &Path) -> OnClose {
-    let said = std::fs::read(file).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
-    match said.as_ref().and_then(|v| v["onClose"].as_str()) {
-        Some("tray") => OnClose::Tray,
-        Some("quit") => OnClose::Quit,
-        _ => OnClose::Ask,
+/// What the person has said, if anything.
+fn read(file: &Path) -> Option<OnClose> {
+    let said: serde_json::Value = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
+    match said["onClose"].as_str()? {
+        "tray" => Some(OnClose::Tray),
+        "quit" => Some(OnClose::Quit),
+        _ => None,
+    }
+}
+
+/// What closing does as long as nobody has said anything: the icon stays. From
+/// the App Store nothing may go on running after an app has quit without the
+/// person's consent (App Review guideline 2.4.5), so there they are asked.
+fn unsaid() -> OnClose {
+    if crate::store::sandboxed() {
+        OnClose::Ask
+    } else {
+        OnClose::Tray
     }
 }
 
@@ -95,7 +108,7 @@ pub fn on_close(app: &AppHandle) -> OnClose {
     if !here(app) {
         return OnClose::Quit;
     }
-    file(app).map_or(OnClose::Ask, |f| read(&f))
+    file(app).and_then(|f| read(&f)).unwrap_or_else(unsaid)
 }
 
 pub fn set_on_close(app: &AppHandle, how: OnClose) {
@@ -137,9 +150,10 @@ fn run(app: &AppHandle, args: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
-/// The icon by the clock, there from now on.
+/// The icon by the clock, there from now on. The window has just gone for it, so
+/// it tells the person where everything is now.
 pub fn stay(app: &AppHandle) -> Result<(), String> {
-    run(app, &[])
+    run(app, &["--stay"])
 }
 
 /// This app has started. An icon that still runs out of another copy of it (the
@@ -306,16 +320,20 @@ mod tests {
     fn the_answer_is_kept_as_the_tray_reads_it() {
         let dir = std::env::temp_dir().join(format!("oadx-tray-{}", std::process::id()));
         let f = dir.join("tray.json");
-        assert_eq!(read(&f), OnClose::Ask);
+        assert_eq!(read(&f), None);
         for how in [OnClose::Tray, OnClose::Quit] {
             write(&f, how).unwrap();
-            assert_eq!(read(&f), how);
+            assert_eq!(read(&f), Some(how));
         }
         // The tray's own way to write it, and something nobody wrote.
         std::fs::write(&f, "{\n  \"onClose\": \"tray\"\n}").unwrap();
-        assert_eq!(read(&f), OnClose::Tray);
-        std::fs::write(&f, "{ not json").unwrap();
-        assert_eq!(read(&f), OnClose::Ask);
+        assert_eq!(read(&f), Some(OnClose::Tray));
+        for nothing in ["{ not json", "{}", "{ \"onClose\": 1 }"] {
+            std::fs::write(&f, nothing).unwrap();
+            assert_eq!(read(&f), None, "{nothing}");
+        }
         std::fs::remove_dir_all(dir).unwrap();
+        // Then the icon stays. (No test runs in the App Store's sandbox, where they are asked.)
+        assert_eq!(unsaid(), OnClose::Tray);
     }
 }

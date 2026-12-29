@@ -78,6 +78,14 @@ type Load =
 /** The phone's own screen, the first tile here: in a window like the apps, but the phone goes on showing it too. */
 const SCREEN = { key: "phone-screen", label: "Phone screen" };
 
+/**
+ * What to say when nothing opened. On Linux it can be open already, where no
+ * app may raise another's window: then that is said, and nothing went wrong.
+ */
+export function notOpened(label: string, why: string): [text: string, tone: "info" | "bad", detail: string] {
+  return why.includes("is open already") ? [`${label} is open`, "info", why] : [`${label} couldn't open`, "bad", why];
+}
+
 /** The page as it was left, so a tab switch comes back to it and only catches up. */
 const kept: { serial?: string; apps?: PhoneApp[]; query: string } = { query: "" };
 
@@ -200,14 +208,7 @@ export function AppsPanel({
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  /** Why nothing opened. On Linux it can be open already, where no app may raise another's window: then that is said, and nothing went wrong. */
-  const failed = useCallback(
-    (label: string, why: string) => {
-      if (why.includes("is open already")) say(`${label} is open`, "info", why);
-      else say(`${label} couldn't open`, "bad", why);
-    },
-    [say],
-  );
+  const failed = useCallback((label: string, why: string) => say(...notOpened(label, why)), [say]);
 
   const launch = useCallback(
     (a: PhoneApp) => {

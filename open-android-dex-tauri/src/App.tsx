@@ -5,7 +5,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { error as logError, info as logInfo, warn as logWarn } from "@tauri-apps/plugin-log";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { AppsPanel, Centered, opensAppsOnConnect } from "./features/apps/AppsPanel";
+import { AppsPanel, Centered, notOpened, opensAppsOnConnect } from "./features/apps/AppsPanel";
 import { ClosePrompt } from "./features/close/ClosePrompt";
 import { BY_THE_CLOCK, comeBack, FILE_MANAGER, tuckAway, useTray } from "./features/close/tray";
 import { DesktopPage, type Method } from "./features/desktop/DesktopPage";
@@ -676,6 +676,18 @@ export default function App() {
     [say],
   );
 
+  /** The phone's own screen in a window here, by the same program; a build without it has scrcpy's (src-tauri/src/tray.rs). */
+  const openScreen = useCallback(
+    (d: DeviceInfo) => {
+      say(`Opening ${deviceName(d)}'s screen…`);
+      invoke("phone_screen", { serial: d.serial }).catch((e) => {
+        logWarn(`phone screen: ${String(e)}`);
+        say(...notOpened("Phone screen", String(e)));
+      });
+    },
+    [say],
+  );
+
   // ── Help ──
   const [diagBusy, setDiagBusy] = useState(false);
 
@@ -1036,6 +1048,7 @@ export default function App() {
                 diagnostics: collectDiagnostics,
                 showDesktop,
                 goWireless: switchToWireless,
+                screen: openScreen,
                 files: tray.here ? openFiles : undefined,
                 home: backToLauncher,
                 closeTop: closeTopWindow,

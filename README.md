@@ -364,7 +364,7 @@ use your apps in windows, the Photos tab has a button for it. How it works:
 
 ### Your phone's files, in File Explorer and Finder
 
-Close the Open Android DeX window, and a small icon can stay: by the clock on
+Close the Open Android DeX window, and a small icon stays: by the clock on
 Windows, in the menu bar on a Mac. The icon uses about 3 MB of memory on Windows
 and about 12 MB on a Mac. Click the icon, choose your phone, and your phone's
 files open in File Explorer or Finder like any other folder. The phone's folder
@@ -379,10 +379,11 @@ has the Open Android DeX logo, so you always know which folder is your phone.
 - **Works over the cable and over Wi‑Fi.** Two phones or more can be open at once, each in a folder with the phone's own name
 - **Nothing to install**, on your phone or on your computer, and no administrator password
 
-The first time you close the window, the app asks if the icon should stay.
-You can change your answer later: the switch is called *Keep the icon by the
-clock* (on a Mac, *Keep the icon in the menu bar*), in the app's help menu.
-*Quit* in the icon's menu closes everything.
+When you close the window, a notification tells you that the icon is there.
+*Quit* in the icon's menu closes everything. If you want the window to close the
+whole app every time, turn off *Keep the icon by the clock* (on a Mac, *Keep the
+icon in the menu bar*) in the app's help menu, the **?** at the top of the
+window. The app from the Mac App Store asks you first if the icon should stay.
 
 On a Mac you need macOS 13 or newer. Your phone is in the list at the left of a
 Finder window, under *Locations*. One phone is called *Open Android DeX* there;
@@ -397,10 +398,11 @@ Sometimes you want your phone just as it is, without picking the phone up. Choos
 *Phone screen*, and your phone's own screen opens in a window on your computer.
 Click, scroll and type there with your mouse and keyboard, over the cable or
 over Wi‑Fi. The picture opens at once over the cable, and keeps up with what you
-do, also over a weak Wi‑Fi. *Phone screen* is in three places:
+do, also over a weak Wi‑Fi. *Phone screen* is in four places:
 
-- **In the small icon** by the clock, or in the menu bar on a Mac. The app's window can stay closed
+- **In the app's *Desktop* tab**, beside *Open desktop*
 - **In the app's *Apps* tab**, as the first tile
+- **In the small icon** by the clock, or in the menu bar on a Mac. The app's window can stay closed
 - **Inside the desktop**, among the tiles at the top of *Apps*, and in *Start* with the Windows 11 look. Your phone's screen then opens beside the desktop, and you can use both
 
 What you can do in the window:

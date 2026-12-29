@@ -4,6 +4,7 @@
 // its own (files/), which macOS runs when it is needed.
 //
 //   OpenAndroidDeXBar                 stay in the menu bar
+//   OpenAndroidDeXBar --stay          and say so: the app's window has just been closed
 //   OpenAndroidDeXBar --files [id]    and open a phone's files
 //   OpenAndroidDeXBar --screen [id]   and show a phone's own screen in a window
 //   OpenAndroidDeXBar --hush <id>     a window of that kind does without the sound: the phone's desktop sends it now
