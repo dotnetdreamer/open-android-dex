@@ -16,11 +16,24 @@ Or install **Open Android DeX directly on your phone** and use it without a PC.
 Run the launcher on the phone itself, on a compatible external monitor, or
 access it through the built-in Web viewer in a browser.
 
-[![Download](https://img.shields.io/github/v/release/dotnetdreamer/open-android-dex?label=Download&style=for-the-badge&color=2ea043)](https://github.com/dotnetdreamer/open-android-dex/releases/latest)
-[![Licence](https://img.shields.io/badge/Licence-GPL--3.0-blue?style=for-the-badge)](LICENSE)
-[![Platform](https://img.shields.io/badge/Android%20%7C%20Windows%20%7C%20macOS%20%7C%20Linux-lightgrey?style=for-the-badge)](https://github.com/dotnetdreamer/open-android-dex/releases/latest)
+<p align="center">
+  <!-- The Mac App Store page is not public yet (Apple is still reviewing the app). Take this comment away when it is:
+  <a href="https://apps.apple.com/app/id6847154992"><img src="doc/img/badges/mac-app-store.svg" alt="Download on the Mac App Store" height="48"></a>
+  &nbsp;&nbsp;
+  -->
+  <a href="https://apps.microsoft.com/detail/9pj3q7n5qzlz"><img src="doc/img/badges/microsoft-store.svg" alt="Download from the Microsoft Store" height="50"></a>
+  &nbsp;&nbsp;
+  <a href="https://github.com/dotnetdreamer/open-android-dex/releases/latest"><img src="doc/img/badges/github.svg" alt="Download from GitHub" height="48"></a>
+</p>
 
-**Just want Linux on your phone?** [Download LinuxOnDroid separately from Google Play](https://play.google.com/store/apps/details?id=com.dotnetdreamer.linuxondroid)
+<p align="center"><sub>GitHub has the app for Windows, Mac and Linux, and the app for your phone</sub></p>
+
+**Just want Linux on your phone?** Get LinuxOnDroid, a separate app
+
+<p align="center">
+  <a href="https://play.google.com/store/apps/details?id=com.dotnetdreamer.linuxondroid"><img src="doc/img/badges/google-play.svg" alt="Get LinuxOnDroid on Google Play" height="48"></a>
+</p>
+
 
 **Free. Open source. No account. No subscription. No root**
 
