@@ -4328,7 +4328,7 @@ dependencies = [
 
 [[package]]
 name = "open-android-dex-tauri"
-version = "0.3.40"
+version = "0.3.41"
 dependencies = [
  "arboard",
  "base64 0.22.1",
