@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pl_notice_channel">લિનક્સમાં SMS</string>
+    <string name="pl_notice_title">લિનક્સમાં નવા SMS આવતા નથી</string>
+    <string name="pl_notice_pc">તમારા કમ્પ્યુટર પર Open Android DeX ખોલો અને ફોનને એક વાર કમ્પ્યુટર સાથે જોડો. પછી નવા SMS ફરી આવવા લાગશે.</string>
+    <string name="pl_notice_wifi">ફોન Wi-Fi સાથે જોડાય કે તરત નવા SMS આવી જશે.</string>
+    <string name="pl_notice_ask">Android પહેલાં આ Wi-Fi વિશે પૂછે છે. અહીં ટેપ કરો, પછી “મંજૂરી આપો” પસંદ કરો.</string>
+    <string name="pl_notice_usb">ફોન પર USB ડિબગીંગ બંધ છે. સેટિંગ ખોલવા માટે અહીં ટેપ કરો, પછી “USB ડિબગીંગ” ચાલુ કરો.</string>
+    <string name="pl_notice_linux">ફોન પર લિનક્સ બંધ છે. લિનક્સ ખોલવા માટે અહીં ટેપ કરો.</string>
+    <string name="pl_notice_messages">લિનક્સમાં Messages બંધ છે. લિનક્સ ખોલવા માટે અહીં ટેપ કરો.</string>
+</resources>

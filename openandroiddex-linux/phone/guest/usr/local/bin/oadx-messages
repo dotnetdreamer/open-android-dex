@@ -1,0 +1,9 @@
+#!/bin/sh
+# oadx-messages: the phone's own text messages, as a program of its Linux desktop.
+#
+#   oadx-messages                      the window
+#   oadx-messages 'sms:+31…?body=…'    a new message, written but not sent
+#
+# Part of Open Android DeX. It is put here, and taken away again, by "Text messages in Linux" in
+# the app on the computer; what is changed here is gone with the next update.
+exec /usr/local/lib/oadx-phone/oadx-phone "$@"

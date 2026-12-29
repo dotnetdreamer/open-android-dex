@@ -198,6 +198,11 @@ final class LinuxWindows implements LinuxWm.Host {
     void launch(LinuxApps.App a) {
         LauncherActivity desktop = LauncherActivity.desktopShell();
         if (desktop == null) return;
+        if (hasTheScreen()) {
+            PhoneLinkHook.screenAppWanted(app);
+            desktop.showLinux();
+            return;
+        }
         Point size = displaySize(desktop);
         int dpi = Math.round(96f * desktop.getResources().getDisplayMetrics().densityDpi / 160f);
         main.removeCallbacks(idleStop);
@@ -206,6 +211,14 @@ final class LinuxWindows implements LinuxWm.Host {
         LinuxWm w = wm;
         if (w != null && w.running()) w.displaySize(size.x, size.y);
         connect(size, dpi);
+    }
+
+    /**
+     * What is listed fills the screen of a small Linux and has no window of its own: what
+     * windows need is not in there. So it is opened with the window that shows that screen.
+     */
+    boolean hasTheScreen() {
+        return Linux.builtSmall(app);
     }
 
     /**
@@ -859,6 +872,11 @@ final class LinuxWindows implements LinuxWm.Host {
      * it is not, for the person at the computer.
      */
     String launchForPc(LinuxApps.App a, int w, int h, int dpi) {
+        if (hasTheScreen()) {
+            // linux.apps says so, and a computer that reads it shows that screen instead of asking here.
+            DexLog.warn("linuxwin", a.id + " has no window of its own for the computer");
+            return "Update Open Android DeX on this computer to open " + a.name + " from here.";
+        }
         LinuxWm running = wm;
         if (running != null && running.running() && !pc) {
             // The session is this desktop's, and so is every window it maps: the
@@ -963,8 +981,12 @@ final class LinuxWindows implements LinuxWm.Host {
             File rootfs = new File(Linux.root(app), "rootfs");
             Map<String, Object> s = LinuxWm.parseXfconf(xsettingsXml());
             Object theme = s.get("Net/IconThemeName");
-            List<LinuxApps.App> list = LinuxApps.scan(rootfs, Locale.getDefault(),
-                    theme instanceof String ? (String) theme : null);
+            List<LinuxApps.App> list = LinuxApps.scan(rootfs, Locale.getDefault(), theme instanceof String ? (String) theme : null);
+            // A small Linux has one program. What else is in there came along with a package.
+            if (Linux.builtSmall(app)) {
+                String only = PhoneLinkHook.screenApp(app);
+                list.removeIf(a -> !a.id.equals(only));
+            }
             for (LinuxApps.App a : list) {
                 if (a.icon != null && !appIcons.containsKey(a.id)) {
                     Bitmap b = decodeIcon(a.icon, 128);

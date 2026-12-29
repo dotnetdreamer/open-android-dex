@@ -486,6 +486,7 @@
     <string name="ln_step_skipping">%1$s est ignoré…</string>
     <string name="ln_step_restarting">Relance de l\'étape…</string>
     <string name="ln_starting">Démarrage du bureau Linux…</string>
+    <string name="ln_starting_small">Démarrage de Linux…</string>
     <string name="ln_stage_display">Démarrage du serveur d’affichage…</string>
     <string name="ln_stage_services">Démarrage des services du bureau…</string>
     <string name="ln_stage_connecting">Connexion au bureau…</string>
@@ -1294,6 +1295,7 @@ Si vous la désactivez plus tard, Android forcera la fermeture de Linux et le bu
     <string name="ln_reinstall_body_bare">Cela supprime entièrement Linux, avec tous les programmes et fichiers à l’intérieur, et en installe un neuf. Rien en dehors de Linux n’est touché.</string>
     <string name="ln_step_skip_desktop_name">le bureau</string>
     <string name="ln_step_skip_desktop">Linux reste sans bureau. Vous pourrez ajouter un bureau plus tard dans LinuxOnDroid.</string>
+    <string name="ln_step_skip_desktop_tile">Linux reste sans bureau. Pour ajouter un bureau plus tard, faites un clic droit sur Linux et choisissez %1$s</string>
     <string name="hm_ready_sub_bare">%1$s sans bureau</string>
     <string name="hm_get_server">Ou sans bureau</string>
     <string name="hm_get_server_sub">Le Linux le plus léger, pour un serveur web toujours actif</string>

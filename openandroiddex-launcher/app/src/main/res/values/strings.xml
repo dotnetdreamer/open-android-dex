@@ -618,6 +618,8 @@
     <string name="ln_step_skipping">Skipping %1$s…</string>
     <string name="ln_step_restarting">Restarting the step…</string>
     <string name="ln_starting">Starting Linux desktop…</string>
+    <!-- ln_starting_small: the same for a Linux that shows one program and has no desktop. -->
+    <string name="ln_starting_small">Starting Linux…</string>
     <string name="ln_stage_display">Starting the display server…</string>
     <string name="ln_stage_services">Starting desktop services…</string>
     <string name="ln_stage_connecting">Connecting to the desktop…</string>
@@ -1673,9 +1675,10 @@ If you switch this off again later, Android force-closes Linux and the desktop r
     <string name="ln_bare_body">Only the distribution itself is installed. You add programs from the terminal, and you can add a desktop later.</string>
     <string name="ln_bare_body_again">Linux is already installed. Tick anything you want added. Unticking does not remove what is already there.</string>
     <string name="ln_reinstall_body_bare">This deletes Linux completely, with every program and file inside, and installs a fresh one. Nothing outside Linux is affected.</string>
-    <!-- While a desktop is being added to such a Linux. ln_step_skip_desktop_name goes into ln_step_skip and ln_step_skip_title: "Skip the desktop?" -->
+    <!-- While a desktop is being added to such a Linux. ln_step_skip_desktop_name goes into ln_step_skip and ln_step_skip_title: "Skip the desktop?" ln_step_skip_desktop_tile stands in place of ln_step_skip_desktop in the Open Android DeX launcher: %1$s is hm_inside_desktop. -->
     <string name="ln_step_skip_desktop_name">the desktop</string>
     <string name="ln_step_skip_desktop">Linux stays without a desktop. You can add a desktop later in LinuxOnDroid.</string>
+    <string name="ln_step_skip_desktop_tile">Linux stays without a desktop. To add a desktop later, right-click Linux and choose %1$s</string>
     <!-- The home screen. hm_ready_sub_bare: %1$s is the distribution's name, "Alpine Linux without a desktop". hm_get_server: a line of What you get, under "A real Linux desktop". hm_inside_desktop: a button beside Add apps, and the title of the question behind it, which hm_desktop_body asks. -->
     <string name="hm_ready_sub_bare">%1$s without a desktop</string>
     <string name="hm_get_server">Or without a desktop</string>

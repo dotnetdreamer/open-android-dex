@@ -1,0 +1,32 @@
+[Desktop Entry]
+Type=Application
+Name=Messages
+GenericName=Text messages
+Comment=Read and write the text messages of your phone
+Comment[ar]=اقرأ الرسائل النصية في هاتفك واكتبها
+Comment[de]=Die SMS deines Telefons lesen und schreiben
+Comment[es]=Lee y escribe los SMS de tu teléfono
+Comment[fr]=Lire et écrire les SMS de votre téléphone
+Comment[gu]=તમારા ફોનના ટેક્સ્ટ મેસેજ વાંચો અને લખો
+Comment[hi]=अपने फ़ोन के टेक्स्ट मैसेज पढ़ें और लिखें
+Comment[pt]=Ler e escrever as mensagens de texto do telemóvel
+Comment[zh]=阅读和编写手机短信
+Keywords=sms;mms;text;texts;texting;message;chat;phone;mobile;
+Keywords[ar]=رسالة;رسائل;الرسائل;sms;mms;
+Keywords[de]=nachricht;nachrichten;sms;mms;
+Keywords[es]=mensaje;mensajes;sms;mms;
+Keywords[fr]=message;texto;sms;mms;
+Keywords[gu]=મેસેજ;સંદેશ;sms;mms;
+Keywords[hi]=मैसेज;संदेश;sms;mms;
+Keywords[pt]=mensagem;mensagens;sms;mms;
+Keywords[zh]=短信;信息;消息;sms;mms;
+Exec=/usr/local/bin/oadx-messages %u
+Icon=/usr/local/lib/oadx-phone/oadx-messages.png
+Terminal=false
+StartupNotify=true
+StartupWMClass=oadx-messages
+Categories=Network;InstantMessaging;
+MimeType=x-scheme-handler/sms;x-scheme-handler/smsto;
+# It runs once and stays, so it starts at once: not through the starter that prepares a program for
+# the phone's graphics chip each time.
+X-OADX-Route=false

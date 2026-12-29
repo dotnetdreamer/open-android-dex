@@ -1471,10 +1471,8 @@ public class LinuxHomeActivity extends Activity {
      * this screen starts from then on.
      */
     private void confirmDesktop() {
-        LinuxDistro distro = LinuxDistro.selected(this);
-        long need = Linux.spaceNeeded(distro, new ArrayList<>(), true) - Linux.bareMb(distro) * 1_000_000L;
         confirm(getString(R.string.hm_inside_desktop), getString(R.string.hm_desktop_body) + "\n\n"
-                        + Linux.spaceWords(this, need, getFilesDir().getUsableSpace()),
+                        + Linux.spaceWords(this, Linux.desktopNeeds(this), getFilesDir().getUsableSpace()),
                 getString(R.string.ln_apps_go), AMBER, INK_ON_AMBER, () -> {
                     DexLog.step("linux", "home: add a desktop");
                     if (!Linux.addDesktop(this)) {

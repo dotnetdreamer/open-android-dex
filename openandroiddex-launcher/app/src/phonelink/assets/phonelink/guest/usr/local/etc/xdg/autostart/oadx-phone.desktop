@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Messages
+Comment=Tells you when a text message comes in
+Exec=/usr/local/bin/oadx-messages --background
+Icon=/usr/local/lib/oadx-phone/oadx-messages.png
+Terminal=false
+StartupNotify=false
+NoDisplay=true
+X-OADX-Route=false

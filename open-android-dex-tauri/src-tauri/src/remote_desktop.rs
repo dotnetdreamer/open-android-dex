@@ -44,7 +44,7 @@ use serde::Serialize;
 use tauri::async_runtime::JoinHandle;
 use tauri::ipc::Channel;
 use tauri::webview::NewWindowResponse;
-use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 /// What a desktop window hears while it is open.
 #[derive(Debug, Clone, Serialize)]
@@ -118,6 +118,53 @@ pub(crate) fn label_for(id: &str) -> String {
     format!("desktop-{}", &id[..id.len().min(16)])
 }
 
+/// The windows onto a Linux without a desktop, by their labels, and the program
+/// that fills its screen: such a window speaks of that program, and not of a
+/// desktop that is not there.
+fn program_windows() -> &'static Mutex<HashMap<String, &'static str>> {
+    static WINDOWS: OnceLock<Mutex<HashMap<String, &'static str>>> = OnceLock::new();
+    WINDOWS.get_or_init(Default::default)
+}
+
+/// The program that is all the window `label` shows; none where it shows a desktop.
+pub(crate) fn shows(label: &str) -> Option<&'static str> {
+    program_windows().lock().unwrap().get(label).copied()
+}
+
+/// What the phone's Linux shows, from the one who has just asked the phone: said
+/// before its window is opened. A phone may get a desktop later, or lose it.
+pub(crate) fn note_shows(id: &str, program: Option<&'static str>) {
+    let (label, mut windows) = (label_for(id), program_windows().lock().unwrap());
+    match program {
+        Some(program) => windows.insert(label, program),
+        None => windows.remove(&label),
+    };
+}
+
+/// There is a window onto the phone's Linux.
+pub(crate) fn is_open(app: &AppHandle, id: &str) -> bool {
+    app.get_webview_window(&label_for(id)).is_some()
+}
+
+/// The phone's Linux is up. A window that had to say it was closed goes on by
+/// itself (DesktopCards.tsx); any other one has nothing to do with this word.
+pub(crate) fn runs(app: &AppHandle, id: &str) {
+    let _ = app.emit_to(label_for(id).as_str(), "desktop:runs", ());
+}
+
+/// Closes the window that shows one program of a phone: its Linux goes, and
+/// that program with it. A window onto a desktop stays, for so does that Linux.
+pub(crate) fn close_program(app: &AppHandle, id: &str) {
+    let label = label_for(id);
+    if shows(&label).is_none() {
+        return;
+    }
+    note_shows(id, None);
+    if let Some(window) = app.get_webview_window(&label) {
+        let _ = window.close();
+    }
+}
+
 /// A phone's own screen in a window (Remote desktop, the phone's Android
 /// screen rather than its Linux): a window of its own, beside the desktop's.
 pub(crate) fn phone_label_for(id: &str) -> String {
@@ -126,21 +173,16 @@ pub(crate) fn phone_label_for(id: &str) -> String {
 
 /// The title for whichever window `label` is: the phone's Linux, or the
 /// phone's own screen.
-fn title_for_window(label: &str, name: &str, route: Option<&str>) -> String {
-    if !label.starts_with("phonescreen-") {
-        return title_for(name, route);
-    }
+///
+/// The phone, what the window shows of it, and how the window reaches it.
+pub(crate) fn title_for_window(label: &str, name: &str, route: Option<&str>) -> String {
+    let what = match label {
+        _ if label.starts_with("phonescreen-") => "Remote desktop",
+        _ => shows(label).unwrap_or("Linux"),
+    };
     match route {
-        Some(route) => format!("{name} — Remote desktop · {route}"),
-        None => format!("{name} — Remote desktop"),
-    }
-}
-
-/// A desktop window's title: the phone, and how the window reaches it.
-pub(crate) fn title_for(name: &str, route: Option<&str>) -> String {
-    match route {
-        Some(route) => format!("{name} — Linux · {route}"),
-        None => format!("{name} — Linux"),
+        Some(route) => format!("{name} — {what} · {route}"),
+        None => format!("{name} — {what}"),
     }
 }
 
@@ -437,20 +479,27 @@ fn window_size(app: &AppHandle) -> (f64, f64) {
 /// deadlocks on Windows.
 #[tauri::command]
 pub async fn remote_open_desktop(app: AppHandle, id: String) -> Result<(), String> {
-    let phone = crate::remote::find(&id)?;
-    let label = label_for(&phone.id);
+    let name = crate::remote::desktop_name(&id)?;
+    let label = label_for(&id);
     if let Some(window) = app.get_webview_window(&label) {
         let _ = window.unminimize();
         let _ = window.set_focus();
+        // Where it says that the desktop has stopped, it starts it now, as by its own button
+        // (DesktopCards.tsx): whoever opens it does not want to press once more in there.
+        let _ = app.emit_to(label.as_str(), "desktop:again", ());
         return Ok(());
     }
     let (w, h) = window_size(&app);
+    // One program needs no window as large as a desktop, and is as large as the window:
+    // a smaller one is less for the phone to draw and to send. The edge can be dragged.
+    let alone = shows(&label).is_some();
+    let ((w, h), least) = if alone { ((w.min(1080.0), h.min(760.0)), (420.0, 420.0)) } else { ((w, h), (640.0, 420.0)) };
     let rule = label.clone();
     let dev = if tauri::is_dev() { app.config().build.dev_url.clone() } else { None };
-    WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(format!("index.html#desktop={}", phone.id).into()))
-        .title(title_for(&phone.name, None))
+    WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(format!("index.html#desktop={id}").into()))
+        .title(title_for_window(&label, &name, None))
         .inner_size(w, h)
-        .min_inner_size(640.0, 420.0)
+        .min_inner_size(least.0, least.1)
         .center()
         .background_color(tauri::window::Color(9, 11, 16, 255))
         // Nothing kept between windows: each one serves the viewer on a new
@@ -461,7 +510,7 @@ pub async fn remote_open_desktop(app: AppHandle, id: String) -> Result<(), Strin
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .build()
         .map_err(|e| e.to_string())?;
-    log::info!("remote: opened a desktop window for {}", phone.name);
+    log::info!("remote: opened a desktop window for {name}");
     Ok(())
 }
 
@@ -820,6 +869,19 @@ mod tests {
         assert!(!go("http://localhost:1420/index.html"), "the dev server only in development");
         let dev: Url = "http://localhost:1420".parse().unwrap();
         assert!(may_navigate(label, Some(&dev), &"http://localhost:1420/index.html#desktop=ab".parse().unwrap()));
+    }
+
+    #[test]
+    fn a_window_is_called_by_what_it_shows() {
+        let id = "f00d".repeat(16);
+        let (linux, phone) = (label_for(&id), phone_label_for(&id));
+        assert_eq!(title_for_window(&linux, "N55", None), "N55 — Linux");
+        note_shows(&id, Some("Messages"));
+        assert_eq!(title_for_window(&linux, "N55", Some("USB")), "N55 — Messages · USB");
+        assert_eq!(title_for_window(&phone, "N55", Some("Wi-Fi")), "N55 — Remote desktop · Wi-Fi");
+        // That Linux has got a desktop since.
+        note_shows(&id, None);
+        assert_eq!(title_for_window(&linux, "N55", Some("USB")), "N55 — Linux · USB");
     }
 
     #[test]

@@ -1249,6 +1249,12 @@ the launcher's `LinuxWindowActivity` for that X window, started there by the
 shell (it is exported to holders of DUMP). Its menus and popups are drawn
 inside the window.
 
+A Linux without a desktop has one app, Messages, and no window session: the app
+fills the one screen there is. `linux.apps` says so (`screen`), `linux.run` refuses,
+and a click opens the window of the Linux tab, which shows that screen
+(doc/phone-texts.md, "An icon on the phone, and one in the Apps tab"). That needs no
+app window, so this entry is on the page on every computer.
+
 **One session, one place.** Linux's windows live in one window session on the
 phone, and it is either the phone's own desktop's or a computer's. While the
 desktop has it, `linux.run` refuses and says why ("Linux is showing its windows

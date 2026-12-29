@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pl_notice_channel">SMS dans Linux</string>
+    <string name="pl_notice_title">Les nouveaux SMS n’arrivent pas dans Linux</string>
+    <string name="pl_notice_pc">Ouvrez Open Android DeX sur votre ordinateur et connectez une fois le téléphone à l’ordinateur. Les nouveaux SMS arriveront ensuite de nouveau.</string>
+    <string name="pl_notice_wifi">Les nouveaux SMS arriveront dès que le téléphone sera connecté au Wi-Fi.</string>
+    <string name="pl_notice_ask">Android pose d’abord une question sur ce Wi-Fi. Appuyez ici, puis choisissez Autoriser.</string>
+    <string name="pl_notice_usb">Le débogage USB est désactivé sur le téléphone. Appuyez ici pour ouvrir les paramètres, puis activez Débogage USB.</string>
+    <string name="pl_notice_linux">Linux est fermé sur le téléphone. Appuyez ici pour ouvrir Linux.</string>
+    <string name="pl_notice_messages">Messages est fermé dans Linux. Appuyez ici pour ouvrir Linux.</string>
+</resources>

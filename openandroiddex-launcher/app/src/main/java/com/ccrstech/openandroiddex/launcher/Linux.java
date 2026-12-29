@@ -260,6 +260,14 @@ final class Linux {
     }
 
     /**
+     * MB a small Linux ({@link #small}) takes once it is there, and at its largest,
+     * which is while the image is unpacked, as for {@link #barePeakMb}. Tried in a
+     * container on 2026-12-26, with Void's packages for arm64: 310 and 540.
+     */
+    static final long SMALL_MB = 320;
+    static final long SMALL_PEAK_MB = 550;
+
+    /**
      * MB one app adds to a Linux without a desktop, at its peak. More than
      * {@link #appMb} for Git, which brings all of Perl along where no desktop
      * has. Measured one at a time: Debian and Ubuntu 102 to 137 for Git and
@@ -678,8 +686,18 @@ final class Linux {
         return readText(appsFile(ctx)).trim();
     }
 
-    /** Line 3 of the stored selection, when Linux goes without a desktop. */
+    /**
+     * Line 3 of the stored selection says which of the three kinds of Linux this
+     * is to be: with a desktop when there is no such line, or one of these two.
+     */
     private static final String NO_DESKTOP = "nodesktop";
+    private static final String SMALL = "small";
+    private static final String WITH_DESKTOP = "";
+
+    private static String kind(Context ctx) {
+        String[] lines = selection(ctx).split("\n");
+        return lines.length > 2 ? lines[2] : WITH_DESKTOP;
+    }
 
     /**
      * Linux without a desktop, as chosen: the distribution's own small image
@@ -694,8 +712,7 @@ final class Linux {
      * choice existed has no third line, and stays a desktop.
      */
     static boolean headless(Context ctx) {
-        String[] lines = selection(ctx).split("\n");
-        return lines.length > 2 && NO_DESKTOP.equals(lines[2]);
+        return NO_DESKTOP.equals(kind(ctx));
     }
 
     /**
@@ -705,6 +722,30 @@ final class Linux {
      */
     static boolean builtWithoutDesktop(Context ctx) {
         return new File(root(ctx), ".no-desktop").exists();
+    }
+
+    /**
+     * A small Linux, as chosen: it has a screen, as one with a desktop has, so
+     * everything that shows Linux works with it. But nothing of XFCE is in it, and
+     * one program fills that screen, the one the launcher brings along ({@link
+     * PhoneLinkHook}). For a phone where that program is all Linux is there for:
+     * there is less to fetch, and less runs.
+     *
+     * <p>Only the launcher ever stores it, and only with Void. Like {@link
+     * #headless} this is what is wanted; {@link #builtSmall} is what is there.
+     */
+    static boolean small(Context ctx) {
+        return SMALL.equals(kind(ctx));
+    }
+
+    /**
+     * The last setup run that finished left a small Linux: linux-setup.sh writes
+     * this marker at its end, and removes it at the end of a run that brought the
+     * desktop in. linux-rt.sh asks for the same file which of the two sessions to
+     * start, so what the app says of a Linux and what starts in it cannot differ.
+     */
+    static boolean builtSmall(Context ctx) {
+        return new File(root(ctx), ".small").exists();
     }
 
     /** It was first set up without a desktop, whatever has been added since (.stamp-base, linux-setup.sh). */
@@ -751,7 +792,7 @@ final class Linux {
     }
 
     static boolean select(Context ctx, LinuxDistro distro, java.util.Collection<String> picked) {
-        return select(ctx, distro, headless(ctx), picked);
+        return select(ctx, distro, kind(ctx), picked);
     }
 
     /**
@@ -762,21 +803,40 @@ final class Linux {
      */
     static boolean select(Context ctx, LinuxDistro distro, boolean headless,
                           java.util.Collection<String> picked) {
+        return select(ctx, distro, headless ? NO_DESKTOP : WITH_DESKTOP, picked);
+    }
+
+    /**
+     * A small Linux ({@link #small}), which is for a phone that has none: the same
+     * way as without a desktop, never back from one that is there.
+     */
+    static boolean selectSmall(Context ctx) {
+        return select(ctx, LinuxDistro.VOID, SMALL, java.util.Collections.<String>emptyList());
+    }
+
+    private static boolean select(Context ctx, LinuxDistro distro, String kind,
+                                  java.util.Collection<String> picked) {
         if (distro == LinuxDistro.UNKNOWN || isRemoving(ctx) || isUninstalled(ctx)) return false;
-        boolean fresh = hasHomeScreen(ctx) && needsAppChoice(ctx);
+        // The launcher's own chooser offers Ubuntu alone. Its other way to a first
+        // Linux (PhoneLinkHook) names the distribution itself.
+        boolean fresh = (hasHomeScreen(ctx) || PhoneLinkHook.here()) && needsAppChoice(ctx);
         if (distro != LinuxDistro.selected(ctx) && !fresh) return false;
+        boolean headless = NO_DESKTOP.equals(kind);
+        boolean small = SMALL.equals(kind);
         if (headless && !headless(ctx) && !fresh && !builtWithoutDesktop(ctx)) return false;
+        if (small && !small(ctx) && !fresh && !builtSmall(ctx)) return false;
         StringBuilder sb = new StringBuilder();
         for (String id : OPTIONAL_APPS) {
-            if (!picked.contains(id) || !distro.offers(id, headless)) continue;
+            // A small Linux has no place for a program of the person's: that is what "Add a desktop" is for.
+            if (small || !picked.contains(id) || !distro.offers(id, headless)) continue;
             if (sb.length() > 0) sb.append(' ');
             sb.append(id);
         }
         if (sb.length() == 0) sb.append(NO_APPS);
         // Ubuntu with a desktop keeps the one line it has always had, which is
         // also what a build older than the distributions reads.
-        if (distro != LinuxDistro.UBUNTU || headless) sb.append('\n').append(distro.id);
-        if (headless) sb.append('\n').append(NO_DESKTOP);
+        if (distro != LinuxDistro.UBUNTU || !kind.isEmpty()) sb.append('\n').append(distro.id);
+        if (!kind.isEmpty()) sb.append('\n').append(kind);
         File dest = appsFile(ctx);
         try {
             File tmp = File.createTempFile("linux-apps-", ".tmp", ctx.getFilesDir());
@@ -795,15 +855,15 @@ final class Linux {
             DexLog.warn("linux", "could not store the install selection", e);
             return false;
         }
-        DexLog.step("linux", "selected " + distro.id + (headless ? " without a desktop" : "")
+        DexLog.step("linux", "selected " + distro.id + (headless ? " without a desktop" : small ? " small" : "")
                 + " apps: " + apps(ctx));
         return true;
     }
 
     /**
-     * "Add a desktop", on a Linux installed without one: the same apps, with
-     * the desktop wanted from now on. {@link #needsProvision} then has a run
-     * to do, which installs it into the guest that is there.
+     * "Add a desktop", on a Linux installed without one, or on a small one: the
+     * same apps, with the desktop wanted from now on. {@link #needsProvision}
+     * then has a run to do, which installs it into the guest that is there.
      */
     static boolean addDesktop(Context ctx) {
         return select(ctx, LinuxDistro.selected(ctx), false, tickedApps(ctx));
@@ -814,8 +874,34 @@ final class Linux {
      * of it stays in the guest, as with any skipped app.
      */
     static boolean leaveDesktopOut(Context ctx) {
+        if (builtSmall(ctx)) return selectSmall(ctx);
         return builtWithoutDesktop(ctx)
                 && select(ctx, LinuxDistro.selected(ctx), true, tickedApps(ctx));
+    }
+
+    /**
+     * A desktop is being brought into a Linux that works without it, or is to be:
+     * that install can be left out again ({@link #leaveDesktopOut}).
+     */
+    static boolean addingDesktop(Context ctx) {
+        return builtWithoutDesktop(ctx) && !headless(ctx) || builtSmall(ctx) && !small(ctx);
+    }
+
+    /** Free space in bytes that "Add a desktop" needs: a whole one, less what is there already. */
+    static long desktopNeeds(Context ctx) {
+        LinuxDistro distro = LinuxDistro.selected(ctx);
+        long there = builtSmall(ctx) ? SMALL_MB : bareMb(distro);
+        return spaceNeeded(distro, java.util.Collections.<String>emptyList(), true) - there * 1_000_000L;
+    }
+
+    /**
+     * A small Linux that has lost the one program it is for. It has stayed on the
+     * phone because there is more in it, something a person has put there. A session
+     * would show an empty screen, so none is started: what it can be given is a
+     * desktop.
+     */
+    static boolean nothingToShow(Context ctx) {
+        return builtSmall(ctx) && PhoneLinkHook.screenEmpty(ctx);
     }
 
     private static java.util.List<String> tickedApps(Context ctx) {
@@ -1376,6 +1462,10 @@ final class Linux {
         // Always set, like the tick list: unset means a bare shell run, which
         // builds the desktop as it always has.
         env.put("LINUX_DESKTOP", headless(ctx) ? "0" : "1");
+        // Which session that screen is for: XFCE's, or one program alone. For the
+        // setup only. What starts goes by the marker the setup left (builtSmall),
+        // so a small Linux that is just getting its desktop still runs as it is.
+        env.put("LINUX_SESSION", small(ctx) ? "small" : "full");
         // Every script makes itself the leader of a session (setsid), so that all
         // of it can be ended at once, and the app waits for the process it has
         // started. Android 11's setsid puts itself in a group of its own first.
@@ -1496,7 +1586,8 @@ final class Linux {
         // Built without a desktop, and one has been asked for since. The
         // script's own word again (builtWithoutDesktop), so a run that died
         // part way through the desktop is not taken for one that finished.
-        if (!headless(ctx) && builtWithoutDesktop(ctx)) return true;
+        // The same for a small Linux that is to become a full one.
+        if (addingDesktop(ctx)) return true;
         // A ticked app the last runs finished without. The selection above
         // matches, since the script echoes what was ASKED for, so without this
         // a failed IntelliJ, GIMP or Node.js was never tried again. Up to

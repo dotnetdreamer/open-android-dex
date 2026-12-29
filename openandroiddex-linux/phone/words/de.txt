@@ -1,0 +1,286 @@
+# de
+Messages	Messages
+Airplane mode is on.	Der Flugmodus ist eingeschaltet.
+Your phone has no signal.	Dein Handy hat keinen Empfang.
+Your phone could not reach the network.	Dein Handy konnte das Netz nicht erreichen.
+Too many text messages in a short time. Wait a little.	Zu viele SMS in kurzer Zeit. Warte ein wenig.
+This SIM card is not in your phone. Choose another SIM card.	Diese SIM-Karte ist nicht in deinem Handy. Wähle eine andere SIM-Karte.
+Your phone does not allow text messages to this number.	Dein Handy erlaubt keine SMS an diese Nummer.
+Text messages to this number may cost extra. Send this text message on your phone.	SMS an diese Nummer können extra kosten. Sende diese SMS von deinem Handy aus.
+This number cannot receive text messages.	Diese Nummer kann keine SMS empfangen.
+This text message is too long.	Diese SMS ist zu lang.
+This text message is empty.	Diese SMS ist leer.
+Your phone does not let Messages send text messages.	Dein Handy erlaubt Messages nicht, SMS zu senden.
+The other phone may be switched off or have no signal.	Vielleicht ist das andere Handy ausgeschaltet oder hat keinen Empfang.
+Your phone may be asking whether to send this text message. Look at your phone.	Vielleicht fragt dein Handy gerade, ob diese SMS gesendet werden soll. Schau auf dein Handy.
+Your phone has no space left. Free some space on your phone, and this text message goes out.	Auf deinem Handy ist kein Speicherplatz mehr frei. Schaffe Platz auf deinem Handy, dann wird diese SMS gesendet.
+Your phone was not connected for a day. Choose “Try again” to send this text message.	Dein Handy war einen Tag lang nicht erreichbar. Wähle „Erneut versuchen“, um diese SMS zu senden.
+Text messages were turned off. Choose “Try again” to send this text message.	SMS waren ausgeschaltet. Wähle „Erneut versuchen“, um diese SMS zu senden.
+Your phone has not confirmed whether this text message was sent. Look on your phone before you choose “Try again”.	Dein Handy hat nicht bestätigt, ob diese SMS gesendet wurde. Sieh auf deinem Handy nach, bevor du „Erneut versuchen“ wählst.
+Your phone did not send this text message. Choose “Try again”.	Dein Handy hat diese SMS nicht gesendet. Wähle „Erneut versuchen“.
+Unknown sender	Unbekannter Absender
+Your phone did not delete the conversation.	Dein Handy hat die Unterhaltung nicht gelöscht.
+Your phone did not delete the text message.	Dein Handy hat die SMS nicht gelöscht.
+%d text messages are locked on your phone and were not deleted.	%d SMS sind auf deinem Handy geschützt und wurden nicht gelöscht.
+%d text messages are locked on your phone and were not deleted.|one	%d SMS ist auf deinem Handy geschützt und wurde nicht gelöscht.
+Messages can only delete text messages while your phone is connected.	Messages kann SMS nur löschen, solange dein Handy verbunden ist.
+default:LTR	default:LTR
+Delete	Löschen
+Cancel	Abbrechen
+There is no mail program in Linux on your phone. The mail address was copied.	Im Linux auf deinem Handy gibt es kein E-Mail-Programm. Die E-Mail-Adresse wurde kopiert.
+There is no web browser in Linux on your phone. The web address was copied.	Im Linux auf deinem Handy gibt es keinen Webbrowser. Die Webadresse wurde kopiert.
+Code copied	Code kopiert
+Text copied	Text kopiert
+Text message	SMS
+Copy text	Text kopieren
+Close	Schließen
+Phone number copied	Telefonnummer kopiert
+Copy %s	%s kopieren
+Copy number	Nummer kopieren
+Write to %s	An %s schreiben
+Write to this number	An diese Nummer schreiben
+Show the whole text message	Ganze SMS anzeigen
+Try again	Erneut versuchen
+Waiting for your phone	Wartet auf dein Handy
+Sending…	Wird gesendet…
+Sent	Gesendet
+Delivered	Zugestellt
+Did not arrive	Nicht angekommen
+Not sent	Nicht gesendet
+%s. %s	%s. %s
+Sent again	Erneut gesendet
+Open %s	%s öffnen
+%s, %s	%s, %s
+You	Du
+Received	Empfangen
+ (with a file)	 (mit einer Datei)
+This text message has not been sent yet.	Diese SMS wurde noch nicht gesendet.
+Messages deletes this text message only here. Your phone keeps this text message.	Messages löscht diese SMS nur hier. Auf deinem Handy bleibt diese SMS erhalten.
+This text message is deleted on your phone too. You cannot get a deleted text message back.	Diese SMS wird auch auf deinem Handy gelöscht. Eine gelöschte SMS kannst du nicht wiederherstellen.
+Delete this text message?	Diese SMS löschen?
+Your phone is sending this text message now. You can delete this text message later.	Dein Handy sendet diese SMS gerade. Du kannst diese SMS später löschen.
+Details	Details
+To	An
+From	Von
+Written	Geschrieben
+SIM card	SIM-Karte
+State	Status
+Being sent	Wird gesendet
+Sent and delivered	Gesendet und zugestellt
+Sent, but did not arrive	Gesendet, aber nicht angekommen
+Perhaps not sent	Vielleicht nicht gesendet
+Why	Grund
+Kind	Art
+Multimedia message	MMS
+Text message in %d parts	SMS in %d Teilen
+Text message in %d parts|one	SMS in %d Teil
+Copy the marked words	Markierten Text kopieren
+Open the picture	Bild öffnen
+Save the picture…	Bild speichern…
+Save the file…	Datei speichern…
+Delete…	Löschen…
+Loading your text messages…	Deine SMS werden geladen…
+Your text messages show up in a moment.	Deine SMS erscheinen gleich.
+No text messages yet	Noch keine SMS
+There is no SIM card in your phone.	In deinem Handy ist keine SIM-Karte.
+Text messages sent to your phone show up here.	SMS an dein Handy erscheinen hier.
+There is no SIM card in your phone. You can read your text messages here, but you cannot send text messages.	In deinem Handy ist keine SIM-Karte. Du kannst deine SMS hier lesen, aber du kannst keine SMS senden.
+Connect your phone to your computer once, with Open Android DeX open. Then new text messages come in again.	Öffne Open Android DeX auf deinem Computer und verbinde dein Handy einmal mit dem Computer. Danach kommen neue SMS wieder an.
+Connect your phone once	Verbinde dein Handy einmal
+Connect your phone to your computer, with Open Android DeX open. Then your text messages show up here, with or without the computer.	Öffne Open Android DeX auf deinem Computer und verbinde dein Handy mit dem Computer. Danach erscheinen deine SMS hier, mit oder ohne Computer.
+Waiting for Wi-Fi… New text messages come in as soon as your phone is on Wi-Fi.	Warten auf WLAN… Neue SMS kommen an, sobald dein Handy im WLAN ist.
+Waiting for Wi-Fi…	Warten auf WLAN…
+Your text messages show up as soon as your phone is on Wi-Fi.	Deine SMS erscheinen, sobald dein Handy im WLAN ist.
+Your phone asks you a question. Please answer the question on your phone.	Dein Handy stellt dir eine Frage. Bitte beantworte die Frage auf deinem Handy.
+Look at your phone	Schau auf dein Handy
+Your phone asks you a question. Your text messages show up as soon as you have answered the question. If there is no question on your phone, choose “Try again”.	Dein Handy stellt dir eine Frage. Deine SMS erscheinen, sobald du die Frage beantwortet hast. Wenn auf deinem Handy keine Frage zu sehen ist, wähle „Erneut versuchen“.
+USB debugging is off on your phone. Switch USB debugging on again, or connect your phone to your computer with Open Android DeX open.	USB-Debugging ist auf deinem Handy aus. Schalte USB-Debugging wieder ein, oder öffne Open Android DeX auf deinem Computer und verbinde dein Handy mit dem Computer.
+USB debugging is off	USB-Debugging ist aus
+Messages needs USB debugging. Switch USB debugging on again in the settings of your phone, or connect your phone to your computer with Open Android DeX open.	Messages braucht USB-Debugging. Schalte USB-Debugging in den Einstellungen deines Handys wieder ein, oder öffne Open Android DeX auf deinem Computer und verbinde dein Handy mit dem Computer.
+Text messages are turned off. Turn on text messages in Open Android DeX on your computer, on the Linux tab.	SMS sind ausgeschaltet. Öffne Open Android DeX auf deinem Computer und schalte SMS im Tab „Linux“ ein.
+Text messages are turned off	SMS sind ausgeschaltet
+Turn on text messages in Open Android DeX on your computer, on the Linux tab.	Öffne Open Android DeX auf deinem Computer und schalte SMS im Tab „Linux“ ein.
+Messages cannot reach your phone. Choose “Try again”, or connect your phone to your computer with Open Android DeX open.	Messages kann dein Handy nicht erreichen. Wähle „Erneut versuchen“, oder öffne Open Android DeX auf deinem Computer und verbinde dein Handy mit dem Computer.
+Messages cannot reach your phone	Messages kann dein Handy nicht erreichen
+Choose “Try again”, or connect your phone to your computer with Open Android DeX open.	Wähle „Erneut versuchen“, oder öffne Open Android DeX auf deinem Computer und verbinde dein Handy mit dem Computer.
+Connecting to your phone…	Verbindung mit deinem Handy wird hergestellt…
+The first time takes a little longer.	Beim ersten Mal dauert es etwas länger.
+Write a text message	SMS schreiben
+Picture	Bild
+Video	Video
+Sound	Audio
+Contact	Kontakt
+File	Datei
+%d KB	%d KB
+%d.%d MB	%d,%d MB
+Draft:	Entwurf:
+Did not arrive: %s	Nicht angekommen: %s
+Perhaps not sent: %s	Vielleicht nicht gesendet: %s
+Not sent: %s	Nicht gesendet: %s
+You: %s	Du: %s
+%s, %s, %s, %d unread	%s, %s, %s, %d ungelesen
+%s, %s, %s, %d unread|one	%s, %s, %s, %d ungelesen
+%s, %s, %s	%s, %s, %s
+Conversations	Unterhaltungen
+People	Personen
+Text messages	SMS
+Looking…	Suche läuft…
+Nothing found	Nichts gefunden
+Your phone is not connected. Messages looked only through the newest text messages.	Dein Handy ist nicht verbunden. Messages hat nur die neuesten SMS durchsucht.
+No name, number or text message contains “%s”.	Kein Name, keine Nummer und keine SMS enthält „%s“.
+No unread text messages	Keine ungelesenen SMS
+Delete the conversation with %s?	Unterhaltung mit %s löschen?
+The text messages in this conversation are deleted here and on your phone. The text messages in this conversation that you sent from Linux stay on your phone. You cannot get deleted text messages back.	Die SMS in dieser Unterhaltung werden hier und auf deinem Handy gelöscht. Die SMS in dieser Unterhaltung, die du von Linux aus gesendet hast, bleiben auf deinem Handy. Gelöschte SMS kannst du nicht wiederherstellen.
+The text messages in this conversation are deleted on your phone too. You cannot get deleted text messages back.	Die SMS in dieser Unterhaltung werden auch auf deinem Handy gelöscht. Gelöschte SMS kannst du nicht wiederherstellen.
+Mark as read	Als gelesen markieren
+Mark as unread	Als ungelesen markieren
+Delete conversation…	Unterhaltung löschen…
+New message	Neue Nachricht
+Mark all conversations as read	Alle Unterhaltungen als gelesen markieren
+Settings	Einstellungen
+Search	Suchen
+Search names and text messages	Namen und SMS durchsuchen
+Menu	Menü
+All	Alle
+Unread	Ungelesen
+Not one of your contacts	Nicht in deinen Kontakten
+Type a name or a phone number.	Gib einen Namen oder eine Telefonnummer ein.
+Nobody found with this name or number.	Niemand mit diesem Namen oder dieser Nummer gefunden.
+Your phone is not connected. Type the whole phone number to write to somebody.	Dein Handy ist nicht verbunden. Gib die ganze Telefonnummer ein, um jemandem zu schreiben.
+Back	Zurück
+Name or phone number	Name oder Telefonnummer
+To whom: a name or a phone number	An wen: ein Name oder eine Telefonnummer
+and %d more text messages	und %d weitere SMS
+and %d more text messages|one	und %d weitere SMS
+Copied	Kopiert
+New text message	Neue SMS
+Copy code	Code kopieren
+Open	Öffnen
+Reply	Antworten
+Your reply	Deine Antwort
+Send	Senden
+%s: %s	%s: %s
+%d new text messages	%d neue SMS
+%d new text messages|one	%d neue SMS
+Received in %d conversations while Messages could not reach your phone.	In %d Unterhaltungen empfangen, während Messages dein Handy nicht erreichen konnte.
+Received in %d conversations while Messages could not reach your phone.|one	In %d Unterhaltung empfangen, während Messages dein Handy nicht erreichen konnte.
+Received while Messages could not reach your phone.	Empfangen, während Messages dein Handy nicht erreichen konnte.
+Received while Messages could not reach your phone.|one	Empfangen, während Messages dein Handy nicht erreichen konnte.
+Save “%s”	„%s“ speichern
+the LinuxOnDeX folder on your phone	dem Ordner LinuxOnDeX auf deinem Handy
+the Downloads folder in Linux	dem Ordner Downloads in Linux
+your home folder	deinem persönlichen Ordner
+“%s” was saved in %s. Your phone made the picture smaller.	„%s“ wurde in %s gespeichert. Dein Handy hat das Bild verkleinert.
+“%s” was saved in %s	„%s“ wurde in %s gespeichert
+“%s” was not saved. There is not enough space in %s.	„%s“ wurde nicht gespeichert. In %s ist nicht genug Platz.
+“%s” could not be saved in %s	„%s“ konnte nicht in %s gespeichert werden
+Your phone could not send “%s”	Dein Handy konnte „%s“ nicht senden
+“%s” was not saved. Messages cannot reach your phone.	„%s“ wurde nicht gespeichert. Messages kann dein Handy nicht erreichen.
+Saving “%s”…	„%s“ wird gespeichert…
+Save the picture	Bild speichern
+Save the file	Datei speichern
+Save	Speichern
+This picture could not be loaded from your phone.	Dieses Bild konnte nicht von deinem Handy geladen werden.
+Loading the picture…	Bild wird geladen…
+Close the picture	Bild schließen
+Previous picture	Vorheriges Bild
+Next picture	Nächstes Bild
+Shift+Enter begins a new line.	Umschalt+Eingabetaste beginnt eine neue Zeile.
+Enter begins a new line. Ctrl+Enter sends the text message.	Die Eingabetaste beginnt eine neue Zeile. Strg+Eingabetaste sendet die SMS.
+Automatic	Automatisch
+Light	Hell
+Dark	Dunkel
+Small	Klein
+Normal	Normal
+Large	Groß
+When a text message comes in	Wenn eine SMS ankommt
+Show a notice	Benachrichtigung anzeigen
+At the top right of the desktop, also when Messages is closed.	Oben rechts auf dem Desktop, auch wenn Messages geschlossen ist.
+Show the text message in the notice	SMS in der Benachrichtigung anzeigen
+When this setting is off, a notice only shows who wrote.	Wenn diese Einstellung ausgeschaltet ist, zeigt die Benachrichtigung nur, wer geschrieben hat.
+Play a sound	Ton abspielen
+When you send a text message	Wenn du eine SMS sendest
+Enter sends the text message	Die Eingabetaste sendet die SMS
+Show whether a text message has arrived	Anzeigen, ob eine SMS angekommen ist
+“Delivered” appears under a text message that has arrived. Your mobile operator may charge for delivery reports.	„Zugestellt“ steht unter jeder SMS, die angekommen ist. Dein Mobilfunkanbieter kann für Zustellberichte Geld verlangen.
+Appearance	Aussehen
+Colors	Farben
+Text size	Textgröße
+Your text messages stay on your phone. When you delete a text message here, your phone deletes the text message too.	Deine SMS bleiben auf deinem Handy. Wenn du hier eine SMS löschst, löscht dein Handy die SMS auch.
+New	Neu
+Loading older text messages…	Ältere SMS werden geladen…
+Older text messages are on your phone	Ältere SMS sind auf deinem Handy
+%d people	%d Personen
+%d people|one	%d Person
+Back to all conversations	Zurück zu allen Unterhaltungen
+More options for this conversation	Weitere Optionen für diese Unterhaltung
+Down to the newest text message	Nach unten zur neuesten SMS
+Choose a conversation or write a new message.	Wähle eine Unterhaltung oder schreibe eine neue Nachricht.
+This text message goes out with %s. Click to choose the other SIM card	Diese SMS wird mit %s gesendet. Klicke, um die andere SIM-Karte zu wählen
+%d texts	%d SMS
+%d texts|one	%d SMS
+This sender has no phone number, so you cannot reply.	Dieser Absender hat keine Telefonnummer, deshalb kannst du nicht antworten.
+You can read this group conversation here. Use your phone to reply.	Diese Gruppenunterhaltung kannst du hier lesen. Antworte auf deinem Handy.
+There is no SIM card in your phone, so you cannot send text messages.	In deinem Handy ist keine SIM-Karte, deshalb kannst du keine SMS senden.
+Emoji	Emoji
+Recently used	Zuletzt verwendet
+Smileys	Smileys
+People and gestures	Personen und Gesten
+Animals and nature	Tiere und Natur
+Food and drink	Essen und Trinken
+Travel and places	Reisen und Orte
+Activities	Aktivitäten
+Objects	Gegenstände
+Symbols	Symbole
+Flags	Flaggen
+language:en	language:de
+A long text message is sent in parts. The other person sees one text message.	Eine lange SMS wird in Teilen gesendet. Die andere Person sieht eine einzige SMS.
+Monday	Montag
+Tuesday	Dienstag
+Wednesday	Mittwoch
+Thursday	Donnerstag
+Friday	Freitag
+Saturday	Samstag
+Sunday	Sonntag
+Mon	Mo
+Tue	Di
+Wed	Mi
+Thu	Do
+Fri	Fr
+Sat	Sa
+Sun	So
+January	Januar
+February	Februar
+March	März
+April	April
+May	Mai
+June	Juni
+July	Juli
+August	August
+September	September
+October	Oktober
+November	November
+December	Dezember
+Jan	Jan.
+Feb	Feb.
+Mar	März
+Apr	Apr.
+May (short)	Mai
+Jun	Juni
+Jul	Juli
+Aug	Aug.
+Sep	Sept.
+Oct	Okt.
+Nov	Nov.
+Dec	Dez.
+1 (first day)	1
+am	AM
+pm	PM
+{hh}:{min}	{hh}:{min}
+{h12}:{min} {ampm}	{h12}:{min} {ampm}
+Yesterday	Gestern
+{d} {mon}	{d}. {mon}
+{d} {mon} {y}	{d}. {mon} {y}
+Today	Heute
+{weekday} {d} {month}	{weekday}, {d}. {month}
+{weekday} {d} {month} {y}	{weekday}, {d}. {month} {y}

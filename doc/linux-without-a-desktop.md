@@ -13,6 +13,12 @@ is installed already, and every one installed with the line unticked: the setup
 script does for those exactly what it did before (see "A Linux with a desktop",
 which also has the four things that are better there now).
 
+A third kind came later, and this record is not about it: a **small** Linux, which has
+a screen with one program on it, and no desktop. The desktop launcher sets one up when
+a computer switches on the phone's text messages and the phone has no Linux
+(`LINUX_SESSION=small` in `linux-setup.sh`). LinuxOnDroid never asks for one. See
+"Linux without a desktop" in [phone-texts.md](phone-texts.md).
+
 ## Shape
 
 | Piece | File | What it does |

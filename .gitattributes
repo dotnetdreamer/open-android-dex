@@ -16,3 +16,11 @@ open-android-dex-tauri/src-tauri/Cargo.toml text eol=lf
 # breaks every command in them: LF too, in the source and in the APK's copy.
 openandroiddex-linux/guest/* text eol=lf
 openandroiddex-launcher/app/src/main/assets/linux/guest/* text eol=lf
+
+# What the launcher puts into Linux for text messages is the same case: a start
+# script with no .sh, menu entries and font settings. The icons beside them are
+# pictures, and stay as they are.
+openandroiddex-launcher/app/src/phonelink/assets/phonelink/guest/** text eol=lf
+openandroiddex-launcher/app/src/phonelink/assets/phonelink/guest/**/*.png -text
+# The Messages program itself, built for both processors, is never a text to git.
+openandroiddex-launcher/app/src/phonelink/assets/phonelink/bin/** -text

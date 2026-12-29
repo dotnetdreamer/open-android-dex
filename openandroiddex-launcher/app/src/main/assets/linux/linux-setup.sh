@@ -94,6 +94,21 @@ wants() { case " $APPS_SEL " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 # have. `.no-desktop`, written at the end, is how the app knows which of the two
 # this guest is; the desktop can still be added to it later by a run with 1.
 DESKTOP=${LINUX_DESKTOP:-1}
+# small: a Linux with a screen and without a desktop, for one program that the
+# launcher brings along (doc/linux-without-a-desktop.md). An X server, the
+# viewer's server and that program, which fills the screen, held there by
+# oadx-stage, a window manager of our own. No XFCE, so none of what the phases
+# below add to it: no sound, no browser wrappers, no dock, no theme for XFCE.
+# Void only, for what makes it small are Void's packages (void_small in
+# linux-void.sh).
+#
+# Unset is a full desktop, as ever. `.small`, written at the end, says which of
+# the two this guest is, and linux-rt.sh starts the session that goes with it.
+# A run without `small` on a small guest adds the desktop.
+SMALL=0
+[ "$LINUX_SESSION" != small ] || SMALL=$DESKTOP
+# Whether XFCE goes in: every phase that is there for XFCE asks this.
+XFCE=$((DESKTOP - SMALL))
 # What a failed package step says went wrong (LinuxActivity.msgText).
 PACKAGES=installing-desktop
 [ "$DESKTOP" = 1 ] || PACKAGES=apt-install
@@ -105,8 +120,9 @@ PACKAGES=installing-desktop
 # fast ones a compiler went into Alpine in 10 s instead of 19 (DOOGEE N55), and
 # there is next to nothing in it that more cores would do at the same time.
 # A desktop's setup is left where Android puts it: it goes on for many minutes,
-# and not every phone keeps its fast cores fast for that long.
-if [ "$DESKTOP" = 0 ] && [ -n "$LINUX_FAST_CORES" ]; then
+# and not every phone keeps its fast cores fast for that long. A small Linux is
+# through in a few, so it goes on the fast ones too.
+if [ "$XFCE" = 0 ] && [ -n "$LINUX_FAST_CORES" ]; then
   taskset -p "$LINUX_FAST_CORES" $$ > /dev/null 2>&1
 fi
 
@@ -746,6 +762,8 @@ cd "$ROOT" || exit 1
 # and we bind Android's /dev in. See linux-rt.sh.
 mkdir -p tmp shm
 
+[ "$SMALL" = 0 ] || [ "$DISTRO" = void ] || fail small-needs-void
+
 # A version bump means a payload changed — every phase must run again.
 if [ ! -f .stamp-version ] || [ "$(cat .stamp-version)" != "$VER" ]; then
   rm -f .stamp-*
@@ -827,7 +845,17 @@ extract_rootfs() {
   # rc is unreliable (toybox tar exits 0 despite link errors), so we judge
   # success by a sentinel file existing afterwards, not by $?.
   if [ "$DISTRO" = void ]; then
-    /system/bin/tar -xf linux-rootfs.tar -C rootfs 2>"$ROOT/tar.err"
+    # 2,700 of the image's 6,800 files, 86 of its 280 MB, are translations,
+    # manuals and the sources of locales. A small Linux leaves them in it, and
+    # what brings them back is "Add a desktop" (void_lacking), which has to know
+    # of it even if this is as far as it ever comes.
+    if [ "$SMALL" = 1 ]; then
+      mkdir -p rootfs/etc && : > rootfs/etc/oadx-small
+      /system/bin/tar -xf linux-rootfs.tar -C rootfs --exclude=./usr/share/locale \
+        --exclude=./usr/share/man --exclude=./usr/share/info --exclude=./usr/share/doc \
+        --exclude=./usr/share/i18n 2>"$ROOT/tar.err"
+    fi
+    [ -e rootfs/bin/bash ] || /system/bin/tar -xf linux-rootfs.tar -C rootfs 2>"$ROOT/tar.err"
     rm -f linux-rootfs.tar
   else
     /system/bin/tar -xzf linux-rootfs.tar.gz -C rootfs 2>"$ROOT/tar.err"
@@ -870,7 +898,7 @@ fi
 # Without a desktop the image it came from is a quarter of the whole Debian, and
 # it would be there for every step below. The app fetches it again, should it
 # ever have to be unpacked once more (LinuxService.provision).
-[ "$DESKTOP" = 1 ] || rm -f linux-rootfs.tar.gz linux-rootfs.tar.xz
+[ "$XFCE" = 1 ] || rm -f linux-rootfs.tar.gz linux-rootfs.tar.xz
 
 # ── phase: configure the guest ────────────────────────────────────────────
 # Plain file writes into the extracted tree — no proot needed yet.
@@ -1864,7 +1892,7 @@ EOF
 # they are hundreds. It also has to land before them for a reason of its own --
 # a browser that starts while there is no server to talk to gets no sound until
 # it is restarted.
-if [ "$DESKTOP" = 1 ]; then
+if [ "$XFCE" = 1 ]; then
   state installing-desktop 93 sound
   setup_audio || note "sound: phase failed, continuing"
 fi
@@ -1980,8 +2008,8 @@ setup_ssh() {
   return 0
 }
 
-# The same for Alpine and Void without a desktop, whose own script knows how to
-# get the server. With a desktop they have had it since the desktop's step.
+# The same for Alpine and Void without XFCE, whose own script knows how to get
+# the server. With a desktop they have had it since the desktop's step.
 bare_ssh() {
   [ -f .stamp-ssh ] && [ -x rootfs/usr/sbin/sshd ] && return 0
   rm -f .stamp-ssh
@@ -2006,7 +2034,7 @@ bare_ssh() {
 if [ "$APT" = 1 ] && { [ "$DESKTOP" = 1 ] || [ "$LINUX_SSH" = 1 ]; }; then
   state installing-desktop 93 ssh
   setup_ssh || note "ssh: phase failed, continuing"
-elif [ "$DESKTOP" = 0 ] && [ "$LINUX_SSH" = 1 ]; then
+elif [ "$XFCE" = 0 ] && [ "$LINUX_SSH" = 1 ]; then
   state installing-desktop 93 ssh
   bare_ssh || note "ssh: phase failed, continuing"
 fi
@@ -2030,14 +2058,14 @@ if [ "$APT" = 1 ] && browsers_pending; then
 fi
 
 # The wrappers on every pass, ahead of the tune -- see browser_wrappers.
-if [ "$DESKTOP" = 1 ]; then
+if [ "$XFCE" = 1 ]; then
   browser_wrappers || fail configure-browsers
 fi
 
 # Re-tuned whenever an install pass just ran, not only on the first pass: the
 # tuning is per-browser (Firefox's AutoConfig only lands when Firefox exists)
 # and the default-browser pick depends on what is installed NOW.
-if [ "$DESKTOP" = 1 ] \
+if [ "$XFCE" = 1 ] \
     && { [ ! -f .stamp-browser-tune ] || [ -n "$BROWSERS_RAN" ] || [ "$APT" = 0 ]; }; then
   state installing-desktop 96 configure-browsers
   tune_browsers || fail configure-browsers
@@ -2151,7 +2179,7 @@ EOF
   return 0
 }
 
-if [ "$DESKTOP" = 1 ]; then
+if [ "$XFCE" = 1 ]; then
   state installing-desktop 97 share
   setup_share || true
 fi
@@ -2733,7 +2761,7 @@ EOF
   return 0
 }
 
-if [ "$DESKTOP" = 1 ]; then
+if [ "$XFCE" = 1 ]; then
   state installing-desktop 98 vscode-url-handler
   setup_vscode_urls || note "vscode-url-handler: phase failed, continuing"
 fi
@@ -2911,7 +2939,7 @@ PYEOF
 # phase is retried until it succeeds, and a stamped dock would have missed it
 # forever. Everything it does is idempotent: dock.py skips launchers that are
 # already on the panel, and an icon is only created for an app that exists.
-if [ "$DESKTOP" = 1 ]; then
+if [ "$XFCE" = 1 ]; then
   state installing-desktop 99 dock
   setup_dock || true
   # After setup_dock, which is what installs python3.
@@ -3394,9 +3422,42 @@ PYEOF
   return 0
 }
 
-if [ "$DESKTOP" = 1 ]; then
+if [ "$XFCE" = 1 ]; then
   state installing-desktop 99 theme
   setup_theme || true
+fi
+
+# What a program looks like in a small Linux. On a desktop xfsettingsd tells
+# every program its colours and letters (xsettings.xml in setup_theme); where
+# there is none GTK reads this file, for linux-rt.sh puts /usr/local/etc/xdg in
+# front. The values are the ones a desktop on Void has, so that a window looks
+# the same in both. Written on every pass, like all of ours.
+setup_look() {
+  mkdir -p rootfs/usr/local/etc/xdg/gtk-3.0 || return 1
+  cat > rootfs/usr/local/etc/xdg/gtk-3.0/settings.ini <<'EOF'
+# Open Android DeX, written by linux-setup.sh (setup_look).
+[Settings]
+gtk-theme-name=Arc-Dark
+gtk-icon-theme-name=Adwaita
+gtk-cursor-theme-name=Adwaita
+gtk-cursor-theme-size=24
+gtk-font-name=Sans 11
+gtk-enable-animations=0
+gtk-cursor-blink=0
+gtk-enable-event-sounds=0
+gtk-enable-input-feedback-sounds=0
+gtk-dialogs-use-header=0
+gtk-xft-antialias=1
+gtk-xft-hinting=1
+gtk-xft-hintstyle=hintslight
+gtk-xft-rgba=none
+gtk-xft-dpi=98304
+EOF
+}
+
+if [ "$SMALL" = 1 ]; then
+  state installing-desktop 99 theme
+  setup_look || note "look: could not be written, the program comes up in GTK's own"
 fi
 
 # apk and XBPS have no APT post-install hook. Refresh an already-running
@@ -3450,6 +3511,9 @@ printf '%s\n' "$APPS_SEL" > apps.done
 # `ready` for the same reason: a run that died adding the desktop leaves the
 # marker, and the app knows the desktop is still to come.
 if [ "$DESKTOP" = 1 ]; then rm -f .no-desktop; else : > .no-desktop; fi
+# The same for a small one, and linux-rt.sh goes by it too: until a run that adds
+# the desktop has come to its end, the session is the one of a small Linux.
+if [ "$SMALL" = 1 ]; then : > .small; else rm -f .small; fi
 
 state ready 100 ready
 echo "provisioned OK (payload version $VER, features $FEAT)"

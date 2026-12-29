@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Messages in the phone's own list of apps (MessagesActivity). minSdk is 26, so this is the only icon it needs (ic_launcher.xml). -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/ic_messages_background" />
+    <foreground android:drawable="@drawable/ic_messages_foreground" />
+    <monochrome android:drawable="@drawable/ic_messages_monochrome" />
+</adaptive-icon>

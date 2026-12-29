@@ -1,0 +1,4 @@
+# These files run or are read inside Linux as they lie here, and the binary's bytes must not depend
+# on whose computer built it: LF everywhere, whatever the checkout does.
+* text=auto eol=lf
+*.png binary

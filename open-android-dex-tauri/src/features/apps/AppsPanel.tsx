@@ -6,6 +6,8 @@ import { THIS_COMPUTER } from "../../lib/host";
 import type { DeviceInfo } from "../../lib/types";
 import { Icon } from "../../ui/Icon";
 import { deviceName } from "../desktop/model";
+import { notOpened } from "../phonelink/model";
+import { BEGUN, openMessages } from "../phonelink/open";
 
 /**
  * The phone's apps, here — the window's Apps tab (src-tauri/src/apps).
@@ -48,6 +50,8 @@ interface PhoneApp {
   label: string;
   system: boolean;
   kind: "android" | "linux";
+  /** It fills the screen of a Linux without a desktop: "Open Messages" opens it, as the card in the Linux tab does. */
+  screen: boolean;
   icon: string | null;
 }
 
@@ -84,10 +88,13 @@ const kept: { serial?: string; apps?: PhoneApp[]; query: string } = { query: "" 
 export function AppsPanel({
   device,
   say,
+  onLinux,
 }: {
   /** The phone the apps are on: the one a desktop launch would use. */
   device?: DeviceInfo;
   say: (text: string, tone?: "ok" | "warn" | "bad" | "info", detail?: string) => void;
+  /** To the Linux tab. */
+  onLinux: () => void;
 }) {
   const serial = device?.serial;
   const [load, setLoad] = useState<Load>(() =>
@@ -214,6 +221,21 @@ export function AppsPanel({
       if (!serial) return;
       setOpening(a.pkg);
       logInfo(`apps: opening ${a.pkg} on ${serial}`);
+      if (a.screen) {
+        openMessages(serial)
+          .then((how) => {
+            if (how !== "ask") return;
+            // The card in the Linux tab asks what is to be asked, at the first look at it.
+            localStorage.setItem(BEGUN, device?.hardwareSerial ?? serial);
+            onLinux();
+          })
+          .catch((e) => {
+            logError(`apps: opening ${a.pkg}: ${String(e)}`);
+            say(`${a.label} couldn't open`, "bad", notOpened(String(e), a.label));
+          })
+          .finally(() => setOpening((o) => (o === a.pkg ? null : o)));
+        return;
+      }
       invoke("apps_open", { serial, pkg: a.pkg, device: device ? deviceName(device) : null }).catch((e) => {
         setOpening(null);
         logError(`apps: opening ${a.pkg}: ${String(e)}`);
@@ -223,7 +245,7 @@ export function AppsPanel({
       // which a big one can take a few seconds to.
       window.setTimeout(() => setOpening((o) => (o === a.pkg ? null : o)), a.kind === "linux" ? 20000 : 1500);
     },
-    [serial, device, failed],
+    [serial, device, failed, say, onLinux],
   );
 
   /** The phone's own screen, by the program that stays by the clock (src-tauri/src/tray.rs): its window comes in about two seconds. */

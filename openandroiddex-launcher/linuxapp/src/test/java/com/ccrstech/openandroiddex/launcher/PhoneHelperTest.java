@@ -427,9 +427,19 @@ public class PhoneHelperTest {
     @Test
     public void anythingElseIsRefused() {
         FakeConn c = new FakeConn();
-        assertEquals("error unknown rm -rf /", helper.handle(c, "rm -rf /"));
+        assertEquals("and not said again word for word: a password may be in it", "error unknown rm", helper.handle(c, "rm -rf /"));
         assertEquals(List.of(), power.calls);
         assertEquals(List.of(), input.events);
+    }
+
+    /** What a helper can do for the launcher alone (PhoneLinkHook) is no part of this app, and nothing of it is in it. */
+    @Test
+    public void whatOnlyTheLauncherHasIsRefused() {
+        assertFalse(PhoneLinkHook.here());
+        FakeConn c = new FakeConn();
+        for (String line : new String[]{"link 1", "unlink", "pair a b", "unpair", "unpair-key AB:CD", "has-key AB:CD", "wireless-off", "wifi-trusted"}) {
+            assertEquals("error unknown " + line.split(" ")[0], helper.handle(c, line));
+        }
     }
 
     // ── input ──

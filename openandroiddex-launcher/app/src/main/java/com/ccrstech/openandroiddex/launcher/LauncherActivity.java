@@ -2160,6 +2160,7 @@ public class LauncherActivity extends Activity implements WidgetLaunch.Desktop {
             // and every SSH session with it; this is the moment it comes back.
             // Same delay as the provision, for the same reason.
             root.postDelayed(() -> LinuxService.remoteResume(this), 3000);
+            root.postDelayed(() -> PhoneLinkHook.resume(this, "desktop", null), 3000);
             // The guest's apps, for the app list: read once the desktop has
             // settled, then again whenever the drawer opens a while later.
             root.postDelayed(() -> loadLinuxApps(true), 3500);
@@ -3396,8 +3397,14 @@ public class LauncherActivity extends Activity implements WidgetLaunch.Desktop {
         // first thing an install goes through anyway — but not while Linux is
         // uninstalled, where provisioning is deliberately inert and the button
         // would lead nowhere.
+        // A small Linux has no place for apps: what it can get is a desktop, and
+        // the apps after that.
         if (!Linux.isUninstalled(this)) {
-            menu.getMenu().add(0, 6, 3, getString(R.string.ln_apps_menu));
+            if (!Linux.builtSmall(this) && !Linux.small(this)) {
+                menu.getMenu().add(0, 6, 3, getString(R.string.ln_apps_menu));
+            } else if (Linux.builtSmall(this) && !Linux.addingDesktop(this)) {
+                menu.getMenu().add(0, 8, 3, getString(R.string.hm_inside_desktop));
+            }
         }
         // SSH into this Linux from a computer elsewhere. Offered whether or not
         // a container exists yet: the window says what is missing and how to
@@ -3410,7 +3417,10 @@ public class LauncherActivity extends Activity implements WidgetLaunch.Desktop {
         // GPU switch shows on every phone there, greyed with the reason where
         // there is no GPU we drive.
         menu.getMenu().add(0, 9, 3, getString(R.string.ln_settings_menu));
-        menu.getMenu().add(0, 4, 4, getString(R.string.ln_reinstall));
+        // Not where the same small Linux would come again, with nothing in it.
+        if (!Linux.nothingToShow(this)) {
+            menu.getMenu().add(0, 4, 4, getString(R.string.ln_reinstall));
+        }
         // Only while there is something to remove. Offering "Uninstall" over a
         // container that is already gone is an action that would do nothing,
         // and it is the entry that reads most like it should.
@@ -3436,6 +3446,8 @@ public class LauncherActivity extends Activity implements WidgetLaunch.Desktop {
                 chooseLinuxApps();
             } else if (id == 7) {
                 openLinuxRemote();
+            } else if (id == 8) {
+                confirmLinuxDesktop();
             } else if (id == 9) {
                 openLinuxSettings();
             }
@@ -3534,6 +3546,28 @@ public class LauncherActivity extends Activity implements WidgetLaunch.Desktop {
     }
 
     /**
+     * "Add a desktop", for a small Linux ({@link Linux#small}). What is in it stays.
+     * Then its window, which shows the install as it shows a first one.
+     */
+    private void confirmLinuxDesktop() {
+        dismissPopups();
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(getString(R.string.hm_inside_desktop))
+                .setMessage(getString(R.string.hm_desktop_body) + "\n\n" + Linux.spaceWords(this,
+                        Linux.desktopNeeds(this), getFilesDir().getUsableSpace()))
+                .setNegativeButton(getString(R.string.st_cancel), null)
+                .setPositiveButton(getString(R.string.ln_apps_go), (d, w) -> {
+                    if (!Linux.addDesktop(this)) {
+                        Toast.makeText(this, getString(R.string.ln_step_setup_failed), Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    LinuxService.provision(this);
+                    launchLinux();
+                })
+                .show();
+    }
+
+    /**
      * The shared folder, in an Android file manager, as a freeform window on
      * this display like everything else the desktop launches. Which file
      * manager, and why it is chosen rather than left to the system, is
@@ -3594,7 +3628,8 @@ public class LauncherActivity extends Activity implements WidgetLaunch.Desktop {
         dismissPopups();
         new android.app.AlertDialog.Builder(this)
                 .setTitle(getString(R.string.ln_reinstall))
-                .setMessage(getString(R.string.ln_reinstall_body))
+                // The other sentence says how much is fetched, for a desktop.
+                .setMessage(getString(Linux.small(this) ? R.string.ln_reinstall_body_bare : R.string.ln_reinstall_body))
                 .setNegativeButton(getString(R.string.st_cancel), null)
                 .setPositiveButton(getString(R.string.ln_reinstall_go), (d, w) -> {
                     LinuxService.reset(this);
@@ -3628,6 +3663,11 @@ public class LauncherActivity extends Activity implements WidgetLaunch.Desktop {
                             Toast.LENGTH_LONG).show();
                 })
                 .show();
+    }
+
+    /** The window that shows Linux, for an app that fills its screen ({@link LinuxWindows#launch}). */
+    void showLinux() {
+        launchLinux();
     }
 
     private void launchLinux() {

@@ -278,7 +278,7 @@ pub fn window_gone(app: &AppHandle, failed: bool) {
     if cfg!(target_os = "macos") || !HEADLESS.load(Ordering::SeqCst) {
         return;
     }
-    let open = !super::apps_windows().is_empty() || !crate::scrcpy::running(app).1.is_empty();
+    let open = !super::app_windows().is_empty() || !crate::scrcpy::running(app).1.is_empty();
     if open || !pending().lock().unwrap().is_empty() {
         return;
     }

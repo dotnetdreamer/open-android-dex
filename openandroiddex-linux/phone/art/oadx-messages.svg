@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The icon of Messages: two people taking turns. Drawn for Open Android DeX, GPL-3.0-or-later.
+     Flat, with a darker lower edge like the other icons of this desktop. art/make-icons.sh makes
+     the PNGs of it. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <!-- The one behind: its little tail is at the right, where the other person sits. -->
+    <path id="theirs" d="M62 12h36a20 20 0 0 1 20 20v18a20 20 0 0 1-7.500 15.600c.3 5 2.200 9.300 6 12.600 1.200 1.100.5 3-1.100 3-8.200 0-14.900-3.900-19.800-11.200H62a20 20 0 0 1-20-20V32a20 20 0 0 1 20-20z"/>
+    <!-- The one in front: ours. -->
+    <path id="ours" d="M32 40h44a22 22 0 0 1 22 22v18a22 22 0 0 1-22 22H40.500c-5.700 8.200-13.300 12.500-22.600 12.500-1.700 0-2.400-2-1.100-3.200 4-3.600 6.200-8.200 6.500-13.700A22 22 0 0 1 10 80V62a22 22 0 0 1 22-22z"/>
+    <!-- A gap between the two, so that they stay two on any background and at any size. -->
+    <mask id="gap" maskUnits="userSpaceOnUse" x="0" y="0" width="128" height="128">
+      <rect width="128" height="128" fill="#fff"/>
+      <use href="#ours" fill="#000" stroke="#000" stroke-width="9" stroke-linejoin="round"/>
+      <use href="#ours" y="4" fill="#000" stroke="#000" stroke-width="9" stroke-linejoin="round"/>
+    </mask>
+  </defs>
+  <g mask="url(#gap)">
+    <use href="#theirs" y="4" fill="#cf8a1d"/>
+    <use href="#theirs" fill="#f7bb45"/>
+  </g>
+  <use href="#ours" y="4" fill="#24599c"/>
+  <use href="#ours" fill="#3d80d6"/>
+  <g stroke="#fff" stroke-width="8" stroke-linecap="round">
+    <path d="M32 63h44"/>
+    <path d="M32 80h27"/>
+  </g>
+</svg>

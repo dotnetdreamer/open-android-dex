@@ -486,6 +486,7 @@
     <string name="ln_step_skipping">%1$s wird übersprungen…</string>
     <string name="ln_step_restarting">Schritt wird neu gestartet…</string>
     <string name="ln_starting">Linux-Desktop wird gestartet…</string>
+    <string name="ln_starting_small">Linux wird gestartet…</string>
     <string name="ln_stage_display">Anzeigeserver wird gestartet…</string>
     <string name="ln_stage_services">Desktop-Dienste werden gestartet…</string>
     <string name="ln_stage_connecting">Verbindung zum Desktop wird hergestellt…</string>
@@ -1294,6 +1295,7 @@ Wenn du sie später wieder abschaltest, erzwingt Android das Beenden von Linux u
     <string name="ln_reinstall_body_bare">Damit wird Linux vollständig gelöscht, mit jedem Programm und jeder Datei darin, und frisch installiert. Alles außerhalb von Linux bleibt unberührt.</string>
     <string name="ln_step_skip_desktop_name">Desktop</string>
     <string name="ln_step_skip_desktop">Linux bleibt ohne Desktop. Du kannst später in LinuxOnDroid einen Desktop hinzufügen.</string>
+    <string name="ln_step_skip_desktop_tile">Linux bleibt ohne Desktop. Um später einen Desktop hinzuzufügen, klicke mit der rechten Maustaste auf Linux und wähle %1$s</string>
     <string name="hm_ready_sub_bare">%1$s ohne Desktop</string>
     <string name="hm_get_server">Oder ohne Desktop</string>
     <string name="hm_get_server_sub">Das leichteste Linux, für einen Webserver, der immer läuft</string>

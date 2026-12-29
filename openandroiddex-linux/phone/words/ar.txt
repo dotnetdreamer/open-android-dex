@@ -1,0 +1,322 @@
+# ar
+Messages	Messages
+Airplane mode is on.	وضع الطيران مفعّل.
+Your phone has no signal.	هاتفك خارج نطاق التغطية.
+Your phone could not reach the network.	لم يتمكن هاتفك من الوصول إلى شبكة الجوال.
+Too many text messages in a short time. Wait a little.	رسائل نصية كثيرة جدًا في وقت قصير. انتظر قليلًا.
+This SIM card is not in your phone. Choose another SIM card.	شريحة SIM هذه ليست في هاتفك. اختر شريحة SIM أخرى.
+Your phone does not allow text messages to this number.	لا يسمح هاتفك بإرسال رسائل نصية إلى هذا الرقم.
+Text messages to this number may cost extra. Send this text message on your phone.	قد تُفرض رسوم إضافية على الرسائل النصية إلى هذا الرقم. أرسل هذه الرسالة النصية من هاتفك.
+This number cannot receive text messages.	لا يمكن لهذا الرقم استلام الرسائل النصية.
+This text message is too long.	هذه الرسالة النصية طويلة جدًا.
+This text message is empty.	هذه الرسالة النصية فارغة.
+Your phone does not let Messages send text messages.	لا يسمح هاتفك لتطبيق Messages بإرسال رسائل نصية.
+The other phone may be switched off or have no signal.	قد يكون الهاتف الآخر مغلقًا أو خارج نطاق التغطية.
+Your phone may be asking whether to send this text message. Look at your phone.	ربما يسألك هاتفك إن كنت تريد إرسال هذه الرسالة النصية. انظر إلى هاتفك.
+Your phone has no space left. Free some space on your phone, and this text message goes out.	لا توجد مساحة فارغة على هاتفك. حرّر بعض المساحة على هاتفك وستُرسل هذه الرسالة النصية.
+Your phone was not connected for a day. Choose “Try again” to send this text message.	انقطع الاتصال بهاتفك لمدة يوم. اختر «إعادة المحاولة» لإرسال هذه الرسالة النصية.
+Text messages were turned off. Choose “Try again” to send this text message.	كانت ميزة الرسائل النصية متوقفة. اختر «إعادة المحاولة» لإرسال هذه الرسالة النصية.
+Your phone has not confirmed whether this text message was sent. Look on your phone before you choose “Try again”.	لم يؤكّد هاتفك ما إذا كانت هذه الرسالة النصية قد أُرسلت. ابحث عن هذه الرسالة النصية على هاتفك قبل اختيار «إعادة المحاولة».
+Your phone did not send this text message. Choose “Try again”.	لم يرسل هاتفك هذه الرسالة النصية. اختر «إعادة المحاولة».
+Unknown sender	مرسل غير معروف
+Your phone did not delete the conversation.	لم يحذف هاتفك المحادثة.
+Your phone did not delete the text message.	لم يحذف هاتفك الرسالة النصية.
+%d text messages are locked on your phone and were not deleted.	%d رسالة نصية مقفلة على هاتفك ولم تُحذف.
+%d text messages are locked on your phone and were not deleted.|zero	لا توجد على هاتفك رسائل نصية مقفلة لم تُحذف.
+%d text messages are locked on your phone and were not deleted.|one	رسالة نصية واحدة مقفلة على هاتفك ولم تُحذف.
+%d text messages are locked on your phone and were not deleted.|two	رسالتان نصيتان مقفلتان على هاتفك ولم تُحذفا.
+%d text messages are locked on your phone and were not deleted.|few	%d رسائل نصية مقفلة على هاتفك ولم تُحذف.
+%d text messages are locked on your phone and were not deleted.|many	%d رسالة نصية مقفلة على هاتفك ولم تُحذف.
+Messages can only delete text messages while your phone is connected.	لا يستطيع تطبيق Messages حذف الرسائل النصية إلا عندما يكون هاتفك متصلًا.
+default:LTR	default:RTL
+Delete	حذف
+Cancel	إلغاء
+There is no mail program in Linux on your phone. The mail address was copied.	لا يوجد تطبيق بريد إلكتروني في Linux على هاتفك. تم نسخ عنوان البريد الإلكتروني.
+There is no web browser in Linux on your phone. The web address was copied.	لا يوجد متصفح ويب في Linux على هاتفك. تم نسخ الرابط.
+Code copied	تم نسخ الرمز
+Text copied	تم نسخ النص
+Text message	رسالة نصية
+Copy text	نسخ النص
+Close	إغلاق
+Phone number copied	تم نسخ رقم الهاتف
+Copy %s	نسخ %s
+Copy number	نسخ الرقم
+Write to %s	مراسلة %s
+Write to this number	مراسلة هذا الرقم
+Show the whole text message	عرض الرسالة النصية كاملة
+Try again	إعادة المحاولة
+Waiting for your phone	في انتظار هاتفك
+Sending…	جارٍ الإرسال…
+Sent	تم الإرسال
+Delivered	تم التسليم
+Did not arrive	لم تصل
+Not sent	لم يتم الإرسال
+%s. %s	%s. %s
+Sent again	تم الإرسال مرة أخرى
+Open %s	فتح %s
+%s, %s	%s، %s
+You	أنت
+Received	تم الاستلام
+ (with a file)	 (مع ملف مرفق)
+This text message has not been sent yet.	لم يتم إرسال هذه الرسالة النصية بعد.
+Messages deletes this text message only here. Your phone keeps this text message.	سيحذف تطبيق Messages هذه الرسالة النصية من هنا فقط. ستبقى هذه الرسالة النصية على هاتفك.
+This text message is deleted on your phone too. You cannot get a deleted text message back.	ستُحذف هذه الرسالة النصية من هاتفك أيضًا. لا يمكنك استعادة رسالة نصية محذوفة.
+Delete this text message?	هل تريد حذف هذه الرسالة النصية؟
+Your phone is sending this text message now. You can delete this text message later.	يرسل هاتفك هذه الرسالة النصية الآن. يمكنك حذف هذه الرسالة النصية لاحقًا.
+Details	التفاصيل
+To	إلى
+From	من
+Written	وقت الكتابة
+SIM card	شريحة SIM
+State	الحالة
+Being sent	قيد الإرسال
+Sent and delivered	تم الإرسال والتسليم
+Sent, but did not arrive	تم الإرسال، لكن الرسالة النصية لم تصل
+Perhaps not sent	ربما لم يتم الإرسال
+Why	السبب
+Kind	النوع
+Multimedia message	رسالة وسائط متعددة
+Text message in %d parts	رسالة نصية من %d جزء
+Text message in %d parts|zero	رسالة نصية بلا أجزاء
+Text message in %d parts|one	رسالة نصية من جزء واحد
+Text message in %d parts|two	رسالة نصية من جزأين
+Text message in %d parts|few	رسالة نصية من %d أجزاء
+Text message in %d parts|many	رسالة نصية من %d جزءًا
+Copy the marked words	نسخ الكلمات المحددة
+Open the picture	فتح الصورة
+Save the picture…	حفظ الصورة…
+Save the file…	حفظ الملف…
+Delete…	حذف…
+Loading your text messages…	جارٍ تحميل رسائلك النصية…
+Your text messages show up in a moment.	ستظهر رسائلك النصية بعد لحظات.
+No text messages yet	لا توجد رسائل نصية بعد
+There is no SIM card in your phone.	لا توجد شريحة SIM في هاتفك.
+Text messages sent to your phone show up here.	تظهر هنا الرسائل النصية التي تصل إلى هاتفك.
+There is no SIM card in your phone. You can read your text messages here, but you cannot send text messages.	لا توجد شريحة SIM في هاتفك. يمكنك قراءة رسائلك النصية هنا، لكن لا يمكنك إرسال رسائل نصية.
+Connect your phone to your computer once, with Open Android DeX open. Then new text messages come in again.	افتح برنامج Open Android DeX على الكمبيوتر، ثم صِل هاتفك بالكمبيوتر مرة واحدة. بعد ذلك تصل الرسائل النصية الجديدة كالمعتاد.
+Connect your phone once	صِل هاتفك بالكمبيوتر مرة واحدة
+Connect your phone to your computer, with Open Android DeX open. Then your text messages show up here, with or without the computer.	افتح برنامج Open Android DeX على الكمبيوتر، ثم صِل هاتفك بالكمبيوتر. بعد ذلك تظهر رسائلك النصية هنا، مع الكمبيوتر أو بدون الكمبيوتر.
+Waiting for Wi-Fi… New text messages come in as soon as your phone is on Wi-Fi.	في انتظار شبكة Wi-Fi… تصل الرسائل النصية الجديدة فور اتصال هاتفك بالشبكة.
+Waiting for Wi-Fi…	في انتظار شبكة Wi-Fi…
+Your text messages show up as soon as your phone is on Wi-Fi.	بمجرد اتصال هاتفك بشبكة Wi-Fi، ستظهر رسائلك النصية.
+Your phone asks you a question. Please answer the question on your phone.	يسألك هاتفك سؤالًا. يُرجى الإجابة عن السؤال على هاتفك.
+Look at your phone	انظر إلى هاتفك
+Your phone asks you a question. Your text messages show up as soon as you have answered the question. If there is no question on your phone, choose “Try again”.	يسألك هاتفك سؤالًا. ستظهر رسائلك النصية بمجرد الإجابة عن السؤال. إذا لم يكن هناك سؤال على هاتفك، فاختر «إعادة المحاولة».
+USB debugging is off on your phone. Switch USB debugging on again, or connect your phone to your computer with Open Android DeX open.	ميزة «تصحيح أخطاء USB» متوقفة على هاتفك. شغّل «تصحيح أخطاء USB» مجددًا، أو افتح برنامج Open Android DeX على الكمبيوتر وصِل هاتفك بالكمبيوتر.
+USB debugging is off	ميزة «تصحيح أخطاء USB» متوقفة
+Messages needs USB debugging. Switch USB debugging on again in the settings of your phone, or connect your phone to your computer with Open Android DeX open.	يحتاج تطبيق Messages إلى ميزة «تصحيح أخطاء USB». شغّل «تصحيح أخطاء USB» مجددًا في إعدادات هاتفك، أو افتح برنامج Open Android DeX على الكمبيوتر وصِل هاتفك بالكمبيوتر.
+Text messages are turned off. Turn on text messages in Open Android DeX on your computer, on the Linux tab.	ميزة الرسائل النصية متوقفة. افتح علامة التبويب Linux في برنامج Open Android DeX على الكمبيوتر وشغّل ميزة الرسائل النصية.
+Text messages are turned off	ميزة الرسائل النصية متوقفة
+Turn on text messages in Open Android DeX on your computer, on the Linux tab.	افتح علامة التبويب Linux في برنامج Open Android DeX على الكمبيوتر وشغّل ميزة الرسائل النصية.
+Messages cannot reach your phone. Choose “Try again”, or connect your phone to your computer with Open Android DeX open.	لا يستطيع تطبيق Messages الوصول إلى هاتفك. اختر «إعادة المحاولة»، أو افتح برنامج Open Android DeX على الكمبيوتر وصِل هاتفك بالكمبيوتر.
+Messages cannot reach your phone	لا يستطيع تطبيق Messages الوصول إلى هاتفك
+Choose “Try again”, or connect your phone to your computer with Open Android DeX open.	اختر «إعادة المحاولة»، أو افتح برنامج Open Android DeX على الكمبيوتر وصِل هاتفك بالكمبيوتر.
+Connecting to your phone…	جارٍ إنشاء اتصال مع هاتفك…
+The first time takes a little longer.	تستغرق المرة الأولى وقتًا أطول قليلًا.
+Write a text message	كتابة رسالة نصية
+Picture	صورة
+Video	فيديو
+Sound	مقطع صوتي
+Contact	جهة اتصال
+File	ملف
+%d KB	%d كيلوبايت
+%d.%d MB	%d.%d ميغابايت
+Draft:	مسودة:
+Did not arrive: %s	لم تصل: %s
+Perhaps not sent: %s	ربما لم يتم الإرسال: %s
+Not sent: %s	لم يتم الإرسال: %s
+You: %s	أنت: %s
+%s, %s, %s, %d unread	%s، %s، %s، %d رسالة نصية غير مقروءة
+%s, %s, %s, %d unread|zero	%s، %s، %s، لا رسائل نصية غير مقروءة
+%s, %s, %s, %d unread|one	%s، %s، %s، رسالة نصية واحدة غير مقروءة
+%s, %s, %s, %d unread|two	%s، %s، %s، رسالتان نصيتان غير مقروءتين
+%s, %s, %s, %d unread|few	%s، %s، %s، %d رسائل نصية غير مقروءة
+%s, %s, %s, %d unread|many	%s، %s، %s، %d رسالة نصية غير مقروءة
+%s, %s, %s	%s، %s، %s
+Conversations	المحادثات
+People	الأشخاص
+Text messages	الرسائل النصية
+Looking…	جارٍ البحث…
+Nothing found	لا توجد نتائج
+Your phone is not connected. Messages looked only through the newest text messages.	هاتفك غير متصل. بحث تطبيق Messages في أحدث الرسائل النصية فقط.
+No name, number or text message contains “%s”.	لا يحتوي أي اسم أو رقم أو رسالة نصية على «%s».
+No unread text messages	لا توجد رسائل نصية غير مقروءة
+Delete the conversation with %s?	هل تريد حذف المحادثة مع %s؟
+The text messages in this conversation are deleted here and on your phone. The text messages in this conversation that you sent from Linux stay on your phone. You cannot get deleted text messages back.	ستُحذف الرسائل النصية في هذه المحادثة من هنا ومن هاتفك. أما الرسائل النصية التي أرسلتها من Linux في هذه المحادثة فستبقى على هاتفك. لا يمكنك استعادة الرسائل النصية المحذوفة.
+The text messages in this conversation are deleted on your phone too. You cannot get deleted text messages back.	ستُحذف الرسائل النصية في هذه المحادثة من هاتفك أيضًا. لا يمكنك استعادة الرسائل النصية المحذوفة.
+Mark as read	وضع علامة مقروءة
+Mark as unread	وضع علامة غير مقروءة
+Delete conversation…	حذف المحادثة…
+New message	رسالة جديدة
+Mark all conversations as read	وضع علامة مقروءة على كل المحادثات
+Settings	الإعدادات
+Search	بحث
+Search names and text messages	البحث في الأسماء والرسائل النصية
+Menu	القائمة
+All	الكل
+Unread	غير مقروءة
+Not one of your contacts	ليس ضمن جهات اتصالك
+Type a name or a phone number.	اكتب اسمًا أو رقم هاتف.
+Nobody found with this name or number.	لم يتم العثور على أحد بهذا الاسم أو الرقم.
+Your phone is not connected. Type the whole phone number to write to somebody.	هاتفك غير متصل. اكتب رقم الهاتف كاملًا لمراسلة شخص ما.
+Back	رجوع
+Name or phone number	الاسم أو رقم الهاتف
+To whom: a name or a phone number	المستلم: اسم أو رقم هاتف
+and %d more text messages	و%d رسالة نصية أخرى
+and %d more text messages|zero	ولا رسائل نصية أخرى
+and %d more text messages|one	ورسالة نصية أخرى
+and %d more text messages|two	ورسالتان نصيتان أخريان
+and %d more text messages|few	و%d رسائل نصية أخرى
+and %d more text messages|many	و%d رسالة نصية أخرى
+Copied	تم النسخ
+New text message	رسالة نصية جديدة
+Copy code	نسخ الرمز
+Open	فتح
+Reply	ردّ
+Your reply	ردّك
+Send	إرسال
+%s: %s	%s: %s
+%d new text messages	%d رسالة نصية جديدة
+%d new text messages|zero	لا توجد رسائل نصية جديدة
+%d new text messages|one	رسالة نصية جديدة
+%d new text messages|two	رسالتان نصيتان جديدتان
+%d new text messages|few	%d رسائل نصية جديدة
+%d new text messages|many	%d رسالة نصية جديدة
+Received in %d conversations while Messages could not reach your phone.	تم الاستلام في %d محادثة أثناء انقطاع اتصال تطبيق Messages بهاتفك.
+Received in %d conversations while Messages could not reach your phone.|zero	لم يتم الاستلام في أي محادثة أثناء انقطاع اتصال تطبيق Messages بهاتفك.
+Received in %d conversations while Messages could not reach your phone.|one	تم الاستلام في محادثة واحدة أثناء انقطاع اتصال تطبيق Messages بهاتفك.
+Received in %d conversations while Messages could not reach your phone.|two	تم الاستلام في محادثتين أثناء انقطاع اتصال تطبيق Messages بهاتفك.
+Received in %d conversations while Messages could not reach your phone.|few	تم الاستلام في %d محادثات أثناء انقطاع اتصال تطبيق Messages بهاتفك.
+Received in %d conversations while Messages could not reach your phone.|many	تم الاستلام في %d محادثة أثناء انقطاع اتصال تطبيق Messages بهاتفك.
+Received while Messages could not reach your phone.	تم الاستلام أثناء انقطاع اتصال تطبيق Messages بهاتفك.
+Received while Messages could not reach your phone.|zero	تم الاستلام أثناء انقطاع اتصال تطبيق Messages بهاتفك.
+Received while Messages could not reach your phone.|one	تم الاستلام أثناء انقطاع اتصال تطبيق Messages بهاتفك.
+Received while Messages could not reach your phone.|two	تم الاستلام أثناء انقطاع اتصال تطبيق Messages بهاتفك.
+Received while Messages could not reach your phone.|few	تم الاستلام أثناء انقطاع اتصال تطبيق Messages بهاتفك.
+Received while Messages could not reach your phone.|many	تم الاستلام أثناء انقطاع اتصال تطبيق Messages بهاتفك.
+Save “%s”	حفظ «%s»
+the LinuxOnDeX folder on your phone	مجلد LinuxOnDeX على هاتفك
+the Downloads folder in Linux	مجلد Downloads في Linux
+your home folder	مجلدك الشخصي
+“%s” was saved in %s. Your phone made the picture smaller.	تم حفظ «%s» في %s. صغّر هاتفك حجم الصورة.
+“%s” was saved in %s	تم حفظ «%s» في %s
+“%s” was not saved. There is not enough space in %s.	لم يتم حفظ «%s». لا توجد مساحة كافية في %s.
+“%s” could not be saved in %s	تعذّر حفظ «%s» في %s
+Your phone could not send “%s”	لم يتمكن هاتفك من إرسال «%s»
+“%s” was not saved. Messages cannot reach your phone.	لم يتم حفظ «%s». لا يستطيع تطبيق Messages الوصول إلى هاتفك.
+Saving “%s”…	جارٍ حفظ «%s»…
+Save the picture	حفظ الصورة
+Save the file	حفظ الملف
+Save	حفظ
+This picture could not be loaded from your phone.	تعذّر تحميل هذه الصورة من هاتفك.
+Loading the picture…	جارٍ تحميل الصورة…
+Close the picture	إغلاق الصورة
+Previous picture	الصورة السابقة
+Next picture	الصورة التالية
+Shift+Enter begins a new line.	اضغط على Shift+Enter لبدء سطر جديد.
+Enter begins a new line. Ctrl+Enter sends the text message.	اضغط على Enter لبدء سطر جديد. اضغط على Ctrl+Enter لإرسال الرسالة النصية.
+Automatic	تلقائية
+Light	فاتحة
+Dark	داكنة
+Small	صغير
+Normal	عادي
+Large	كبير
+When a text message comes in	عند وصول رسالة نصية
+Show a notice	عرض إشعار
+At the top right of the desktop, also when Messages is closed.	في أعلى يمين سطح المكتب، حتى عندما يكون تطبيق Messages مغلقًا.
+Show the text message in the notice	عرض الرسالة النصية في الإشعار
+When this setting is off, a notice only shows who wrote.	عند إيقاف هذا الإعداد، يعرض الإشعار اسم المرسل فقط.
+Play a sound	تشغيل صوت
+When you send a text message	عند إرسال رسالة نصية
+Enter sends the text message	مفتاح Enter يرسل الرسالة النصية
+Show whether a text message has arrived	عرض تأكيد وصول رسالتك النصية
+“Delivered” appears under a text message that has arrived. Your mobile operator may charge for delivery reports.	تظهر عبارة «تم التسليم» أسفل كل رسالة نصية وصلت. قد تفرض شركة الاتصالات رسومًا على تقارير التسليم.
+Appearance	المظهر
+Colors	الألوان
+Text size	حجم النص
+Your text messages stay on your phone. When you delete a text message here, your phone deletes the text message too.	تبقى رسائلك النصية على هاتفك. عندما تحذف رسالة نصية هنا، يحذف هاتفك الرسالة النصية أيضًا.
+New	جديد
+Loading older text messages…	جارٍ تحميل رسائل نصية أقدم…
+Older text messages are on your phone	الرسائل النصية الأقدم موجودة على هاتفك
+%d people	%d شخص
+%d people|zero	لا أحد
+%d people|one	شخص واحد
+%d people|two	شخصان
+%d people|few	%d أشخاص
+%d people|many	%d شخصًا
+Back to all conversations	الرجوع إلى كل المحادثات
+More options for this conversation	المزيد من الخيارات لهذه المحادثة
+Down to the newest text message	الانتقال إلى أحدث رسالة نصية
+Choose a conversation or write a new message.	اختر محادثة أو اكتب رسالة جديدة.
+This text message goes out with %s. Click to choose the other SIM card	ستُرسل هذه الرسالة النصية عبر %s. انقر لاختيار شريحة SIM الأخرى
+%d texts	%d رسالة
+%d texts|zero	لا رسائل
+%d texts|one	رسالة واحدة
+%d texts|two	رسالتان
+%d texts|few	%d رسائل
+%d texts|many	%d رسالة
+This sender has no phone number, so you cannot reply.	ليس لدى هذا المرسل رقم هاتف، لذا لا يمكنك الردّ.
+You can read this group conversation here. Use your phone to reply.	يمكنك قراءة هذه المحادثة الجماعية هنا. استخدم هاتفك للردّ.
+There is no SIM card in your phone, so you cannot send text messages.	لا توجد شريحة SIM في هاتفك، لذا لا يمكنك إرسال رسائل نصية.
+Emoji	رموز تعبيرية
+Recently used	المستخدمة مؤخرًا
+Smileys	وجوه تعبيرية
+People and gestures	الأشخاص والإيماءات
+Animals and nature	الحيوانات والطبيعة
+Food and drink	الطعام والشراب
+Travel and places	السفر والأماكن
+Activities	الأنشطة
+Objects	الأشياء
+Symbols	الرموز
+Flags	الأعلام
+language:en	language:ar
+A long text message is sent in parts. The other person sees one text message.	تُرسل الرسالة النصية الطويلة على أجزاء. يرى الشخص الآخر رسالة نصية واحدة.
+Monday	الاثنين
+Tuesday	الثلاثاء
+Wednesday	الأربعاء
+Thursday	الخميس
+Friday	الجمعة
+Saturday	السبت
+Sunday	الأحد
+Mon	الاثنين
+Tue	الثلاثاء
+Wed	الأربعاء
+Thu	الخميس
+Fri	الجمعة
+Sat	السبت
+Sun	الأحد
+January	يناير
+February	فبراير
+March	مارس
+April	أبريل
+May	مايو
+June	يونيو
+July	يوليو
+August	أغسطس
+September	سبتمبر
+October	أكتوبر
+November	نوفمبر
+December	ديسمبر
+Jan	يناير
+Feb	فبراير
+Mar	مارس
+Apr	أبريل
+May (short)	مايو
+Jun	يونيو
+Jul	يوليو
+Aug	أغسطس
+Sep	سبتمبر
+Oct	أكتوبر
+Nov	نوفمبر
+Dec	ديسمبر
+1 (first day)	1
+am	ص
+pm	م
+{hh}:{min}	{hh}:{min}
+{h12}:{min} {ampm}	{h12}:{min} {ampm}
+Yesterday	أمس
+{d} {mon}	{d} {mon}
+{d} {mon} {y}	{d} {mon} {y}
+Today	اليوم
+{weekday} {d} {month}	{weekday}، {d} {month}
+{weekday} {d} {month} {y}	{weekday}، {d} {month} {y}

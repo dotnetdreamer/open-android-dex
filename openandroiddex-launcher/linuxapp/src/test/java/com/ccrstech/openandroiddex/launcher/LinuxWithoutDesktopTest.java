@@ -244,6 +244,7 @@ public class LinuxWithoutDesktopTest {
         assertEquals("alpine", env.get("LINUX_DISTRO"));
         assertEquals("nodejs", env.get("LINUX_APPS"));
         assertEquals("0", env.get("LINUX_DESKTOP"));
+        assertEquals("the third kind is the launcher's alone", "full", env.get("LINUX_SESSION"));
         assertNull("a phone whose cores are all alike", env.get("LINUX_FAST_CORES"));
         CoresShadow.fast = 0xc0;
         assertEquals("c0", Linux.scriptEnv(app).get("LINUX_FAST_CORES"));
@@ -277,6 +278,7 @@ public class LinuxWithoutDesktopTest {
         assertEquals("firefox chromium code git", Linux.selection(app));
         assertFalse(Linux.headless(app));
         assertEquals("1", Linux.scriptEnv(app).get("LINUX_DESKTOP"));
+        assertEquals("full", Linux.scriptEnv(app).get("LINUX_SESSION"));
         assertEquals("ubuntu", Linux.scriptEnv(app).get("LINUX_DISTRO"));
         c.pause().stop().destroy();
     }

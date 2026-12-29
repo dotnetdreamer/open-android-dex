@@ -486,6 +486,7 @@
     <string name="ln_step_skipping">Omitiendo %1$s…</string>
     <string name="ln_step_restarting">Reiniciando el paso…</string>
     <string name="ln_starting">Iniciando el escritorio Linux…</string>
+    <string name="ln_starting_small">Iniciando Linux…</string>
     <string name="ln_stage_display">Iniciando el servidor de pantalla…</string>
     <string name="ln_stage_services">Iniciando los servicios del escritorio…</string>
     <string name="ln_stage_connecting">Conectando con el escritorio…</string>
@@ -1294,6 +1295,7 @@ Si lo desactivas más adelante, Android cerrará Linux a la fuerza y el escritor
     <string name="ln_reinstall_body_bare">Esto borra Linux por completo, con todos los programas y archivos que hay dentro, e instala uno nuevo. Nada fuera de Linux se ve afectado.</string>
     <string name="ln_step_skip_desktop_name">el escritorio</string>
     <string name="ln_step_skip_desktop">Linux se queda sin escritorio. Puedes añadir un escritorio más tarde en LinuxOnDroid.</string>
+    <string name="ln_step_skip_desktop_tile">Linux se queda sin escritorio. Para añadir un escritorio más tarde, haz clic derecho en Linux y elige %1$s</string>
     <string name="hm_ready_sub_bare">%1$s sin escritorio</string>
     <string name="hm_get_server">O sin escritorio</string>
     <string name="hm_get_server_sub">El Linux más ligero, para un servidor web siempre en marcha</string>

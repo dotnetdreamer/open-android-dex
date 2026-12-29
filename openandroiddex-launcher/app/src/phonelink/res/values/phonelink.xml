@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The phone's notice about text messages that do not reach Linux (LinkNotice), and the name under the icon of Messages.
+     In a folder that only this app has: LinuxOnDroid, which shares the launcher's other texts, has nothing to do with text
+     messages. -->
+<resources>
+    <!-- What the program calls itself in Linux, in every language. -->
+    <string name="pl_messages" translatable="false">Messages</string>
+    <string name="pl_notice_channel">Text messages in Linux</string>
+    <string name="pl_notice_title">New text messages do not reach Linux</string>
+    <string name="pl_notice_pc">Connect your phone to your computer once, with Open Android DeX open. Then new text messages come in again.</string>
+    <string name="pl_notice_wifi">New text messages come in as soon as your phone is on Wi-Fi.</string>
+    <string name="pl_notice_ask">Android asks about this Wi-Fi first. Tap here, then choose Allow.</string>
+    <string name="pl_notice_usb">USB debugging is off on your phone. Tap here to open the settings, then switch USB debugging on.</string>
+    <string name="pl_notice_linux">Linux is closed on your phone. Tap here to open Linux.</string>
+    <string name="pl_notice_messages">Messages is closed in Linux. Tap here to open Linux.</string>
+</resources>

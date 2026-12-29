@@ -1,0 +1,435 @@
+/* style.css: the look of the Messages window. Every colour here is made in ui-app.c out of the
+ * desktop's own theme (ui_…), so that it is at home on a light one and on a dark one.
+ *
+ * What belongs to a conversation is round: bubbles, the field to write in, the counts. What belongs
+ * to a desktop (buttons, fields to search in, menus, switches) is left to the theme. Everything is
+ * flat: the picture of this desktop may travel over a network, and a shadow or a fade costs there. */
+
+window.messages {
+  background-color: @ui_bg;
+  color: @ui_ink;
+}
+
+.messages.small { font-size: 0.9em; }
+.messages.large { font-size: 1.2em; }
+
+/* On the phone's own screen a finger presses what is small elsewhere. */
+.finger button.icon { min-width: 40px; min-height: 40px; border-radius: 20px; }
+.finger .tabs button { min-height: 30px; padding: 1px 15px; border-radius: 16px; }
+.finger menuitem { padding: 10px 14px; }
+/* A finger is not there any more once it has pressed: only what it presses right now looks so. */
+.finger .thread:hover { background-color: transparent; }
+.finger .thread:active { background-color: @ui_hover; }
+.finger .thread:selected { background-color: @ui_chosen; }
+.finger.notice .buttons button { min-height: 32px; }
+
+/* Without a desktop there is no frame around a window that asks or tells something: its buttons keep off the edge themselves. */
+dialog.stage .dialog-action-area { margin: 2px 10px 10px; }
+
+/* One accent: a theme may have a second one for its main button, and too light for its words. */
+.messages button.suggested-action {
+  border-color: @ui_accent_fill;
+  background-color: @ui_accent_fill;
+  background-image: none;
+  color: @ui_accent_ink;
+}
+
+.messages button.suggested-action:hover { background-color: shade(@ui_accent_fill, 0.9); }
+.messages button.suggested-action:disabled { opacity: 0.6; }
+
+/* ---- the head of a page ----------------------------------------------------------------------- */
+
+.bar {
+  min-height: 40px;
+  padding: 7px 10px 7px 14px;
+}
+
+.page .bar {
+  background-color: @ui_bg;
+  border-bottom: 1px solid @ui_line;
+}
+
+.bar .name { font-weight: 600; }
+
+.bar .number {
+  font-size: 0.86em;
+  color: @ui_soft;
+}
+
+.bar .back { margin: 0 -2px 0 -6px; }
+
+button.icon {
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0;
+  border: none;
+  border-radius: 17px;
+  background: none;
+  box-shadow: none;
+  color: @ui_ink;
+}
+
+button.icon:hover { background-color: @ui_hover; }
+.page button.icon:hover, .write button.icon:hover { background-color: @ui_hollow; }
+button.icon:active { background-color: @ui_chosen; }
+button.icon:focus { box-shadow: inset 0 0 0 2px @ui_accent; outline: none; }
+button.icon:disabled { color: alpha(@ui_soft, 0.55); }
+
+/* ---- the list ------------------------------------------------------------------------------------ */
+
+.list { background-color: @ui_bg; }
+.list.side { border-right: 1px solid @ui_line; }
+.list.side:dir(rtl) { border-right: none; border-left: 1px solid @ui_line; }
+.list .bar { padding: 7px 8px 3px 12px; }
+
+.tabs { padding: 4px 10px 6px; }
+
+.tabs button {
+  min-height: 24px;
+  padding: 1px 11px;
+  border: none;
+  border-radius: 13px;
+  background: none;
+  box-shadow: none;
+  color: @ui_soft;
+}
+
+.tabs button:hover { background-color: @ui_hover; color: @ui_ink; }
+.tabs button:checked { background-color: @ui_chosen; color: @ui_ink; }
+.tabs button:focus { box-shadow: inset 0 0 0 2px @ui_accent; outline: none; }
+.tabs .number { font-size: 0.86em; }
+
+.thread, .person {
+  margin: 0 6px;
+  padding: 10px 10px;
+  border-radius: 6px;
+}
+
+.thread:hover, .person:hover { background-color: @ui_hover; }
+.thread:selected { background-color: @ui_chosen; }
+.thread:focus { box-shadow: inset 0 0 0 2px @ui_accent; }
+.person:focus { background-color: @ui_chosen; }
+
+.thread .title, .person .title { color: @ui_ink; }
+.thread .last, .person .last { color: @ui_soft; }
+.thread .when { font-size: 0.86em; color: @ui_soft; }
+.thread.unread .title { font-weight: 700; }
+.thread.unread .last { color: @ui_ink; }
+.thread.unread .when { color: @ui_accent; }
+.thread:selected .last, .thread:selected .when { color: @ui_ink; }
+.thread.bad .last, .thread.bad glyph { color: @ui_bad; }
+
+.badge {
+  min-width: 10px;
+  padding: 1px 6px;
+  border-radius: 10px;
+  background-color: @ui_accent_fill;
+  color: @ui_accent_ink;
+  font-size: 0.8em;
+  font-weight: 700;
+}
+
+.section {
+  padding: 12px 16px 4px;
+  font-size: 0.86em;
+  font-weight: 600;
+  color: @ui_soft;
+}
+
+/* ---- the conversation ------------------------------------------------------------------------------ */
+
+.page { background-color: @ui_base; }
+
+.day, .older {
+  padding: 18px 16px 4px;
+  font-size: 0.86em;
+  color: @ui_soft;
+}
+
+.new-line {
+  padding: 14px 18px 2px;
+  font-size: 0.86em;
+  font-weight: 600;
+  color: @ui_accent;
+}
+
+.new-line separator { min-height: 1px; background-color: alpha(@ui_accent, 0.55); }
+
+/* The air at both sides belongs to what stands in the bubble. So the label of a text reaches from edge
+ * to edge, and who marks words may begin a little before the first one. */
+.bubble {
+  padding: 8px 0 9px;
+  border-radius: 15px;
+}
+
+.bubble.theirs { background-color: @ui_theirs; color: @ui_ink; }
+.bubble.mine { background-color: @ui_accent_fill; color: @ui_accent_ink; }
+
+/* The last one of a group points at who wrote it. */
+.bubble.theirs.last { border-bottom-left-radius: 4px; }
+.bubble.mine.last { border-bottom-right-radius: 4px; }
+.bubble.theirs.last:dir(rtl) { border-bottom-left-radius: 15px; border-bottom-right-radius: 4px; }
+.bubble.mine.last:dir(rtl) { border-bottom-right-radius: 15px; border-bottom-left-radius: 4px; }
+
+/* Written, but still here: only the outline of what it will be. */
+.bubble.mine.waiting {
+  background-color: @ui_base;
+  color: @ui_ink;
+  box-shadow: inset 0 0 0 1px @ui_accent;
+}
+
+.bubble.found { box-shadow: 0 0 0 3px @ui_mark; }
+
+/* The one the keys are on: Enter and the menu key are about this text. (GTK paints the last shadow on top.) */
+message:focus .bubble.mine, message:focus .bubble.theirs { box-shadow: 0 0 0 4px @ui_accent, 0 0 0 2px @ui_base; }
+
+.bubble .text { padding: 0 13px; }
+.bubble .subject { margin: 0 13px 2px; font-weight: 700; }
+
+.bubble.bare { padding: 0; background: none; }
+
+.bubble.jumbo { padding: 2px 0; background: none; }
+.bubble.jumbo .text { padding: 0 4px; font-size: 2.3em; }
+
+.bubble.theirs label link:link, .bubble.theirs label link:visited, .bubble.waiting label link:link { color: @ui_accent; }
+.bubble.mine label link:link, .bubble.mine label link:visited { color: @ui_accent_ink; }
+.bubble.theirs label selection { background-color: @ui_accent_fill; color: @ui_accent_ink; }
+.bubble.mine label selection { background-color: @ui_accent_ink; color: @ui_accent_fill; }
+
+.bubble .code {
+  margin: 7px 13px 1px;
+  padding: 4px 12px 4px 10px;
+  border: none;
+  border-radius: 9px;
+  background: @ui_base;
+  box-shadow: none;
+  color: @ui_accent;
+  font-weight: 600;
+}
+
+.bubble .code:hover { background: @ui_bg; }
+.bubble .code:active { background: @ui_chosen; }
+
+.from {
+  padding: 0 4px 2px 4px;
+  font-size: 0.86em;
+  font-weight: 600;
+  color: @ui_soft;
+}
+
+.under {
+  padding: 3px 5px 0;
+  font-size: 0.82em;
+  color: @ui_soft;
+}
+
+.under.bad { color: @ui_bad; }
+
+button.words {
+  min-height: 0;
+  min-width: 0;
+  margin: 0;
+  padding: 0 5px;
+  border: none;
+  background: none;
+  box-shadow: none;
+  color: @ui_accent;
+  font-weight: 600;
+}
+
+button.words:hover { text-decoration: underline; }
+
+/* As large as what stands under a text, and on one line with that. */
+button.words.again {
+  margin-top: 3px;
+  font-size: 0.82em;
+}
+
+/* In "Details", what stands before each value. (The theme's own faint label is hard to read on white.) */
+label.kind { color: @ui_soft; }
+
+button.picture, button.file {
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  box-shadow: none;
+  color: inherit;
+}
+
+/* A picture with words under it lies nearly at the edge of the bubble, the words keep their place. */
+.bubble button.picture { margin: -4px 4px 7px; }
+.bubble.bare button.picture { margin: 0; }
+.bubble button.file { margin: 0 13px; padding: 3px 0; }
+.bubble button.file:hover label { text-decoration: underline; }
+.file .detail { font-size: 0.86em; }
+
+.down {
+  min-width: 26px;
+  min-height: 26px;
+  margin: 12px 16px;
+  padding: 6px;
+  border: 1px solid @ui_line;
+  border-radius: 20px;
+  background: @ui_bg;
+  box-shadow: none;
+  color: @ui_ink;
+}
+
+.down label { padding: 0 0 0 8px; font-weight: 700; color: @ui_accent; }
+.down:hover { background: @ui_hover; }
+
+/* ---- writing ------------------------------------------------------------------------------------------- */
+
+.write { padding: 8px 12px 12px; background-color: @ui_base; }
+
+.write .field {
+  padding: 2px 5px;
+  border: 1px solid @ui_line;
+  border-radius: 19px;
+  background-color: @ui_bg;
+}
+
+.write .field.active { border-color: @ui_accent; }
+.write .field textview, .write .field textview text, .write .field scrolledwindow { background: none; color: @ui_ink; border: none; }
+/* A theme gives the bar to scroll with a height of its own, and one line is lower than that. */
+.write .field scrollbar, .write .field scrollbar slider { min-height: 14px; }
+.write .hint { padding: 0 5px; color: @ui_soft; }
+.write .count { padding: 0 0 5px 8px; font-size: 0.82em; color: @ui_soft; }
+
+.write .sim {
+  min-height: 26px;
+  margin: 5px 4px;
+  padding: 0 9px;
+  border: none;
+  border-radius: 13px;
+  background: none;
+  box-shadow: none;
+  color: @ui_ink;
+  font-size: 0.9em;
+}
+
+.write .sim:hover { background-color: @ui_hollow; }
+
+button.icon.send {
+  margin-left: 8px;
+  min-width: 38px;
+  min-height: 38px;
+  border-radius: 19px;
+  background-color: @ui_accent_fill;
+  color: @ui_accent_ink;
+}
+
+button.icon.send:dir(rtl) { margin-left: 0; margin-right: 8px; }
+button.icon.send:hover { background-color: shade(@ui_accent_fill, 0.92); }
+button.icon.send:focus { box-shadow: inset 0 0 0 2px @ui_accent_ink; }
+button.icon.send:disabled { background-color: @ui_hover; color: alpha(@ui_soft, 0.6); }
+
+.write .why { padding: 9px 6px; color: @ui_soft; }
+
+/* ---- the emoji --------------------------------------------------------------------------------------------- */
+
+.emojis { padding: 8px; background-color: @ui_bg; color: @ui_ink; }
+.emojis entry { margin: 0 6px 4px; }
+.emojis .section { padding: 10px 10px 4px; }
+.emojis .cells { padding: 0 6px; }
+.emojis .none-words { padding: 0 10px; }
+
+button.emoji {
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: none;
+  border-radius: 9px;
+  background: none;
+  box-shadow: none;
+  outline: none;
+  color: @ui_ink;
+}
+
+button.emoji:hover { background-color: @ui_hover; }
+button.emoji:active { background-color: @ui_chosen; }
+/* What Enter takes. */
+button.emoji.marked, button.emoji:focus { box-shadow: inset 0 0 0 2px @ui_accent; }
+
+/* Ten of them side by side, on a phone too. */
+.emojis .groups { padding: 6px 2px 0; }
+.emojis .groups button.icon { min-width: 26px; border-radius: 9px; }
+.emojis .groups button.icon:checked { background-color: @ui_chosen; }
+
+/* ---- to whom ---------------------------------------------------------------------------------------------- */
+
+.new .to { padding: 12px 14px 8px; }
+.new .to .what { color: @ui_soft; }
+
+/* ---- the settings -------------------------------------------------------------------------------------------- */
+
+.settings .body { padding: 6px 18px 30px; }
+.settings .heading { padding: 22px 0 6px; font-size: 0.92em; font-weight: 600; color: @ui_accent; }
+.settings .setting { padding: 11px 0; border-bottom: 1px solid @ui_line; }
+.settings .more { font-size: 0.88em; color: @ui_soft; }
+.settings .about { padding-top: 22px; }
+.settings .choice button { padding: 5px 16px; }
+
+/* ---- between this window and the phone -------------------------------------------------------------------------- */
+
+.link {
+  padding: 9px 14px;
+  border-bottom: 1px solid @ui_line;
+  background-color: @ui_hover;
+  color: @ui_ink;
+}
+
+.link glyph { color: @ui_accent; }
+
+.link.bad glyph { color: @ui_bad; }
+
+/* ---- nothing here ------------------------------------------------------------------------------------------------- */
+
+glyph.large { color: mix(@ui_soft, @ui_bg, 0.45); }
+.list .none { padding: 0 20px; }
+.none-title { font-size: 1.25em; font-weight: 600; }
+.none-words { padding-top: 6px; color: @ui_soft; }
+.start { background-color: @ui_bg; }
+.start button { margin-top: 20px; padding: 6px 18px; }
+.start box { padding: 0 12px; }
+
+/* ---- a word at the bottom ------------------------------------------------------------------------------------------- */
+
+.say {
+  margin: 0 16px 76px;
+  padding: 8px 15px;
+  border-radius: 9px;
+  background-color: #20232b;
+  color: #ffffff;
+}
+
+/* ---- pictures, large --------------------------------------------------------------------------------------------------- */
+
+.viewer { color: #ffffff; }
+.viewer .bar { background: none; border: none; }
+.viewer button.icon { color: #ffffff; }
+.viewer button.icon:hover { background-color: rgba(255, 255, 255, 0.16); }
+.viewer button.icon:focus { box-shadow: inset 0 0 0 2px #ffffff; }
+.viewer .detail { color: #c9ced8; }
+
+/* ---- the notices ----------------------------------------------------------------------------------------------------------- */
+
+/* The corners are cut to this in ui-notice.c. */
+.notice .frame {
+  padding: 12px;
+  border: 1px solid mix(@ui_line, @ui_ink, 0.18);
+  border-radius: 3px;
+  background-color: @ui_bg;
+  color: @ui_ink;
+}
+
+.notice .title { font-weight: 700; }
+.notice .words { color: @ui_ink; }
+.notice button.close { min-width: 24px; min-height: 24px; margin: -4px -4px 0 0; color: @ui_soft; }
+.notice .buttons { padding: 10px 0 0 52px; }
+.notice .buttons button { padding: 3px 11px; min-height: 24px; }
+.notice .buttons button.icon { padding: 0; min-width: 32px; min-height: 32px; margin: 0; }
+.notice .more { padding: 9px 0 0 52px; font-size: 0.88em; color: @ui_soft; }

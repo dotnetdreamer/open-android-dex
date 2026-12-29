@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pl_notice_channel">SMS in Linux</string>
+    <string name="pl_notice_title">Neue SMS kommen nicht in Linux an</string>
+    <string name="pl_notice_pc">Öffne Open Android DeX auf deinem Computer und verbinde das Handy einmal mit dem Computer. Dann kommen neue SMS wieder an.</string>
+    <string name="pl_notice_wifi">Neue SMS kommen an, sobald das Handy im WLAN ist.</string>
+    <string name="pl_notice_ask">Android fragt zuerst wegen dieses WLANs. Tippe hier und wähle dann „Zulassen“.</string>
+    <string name="pl_notice_usb">USB-Debugging ist auf dem Handy aus. Tippe hier, um die Einstellungen zu öffnen, und schalte „USB-Debugging“ ein.</string>
+    <string name="pl_notice_linux">Linux ist auf dem Handy geschlossen. Tippe hier, um Linux zu öffnen.</string>
+    <string name="pl_notice_messages">Messages ist in Linux geschlossen. Tippe hier, um Linux zu öffnen.</string>
+</resources>

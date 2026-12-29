@@ -58,6 +58,11 @@ const DESKTOP_RES = "1920x1080";
 const LAUNCH_TIMEOUT_MS = 45_000;
 /** How long a launch waits once the phone has asked its owner about the install — adb.rs's INSTALL_TIMEOUT. */
 const PHONE_ANSWER_TIMEOUT_MS = 240_000;
+/** What the page says while the phone asks its owner about the install. */
+const ASKED_ON_PHONE =
+  "Check your phone: it's asking about installing Open Android DeX. Answer it there, and the desktop carries on.";
+/** A phone that was over Wi-Fi for itself only is asked again after this: longer than it takes for that. */
+const LOAN_ASKED_MS = 45_000;
 
 /**
  * The undo of the last desktop to close (adb_end_desktop), while it runs: a
@@ -200,6 +205,13 @@ export default function App() {
   phaseRef.current = phase;
   /** Auto-launch is armed at startup and re-armed by explicit user actions. */
   const armedRef = useRef(true);
+  /**
+   * Phones that are here over Wi-Fi, by serial: whether each is there only for
+   * a moment and for itself (phonelink_on_loan), or null while it is being
+   * asked. A desktop opened on such a phone would end what it is about to do,
+   * and be cut off half a minute later.
+   */
+  const [onLoan, setOnLoan] = useState<Record<string, boolean | null>>({});
   const scannedOnce = useRef(false);
   /**
    * The phone in use when more than one is ready: the one last opened or
@@ -435,7 +447,7 @@ export default function App() {
     const un = listen<{ serial: string }>("launch:phone-asks", () => {
       logWarn("launch: the phone is asking about installing the launcher — waiting for an answer there");
       setAskedOnPhone(true);
-      setNotice("Check your phone: it's asking about installing Open Android DeX. Answer it there, and the desktop carries on.");
+      setNotice(ASKED_ON_PHONE);
     });
     return () => {
       un.then((f) => f());
@@ -470,7 +482,29 @@ export default function App() {
     if (current.kind !== "boot" && current.kind !== "connect") return;
     // A phone just moved onto Wi-Fi is briefly present twice, once per
     // transport. Prefer the one that was asked for — and otherwise the cable.
-    const ready = desktopDevice(devices, preferredSerial.current, movedToWifi.current);
+    const found = desktopDevice(devices, preferredSerial.current, movedToWifi.current);
+    const asks = !!found && armedRef.current && found.connection === "wifi";
+    if (asks && onLoan[found.serial] === undefined) {
+      const { serial } = found;
+      setOnLoan((known) => ({ ...known, [serial]: null }));
+      invoke<boolean>("phonelink_on_loan", { serial })
+        .catch(() => false)
+        .then((loan) => {
+          if (loan) {
+            logInfo("launch: the phone is on Wi-Fi debugging for itself only; nothing opens by itself");
+            // It goes away together with that, as a rule. One that stays is asked again.
+            window.setTimeout(
+              () => setOnLoan((known) => Object.fromEntries(Object.entries(known).filter(([s]) => s !== serial))),
+              LOAN_ASKED_MS,
+            );
+          }
+          // Not for one that has gone meanwhile: it is asked anew when it is back.
+          setOnLoan((known) => (serial in known ? { ...known, [serial]: loan } : known));
+        });
+      return;
+    }
+    if (asks && onLoan[found.serial] === null) return;
+    const ready = asks && onLoan[found.serial] ? undefined : found;
     if (ready && armedRef.current && opensAppsOnConnect()) {
       // Its owner asked for the phone's apps here rather than its desktop:
       // the Apps page, and no desktop is set up on the phone at all.
@@ -483,7 +517,14 @@ export default function App() {
     } else if (current.kind === "boot" && scannedOnce.current && reconnectDone && !ready) {
       setPhase({ kind: "connect" });
     }
-  }, [devices, launch, reconnectDone, startupChecked]);
+  }, [devices, launch, onLoan, reconnectDone, startupChecked]);
+  // Asked anew when it is next there.
+  useEffect(() => {
+    setOnLoan((known) => {
+      const here = Object.entries(known).filter(([serial]) => devices.some((d) => d.serial === serial));
+      return here.length === Object.keys(known).length ? known : Object.fromEntries(here);
+    });
+  }, [devices]);
 
   // ── A phone on the cable that needs something done ──
   // Plugging one in is choosing the cable: the connect screen turns to it, so
@@ -527,6 +568,8 @@ export default function App() {
         logInfo("launch: desktop ready");
         setProgress((p) => ({ ...p, step: 3, waiting: false }));
         setPhase({ kind: "ready", device });
+        // It has been answered by now.
+        setNotice((said) => (said === ASKED_ON_PHONE ? "" : said));
         // the scrcpy desktop window is the star — tuck this one away
         setTimeout(tuckAway, 1400);
       })
@@ -854,7 +897,7 @@ export default function App() {
         : readyDevice
       : tab === "apps" || tab === "photos" || tab === "internet"
         ? readyDevice
-        : devices.find((d) => d.state === "device");
+        : (readyDevice ?? devices.find((d) => d.state === "device"));
   const dropPhone = devices.find((d) => d.state === "device" && d.serial === shownPhone?.serial);
   const dropPhoneRef = useRef(dropPhone);
   dropPhoneRef.current = dropPhone;
@@ -1053,7 +1096,7 @@ export default function App() {
             pmosChosen && pmosPhone ? (
               <PmosApps key={pmosPhone.id} phone={pmosPhone} say={say} />
             ) : (
-              <AppsPanel key={readyDevice?.serial ?? ""} device={readyDevice} say={say} />
+              <AppsPanel key={readyDevice?.serial ?? ""} device={readyDevice} say={say} onLinux={() => setTab("linux")} />
             )
           ) : tab === "photos" ? (
             pmosChosen ? (
@@ -1073,7 +1116,14 @@ export default function App() {
               desktopSerial={phase.kind === "launching" || phase.kind === "ready" ? phase.device.serial : null}
             />
           ) : (
-            <RemotePanel devices={devices} />
+            <RemotePanel
+              devices={devices}
+              device={readyDevice}
+              texts={!pmosChosen}
+              onChoose={choosePhone}
+              onConnect={() => setTab("desktop")}
+              onLog={openLog}
+            />
           )}
         </div>
       </main>

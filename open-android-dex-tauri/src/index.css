@@ -1311,6 +1311,30 @@
   .steps-threaded .step[data-state="done"]:not(:last-child)::before {
     background: color-mix(in srgb, var(--ok) 55%, transparent);
   }
+  /* The step a problem came up in. */
+  .step[data-state="stuck"] .step-marker {
+    color: var(--warn);
+    background: color-mix(in srgb, var(--warn) 14%, var(--bg-raised));
+    box-shadow: inset 0 0 0 1.5px var(--warn);
+  }
+  /* Inside a card (src/features/phonelink): the steps hang under the tile at
+     its head, their words in line with its title. */
+  .texts-steps .step {
+    gap: calc(9px + 0.75rem);
+    padding: 8px 0 8px 9px;
+  }
+  .texts-steps .step:not(:last-child)::before {
+    left: 19.25px;
+    top: 30px;
+    bottom: -8px;
+  }
+  /* A button on its way to the step it started, and back (useMorph.ts). */
+  .texts-ghost {
+    position: absolute;
+    z-index: 2;
+    background: var(--accent);
+    pointer-events: none;
+  }
 
   /* Numbered instructions inside a card. */
   ol.howto {

@@ -99,6 +99,7 @@ export function UsbDesktop({
   tier,
   name,
   what,
+  shows = null,
   start,
   host,
   onLost,
@@ -112,6 +113,8 @@ export function UsbDesktop({
   name: string;
   /** What the picture is, when it is one app of the phone's rather than its desktop: the app's name. */
   what?: string;
+  /** The phone's Linux has no desktop: the program that fills its screen, by name. The size of that screen is still this window's. */
+  shows?: string | null;
   /** Start the desktop if it is not running: a window's first open, never its comebacks. */
   start: boolean;
   /** The window around this view: the clipboard, and where drops go. */
@@ -651,11 +654,12 @@ export function UsbDesktop({
         tabIndex={0}
         className="absolute inset-0 h-full w-full outline-none"
         style={{ objectFit: "contain", imageRendering: smooth ? "auto" : "pixelated", touchAction: "none" }}
-        aria-label={what ? `${what} on ${name}` : `The Linux desktop on ${name}`}
+        aria-label={`${what ?? shows ?? "The Linux desktop"} on ${name}`}
       />
       {covered && (
         <DesktopCover
           name={name}
+          shows={shows}
           state={phase.kind}
           message={phase.kind === "failed" || phase.kind === "stopped" ? phase.message : undefined}
           via={tier === "cable" ? "usb" : "wifi"}

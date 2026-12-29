@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The translations, inside the program: words.c looks for the phone's language here. -->
+<gresources>
+  <gresource prefix="/oadx/messages/words">
+    <file compressed="true">ar.txt</file>
+    <file compressed="true">de.txt</file>
+    <file compressed="true">es.txt</file>
+    <file compressed="true">fr.txt</file>
+    <file compressed="true">gu.txt</file>
+    <file compressed="true">hi.txt</file>
+    <file compressed="true">pt.txt</file>
+    <file compressed="true">zh.txt</file>
+  </gresource>
+</gresources>

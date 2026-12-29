@@ -47,6 +47,12 @@ const SEEN_WITHIN: Duration = Duration::from_secs(3);
 /// phone for as many. Nobody sees this wait.
 const QUIET_FOR: Duration = Duration::from_secs(45);
 
+/// How long the end waits for "Turn on text messages" to reach the phone. Until
+/// it has, the phone has nothing to go on with by itself, and a close in that
+/// time would leave it half done without a word. Not for ever: the phone may
+/// have asked its owner something, and nobody is there.
+const LET_THROUGH: Duration = Duration::from_secs(60);
+
 /// What quitting now would end.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -222,10 +228,11 @@ fn step_aside(app: &AppHandle) {
 }
 
 /// What this app does without a window of its own for it, and would cut short
-/// by ending: files on their way from a phone, or a phone app's window about to
-/// open from the taskbar. No question names these, as none did before.
+/// by ending: files on their way from a phone, a phone app's window about to
+/// open from the taskbar, or our app on its way to a phone for the texts in its
+/// Linux. No question names these, as none did before.
 fn at_work() -> bool {
-    crate::send::busy() || !crate::apps::pin::pending_now().is_empty()
+    crate::send::busy() || crate::phonelink::busy() || !crate::apps::pin::pending_now().is_empty()
 }
 
 fn ask_the_window(app: &AppHandle, open: &Open, first: bool) {
@@ -253,7 +260,7 @@ fn ask_the_window(app: &AppHandle, open: &Open, first: bool) {
 /// Everything that quitting now would end.
 fn open_now(app: &AppHandle) -> Open {
     let (desktops, mut apps) = crate::scrcpy::running(app);
-    apps.extend(crate::apps::apps_windows().into_iter().map(|w| w.label));
+    apps.extend(crate::apps::app_windows().into_iter().map(|w| w.label));
     // A postmarketOS phone's desktop (pmos.rs) is a Linux desktop too.
     let linux_desktops = app
         .webview_windows()
@@ -266,8 +273,33 @@ fn open_now(app: &AppHandle) -> Open {
 /// A close that leaves nothing behind: the icon by the clock goes too, if one
 /// was there for a phone's files.
 fn quit_all(app: &AppHandle) {
+    if crate::phonelink::busy() {
+        log::info!("close: the window goes, and the app once the phone has been told about its texts");
+        let window = app.get_webview_window(MAIN);
+        if let Some(w) = &window {
+            let _ = w.hide();
+        }
+        // Wanted again: this app was started once more, or something else ends it already.
+        let wanted = || ask().quitting || window.as_ref().is_some_and(|w| w.is_visible().unwrap_or(false));
+        if !let_through(LET_THROUGH, crate::phonelink::busy, wanted) {
+            return;
+        }
+    }
     tray::leave(app);
     quit(app);
+}
+
+/// Wait while it is `busy`, for so long at the most. False: it is `wanted` again.
+fn let_through(longest: Duration, busy: impl Fn() -> bool, wanted: impl Fn() -> bool) -> bool {
+    let end = Instant::now() + longest;
+    while busy() && Instant::now() < end {
+        // First of all, for a window takes a moment to be gone.
+        thread::sleep(longest / 120);
+        if wanted() {
+            return false;
+        }
+    }
+    true
 }
 
 /// Quit, with nothing holding the main window's close: also what a run a
@@ -311,7 +343,7 @@ pub async fn app_close_answer(app: AppHandle, answer: String, first: bool) -> Re
             if first {
                 tray::set_on_close(&app, OnClose::Quit);
             }
-            quit_all(&app);
+            thread::spawn(move || quit_all(&app));
         }
         "tray" => {
             // Kept only once it has worked: else every close from now on would fail the same way.
@@ -377,6 +409,32 @@ mod tests {
         // And beside what is open, whether it is the first close.
         let asked = serde_json::to_value(Question { open: &open, first: true }).unwrap();
         assert_eq!((&asked["first"], &asked["linuxDesktops"], &asked["internet"]["mode"]), (&true.into(), &0.into(), &"phone".into()));
+    }
+
+    /// A click on its way to the phone holds the end for a while, and no longer.
+    #[test]
+    fn the_end_waits_for_the_phone_to_be_told() {
+        use std::cell::Cell;
+        let looks = Cell::new(0);
+        let busy_for = |n: u32| {
+            looks.set(0);
+            let looks = &looks;
+            move || {
+                looks.set(looks.get() + 1);
+                looks.get() <= n
+            }
+        };
+        let long = Duration::from_millis(1200);
+        assert!(let_through(long, busy_for(0), || false));
+        assert_eq!(looks.get(), 1, "nothing going on is not waited for");
+        assert!(let_through(long, busy_for(5), || false));
+        assert_eq!(looks.get(), 6);
+        // It never ends, as with a question on the phone that nobody answers.
+        let begun = Instant::now();
+        assert!(let_through(long, || true, || false));
+        assert!(begun.elapsed() >= long);
+        // The app was opened again meanwhile: it stays.
+        assert!(!let_through(long, busy_for(5), || true));
     }
 
     /// A question the page never showed quits; one it showed waits for the answer.

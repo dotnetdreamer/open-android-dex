@@ -1,0 +1,3 @@
+# What build.sh makes, and Python.
+/build/
+__pycache__/

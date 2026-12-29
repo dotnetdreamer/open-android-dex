@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Messages in the phone's list of apps: the two speech bubbles of its icon in Linux (openandroiddex-linux/phone/art/
+     oadx-messages.svg, the same paths) and in the corner the mark that Linux apps wear on the phone's desktop, which is
+     the icon of Linux itself (ic_linux). Android has a Messages of its own, and the two are told apart by that mark.
+     Everything lies in the middle circle of 66 that no launcher's mask cuts into. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group android:scaleX="0.39" android:scaleY="0.39" android:translateX="25.6" android:translateY="26.2">
+        <!-- The one behind, with its darker lower edge. -->
+        <group android:translateY="4">
+            <path android:fillColor="#CF8A1D" android:pathData="M62,12h36a20,20,0,0,1,20,20v18a20,20,0,0,1,-7.5,15.6c0.3,5,2.2,9.3,6,12.6,1.2,1.1,0.5,3,-1.1,3,-8.2,0,-14.9,-3.9,-19.8,-11.2H62a20,20,0,0,1,-20,-20V32a20,20,0,0,1,20,-20z" />
+        </group>
+        <path android:fillColor="#F7BB45" android:pathData="M62,12h36a20,20,0,0,1,20,20v18a20,20,0,0,1,-7.5,15.6c0.3,5,2.2,9.3,6,12.6,1.2,1.1,0.5,3,-1.1,3,-8.2,0,-14.9,-3.9,-19.8,-11.2H62a20,20,0,0,1,-20,-20V32a20,20,0,0,1,20,-20z" />
+        <!-- The one in front. Its line in the colour of the background keeps the two apart. -->
+        <group android:translateY="4">
+            <path android:fillColor="#24599C" android:strokeColor="#EEF2F9" android:strokeWidth="9" android:strokeLineJoin="round" android:pathData="M32,40h44a22,22,0,0,1,22,22v18a22,22,0,0,1,-22,22H40.5c-5.7,8.2,-13.3,12.5,-22.6,12.5,-1.7,0,-2.4,-2,-1.1,-3.2,4,-3.6,6.2,-8.2,6.5,-13.7A22,22,0,0,1,10,80V62a22,22,0,0,1,22,-22z" />
+        </group>
+        <path android:strokeColor="#EEF2F9" android:strokeWidth="9" android:strokeLineJoin="round" android:pathData="M32,40h44a22,22,0,0,1,22,22v18a22,22,0,0,1,-22,22H40.5c-5.7,8.2,-13.3,12.5,-22.6,12.5,-1.7,0,-2.4,-2,-1.1,-3.2,4,-3.6,6.2,-8.2,6.5,-13.7A22,22,0,0,1,10,80V62a22,22,0,0,1,22,-22z" />
+        <group android:translateY="4">
+            <path android:fillColor="#24599C" android:pathData="M32,40h44a22,22,0,0,1,22,22v18a22,22,0,0,1,-22,22H40.5c-5.7,8.2,-13.3,12.5,-22.6,12.5,-1.7,0,-2.4,-2,-1.1,-3.2,4,-3.6,6.2,-8.2,6.5,-13.7A22,22,0,0,1,10,80V62a22,22,0,0,1,22,-22z" />
+        </group>
+        <path android:fillColor="#3D80D6" android:pathData="M32,40h44a22,22,0,0,1,22,22v18a22,22,0,0,1,-22,22H40.5c-5.7,8.2,-13.3,12.5,-22.6,12.5,-1.7,0,-2.4,-2,-1.1,-3.2,4,-3.6,6.2,-8.2,6.5,-13.7A22,22,0,0,1,10,80V62a22,22,0,0,1,22,-22z" />
+        <path android:strokeColor="#FFFFFF" android:strokeWidth="8" android:strokeLineCap="round" android:pathData="M32,63h44" />
+        <path android:strokeColor="#FFFFFF" android:strokeWidth="8" android:strokeLineCap="round" android:pathData="M32,80h27" />
+    </group>
+    <!-- The mark of Linux: its icon, small and round. -->
+    <group android:translateX="-1.4" android:translateY="-1.4">
+        <path android:fillColor="#EEF2F9" android:pathData="M57.2,71.2a14,14 0,1 0,28 0a14,14 0,1 0,-28 0z" />
+        <path android:fillColor="#141D33" android:pathData="M59.2,71.2a12,12 0,1 0,24 0a12,12 0,1 0,-24 0z" />
+        <path android:strokeColor="#FFC131" android:strokeWidth="1.7" android:strokeLineJoin="round"
+            android:pathData="M66,65.7h10.4a2,2 0,0 1,2 2v7a2,2 0,0 1,-2 2h-10.4a2,2 0,0 1,-2 -2v-7a2,2 0,0 1,2 -2z" />
+        <path android:strokeColor="#FFFFFF" android:strokeWidth="1.7" android:strokeLineCap="round" android:strokeLineJoin="round"
+            android:pathData="M67,69.2l2,2l-2,2" />
+        <path android:strokeColor="#FFFFFF" android:strokeWidth="1.7" android:strokeLineCap="round" android:pathData="M71.2,73.4h4" />
+    </group>
+</vector>

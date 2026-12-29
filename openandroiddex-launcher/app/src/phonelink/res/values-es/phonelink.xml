@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pl_notice_channel">SMS en Linux</string>
+    <string name="pl_notice_title">No llegan SMS nuevos a Linux</string>
+    <string name="pl_notice_pc">Abre Open Android DeX en tu ordenador y conecta el teléfono una vez al ordenador. Después volverán a llegar los SMS nuevos.</string>
+    <string name="pl_notice_wifi">Los SMS nuevos llegarán en cuanto el teléfono esté conectado a Wi-Fi.</string>
+    <string name="pl_notice_ask">Android pregunta antes por esta red Wi-Fi. Toca aquí y elige Permitir.</string>
+    <string name="pl_notice_usb">La depuración por USB está desactivada en el teléfono. Toca aquí para abrir los ajustes y activa Depuración por USB.</string>
+    <string name="pl_notice_linux">Linux está cerrado en el teléfono. Toca aquí para abrir Linux.</string>
+    <string name="pl_notice_messages">Messages está cerrado en Linux. Toca aquí para abrir Linux.</string>
+</resources>

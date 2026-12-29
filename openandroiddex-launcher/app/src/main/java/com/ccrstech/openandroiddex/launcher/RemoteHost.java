@@ -984,8 +984,9 @@ final class RemoteHost {
         }
         if ("error".equals(st.phase)) return "unfinished";
         if (!"ready".equals(st.phase)) return "installing";
-        // Installed without one (doc/linux-without-a-desktop.md): nothing to start.
-        if (Linux.builtWithoutDesktop(ctx)) return "none";
+        // Installed without one (doc/linux-without-a-desktop.md), or a small one with
+        // its program gone: nothing to start.
+        if (Linux.builtWithoutDesktop(ctx) || Linux.nothingToShow(ctx)) return "none";
         long asked = desktopAskedAt;
         if (asked > 0) {
             // The start clears the marker before it spawns, so a marker newer

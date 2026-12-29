@@ -574,16 +574,19 @@ check "an image with 21 hard links: every one leads to its file" "$linked" 21
 cd "$T" || exit 1
 rm -rf "$T"/whole-* "$T/image" "$T/image.tar.gz" "$T/links.tar.gz" "$T/bin"
 
-# -- a setup without a desktop runs on the fast cores (the real block) -------
+# -- a setup without a desktop runs on the fast cores (the real block), and --
+# so does one of a small Linux, which has a screen and no desktop either
 {
-  echo 'DESKTOP=$1'
-  sed -n '/^if \[ "\$DESKTOP" = 0 \] && \[ -n "\$LINUX_FAST_CORES" \]/,/^fi/p' "$S"
+  echo 'DESKTOP=$1 LINUX_SESSION=$2'
+  sed -n -e '/^SMALL=0$/,/^XFCE=/p' \
+    -e '/^if \[ "\$XFCE" = 0 \] && \[ -n "\$LINUX_FAST_CORES" \]/,/^fi/p' "$S"
   echo '/system/bin/sh -c "sed -n \"s/^Cpus_allowed:[^0-9a-f]*[0,]*//p\" /proc/self/status"'
 } > cores.sh
 check "the block for the fast cores is in the script" "$(grep -c LINUX_FAST_CORES cores.sh)" 2
 cores=$(LINUX_FAST_CORES= /system/bin/sh cores.sh 0)
 check "none named: what it starts has the cores Android gives" "$([ -n "$cores" ] && [ "$cores" != 1 ] && echo yes || echo "no ($cores)")" yes
 check "no desktop: what it starts is on those that are named" "$(LINUX_FAST_CORES=1 /system/bin/sh cores.sh 0)" 1
+check "a small Linux: on those too" "$(LINUX_FAST_CORES=1 /system/bin/sh cores.sh 1 small)" 1
 check "a desktop: as if none were" "$(LINUX_FAST_CORES=1 /system/bin/sh cores.sh 1)" "$cores"
 
 # -- one run is one process group (the real re-exec block) ------------------

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- What the windows carry inside the program: their style, and the icon for a desktop that does
+     not have it among its own. -->
+<gresources>
+  <gresource prefix="/oadx/messages">
+    <file compressed="true">style.css</file>
+    <file alias="icons/48x48/apps/oadx-messages.png">icons/oadx-messages-48.png</file>
+    <file alias="icons/64x64/apps/oadx-messages.png">icons/oadx-messages-64.png</file>
+    <file alias="icons/128x128/apps/oadx-messages.png">icons/oadx-messages-128.png</file>
+  </gresource>
+</gresources>

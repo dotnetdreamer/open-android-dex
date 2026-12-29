@@ -49,6 +49,8 @@ public class LinuxService extends Service {
     static final String ACTION_PROVISION = "com.ccrstech.openandroiddex.launcher.linux.PROVISION";
     static final String ACTION_START = "com.ccrstech.openandroiddex.launcher.linux.START";
     static final String ACTION_STOP = "com.ccrstech.openandroiddex.launcher.linux.STOP";
+    /** The Linux window is gone, and a desktop that runs goes on without it: {@link #windowGone}. */
+    static final String ACTION_WINDOW_GONE = "com.ccrstech.openandroiddex.launcher.linux.WINDOW_GONE";
     /** Wipe the container and build it again from nothing. */
     static final String ACTION_RESET = "com.ccrstech.openandroiddex.launcher.linux.RESET";
     /** Wipe the container and leave it gone, with the storage free. */
@@ -303,6 +305,16 @@ public class LinuxService extends Service {
 
     static void stop(Context ctx) {
         send(ctx, ACTION_STOP, 0, 0);
+    }
+
+    /**
+     * The window is gone, and nobody asked for Linux to end: a desktop that is
+     * needed with nobody looking ({@link PhoneLinkHook#unattended}) goes on, as
+     * one does that came up with the phone, with its sound off. Where none is up,
+     * this clears away what a session has left, as {@link #stop} does.
+     */
+    static void windowGone(Context ctx) {
+        send(ctx, ACTION_WINDOW_GONE, 0, 0);
     }
 
     /** Everything Linux runs, ended ({@link #ACTION_SHUTDOWN}). */
@@ -690,6 +702,16 @@ public class LinuxService extends Service {
             }
 
             @Override
+            public boolean startsItself() {
+                return startsAnew || PhoneLinkHook.comesUp(LinuxService.this);
+            }
+
+            @Override
+            public boolean startsAnew() {
+                return startsAnew;
+            }
+
+            @Override
             public void streaming(boolean on) {
                 streamAwake(on);
                 // The notification says when a browser has the picture ("Linux
@@ -808,6 +830,8 @@ public class LinuxService extends Service {
             } catch (Exception ignored) {
             }
         }
+        // And what else kept this process sticky, after Android took it.
+        if (intent == null) PhoneLinkHook.resume(this, "sticky", null);
         // The program the user keeps running, the same way: up after every
         // start while it is wanted, whatever ended it. Nothing when it runs,
         // and left to guestStart when this start is about the program itself:
@@ -1001,8 +1025,14 @@ public class LinuxService extends Service {
                 // nothing else would take the service down.
                 idleStop();
             });
-        } else if (ACTION_STOP.equals(action)) {
+        } else if (ACTION_STOP.equals(action) || ACTION_WINDOW_GONE.equals(action)) {
+            final boolean goesOn = ACTION_WINDOW_GONE.equals(action);
             io.execute(() -> {
+                if (goesOn && runtimeUp && runtimeAlive()) {
+                    LinuxAudio.stop(LinuxAudio.DESKTOP);
+                    DexLog.step("linux", "the window is gone, and the desktop goes on without it");
+                    return;
+                }
                 stopRuntime();
                 // Hand the session's output to MediaStore before this process
                 // goes away. Android's Files index and the whole USB/MTP object
@@ -1108,6 +1138,7 @@ public class LinuxService extends Service {
             DexLog.step("linux", "the install was cut off " + times + " times at " + far + "%; showing Retry");
             cutOffs().delete();
             writeError("provision-failed");
+            PhoneLinkHook.setupEnded(this);
             return;
         }
         DexLog.step("linux", "the install was cut off; going on with it");
@@ -1132,7 +1163,7 @@ public class LinuxService extends Service {
      */
     private int stickiness() {
         return LinuxRemote.tunnelOn(this) || browser(this).isOn() || LinuxHeadless.wanted(this)
-                ? START_STICKY : START_NOT_STICKY;
+                || PhoneLinkHook.sticky(this) ? START_STICKY : START_NOT_STICKY;
     }
 
     // ── a Linux without a desktop ──
@@ -1192,7 +1223,7 @@ public class LinuxService extends Service {
     /** Samsung's slowdown of apps in the background: off while a computer may reach Linux, or a program is kept running. */
     private void syncSlowdown() {
         SamsungSlowdown.sync(this, LinuxRemote.tunnelOn(this) && LinuxRemote.available(this)
-                || LinuxHeadless.wanted(this));
+                || LinuxHeadless.wanted(this) || PhoneLinkHook.unattended(this));
     }
 
     /** What of the guest runs, for the notification; null when nothing does. */
@@ -1632,7 +1663,9 @@ public class LinuxService extends Service {
             return; // stay foreground; the in-flight run owns the lifecycle
         }
         renote();
+        boolean small = Linux.builtSmall(this);
         try {
+            if (PhoneLinkHook.setupWaits(this)) return;
             File dir = Linux.root(this);
             dir.mkdirs();
             // A run taking over from one that was stopped — Skip, Restart, or an
@@ -1717,10 +1750,34 @@ public class LinuxService extends Service {
                     // onDestroy has run; the next start provisions instead.
                 }
             } else {
+                PhoneLinkHook.setupEnded(this);
+                if (small && !Linux.builtSmall(this)) showAddedDesktop();
                 idleStop();
             }
         }
     }
+
+    /**
+     * A small Linux has just been given its desktop, while the session in it goes on as
+     * it was: one program, alone on the screen. A new session shows the desktop, with that
+     * program on it. Where none runs, the next start does that anyway. The size and the
+     * sound are as for a computer: a window that is open sees to both.
+     */
+    private void showAddedDesktop() {
+        if (!runtimeUp || !runtimeAlive()) return;
+        int[] size = lastGeometry();
+        DexLog.step("linux", "the desktop is in: a new session, to show it");
+        startsAnew = true;
+        try {
+            stopRuntime();
+            startRuntime(size[0], size[1], false);
+        } finally {
+            startsAnew = false;
+        }
+    }
+
+    /** Between two sessions of {@link #showAddedDesktop}: a computer's window waits, and does not say that Linux is closed. */
+    private volatile boolean startsAnew;
 
     /**
      * Delete the container outright: the rootfs, every phase stamp, the state
@@ -1773,6 +1830,7 @@ public class LinuxService extends Service {
         // one, the screens say Removing, not "could not remove".
         Linux.clearRemoveFailure(this);
         cancelRemoveFailedNote();
+        PhoneLinkHook.removing(this);
         // Remote access is SSH into this container, so it goes off with it —
         // otherwise a tunnel would keep the phone awake and online to answer
         // "Linux is not installed" for ever. The paired computers are KEPT
@@ -1813,12 +1871,15 @@ public class LinuxService extends Service {
         }
         // Last, after the uninstall marker: between the two, a reader would
         // see neither and take the container for one waiting to be installed.
-        if (Linux.hasHomeScreen(this) && !Linux.clearSelection(this)) {
+        // A small Linux is nobody's choice: who opens Linux after this is asked,
+        // like anyone whose phone never had one.
+        if ((Linux.hasHomeScreen(this) || Linux.small(this)) && !Linux.clearSelection(this)) {
             Linux.setRemoveFailure(this, 0, 1, "linux-apps");
             return;
         }
         Linux.setRemoving(this, false);
         DexLog.step("linux", "uninstall — container removed, nothing left, provisioning off");
+        PhoneLinkHook.removed(this);
     }
 
     /** Folders a container is moved into to be deleted: linux-deleting, and linux-deleting-&lt;time&gt;. */
@@ -2220,7 +2281,7 @@ public class LinuxService extends Service {
      * Only while this process's own run is alive: setup.pid by itself could be
      * a leftover naming nothing, or, recycled, something else of ours.
      */
-    private static void stopSetup(File dir) {
+    static void stopSetup(File dir) {
         Process p = setupProc;
         if (p == null || !p.isAlive()) return;
         String script = "P=$(cat " + q(dir) + "/setup.pid 2>/dev/null); "
@@ -2306,6 +2367,11 @@ public class LinuxService extends Service {
                 DexLog.step("linux", "this Linux has no desktop to start");
                 return;
             }
+            // Whoever asks: a window that opens, a computer, the phone's own start.
+            if (Linux.nothingToShow(this)) {
+                DexLog.step("linux", "this small Linux has lost the program it showed: no session");
+                return;
+            }
             // runtimeAlive() too, not the flag and the pid file alone: both
             // outlive a runtime that was killed rather than ended (see
             // watchRuntime), and with only them this answered "already up" to
@@ -2319,7 +2385,7 @@ public class LinuxService extends Service {
             // after the first, killed it, and spawned again.
             long sinceSpawn = android.os.SystemClock.elapsedRealtime() - runtimeSpawnedAt;
             if (runtimeUp && runtimeAlive() && (st.running || sinceSpawn < 15_000)) {
-                if (withSound) LinuxAudio.start(LinuxAudio.DESKTOP);
+                if (withSound) soundOn(LinuxAudio.DESKTOP);
                 goForeground(getString(R.string.ln_label));
                 return; // already up — do NOT spawn a second one
             }
@@ -2357,9 +2423,13 @@ public class LinuxService extends Service {
             }
             // The apps the desktop starts run in an Android process of their
             // own (LinuxAppsService): its guest half in place, and the process
-            // bound before XFCE can start anything.
+            // bound before XFCE can start anything. A small Linux starts none,
+            // and does without that process. The guest half it gets as well:
+            // by it a program that is started from here reaches the session's
+            // bus (PhoneLinkHook), and it is there when the desktop is added.
             appsProcess.stage();
-            appsProcess.hold();
+            if (!Linux.builtSmall(this)) appsProcess.hold();
+            PhoneLinkHook.sessionStarting(this, LinuxAppsLink.DESKTOP);
             // The ceiling is the daemon's too: a computer's screen may ask for
             // a desktop, and every pixel of it is drawn by this phone's CPU.
             // The floor only keeps out nonsense. Every window floors its own
@@ -2377,7 +2447,7 @@ public class LinuxService extends Service {
             // The phone's GPU for the session's GL apps, on an Adreno or an
             // Xclipse phone; the guest probes it before using it. Anywhere
             // else nothing is added and they draw on the CPU as before.
-            LinuxGpu.env(this, pb.environment());
+            gpu(pb.environment());
             pb.redirectErrorStream(true);
             pb.redirectOutput(new File(dir, "rt.log"));
             // NOT waited and NOT setsid'd: it stays a child of this app so a
@@ -2408,7 +2478,7 @@ public class LinuxService extends Service {
             // than when the window opens, because the container is what produces
             // the sound — a session put in the background with "keep running" is
             // still allowed to make noise. It retries while the guest boots.
-            if (withSound) LinuxAudio.start(LinuxAudio.DESKTOP);
+            if (withSound) soundOn(LinuxAudio.DESKTOP);
             goForeground(getString(R.string.ln_label));
             DexLog.step("linux", "runtime started " + w + "x" + h + " in " + cores);
         } catch (Exception e) {
@@ -2416,7 +2486,26 @@ public class LinuxService extends Service {
             DexLog.step("linux", "runtime start error: " + e);
             // Bound before the spawn that failed: with no session, let it go.
             appsIdle();
+            PhoneLinkHook.sessionEnded(this, LinuxAppsLink.DESKTOP, false);
         }
+    }
+
+    /**
+     * The phone's GPU for a session that is about to start, where there is
+     * something in it that can use one. Not in a small Linux: its one program
+     * draws nothing in 3D, and a helper beside it (LinuxGpu.startVirgl) would
+     * hold memory for nobody.
+     */
+    private void gpu(java.util.Map<String, String> env) {
+        if (!Linux.builtSmall(this)) LinuxGpu.env(this, env);
+    }
+
+    /**
+     * What a session plays, on the phone's speakers. A small Linux has no sound
+     * server, and the pump would knock at its door for minutes.
+     */
+    private void soundOn(int port) {
+        if (!Linux.builtSmall(this)) LinuxAudio.start(port);
     }
 
     /**
@@ -2489,6 +2578,7 @@ public class LinuxService extends Service {
         // stop and the kill would have counted as newer.
         appsProcess.stopDisplay(LinuxAppsLink.DESKTOP);
         appsIdle();
+        PhoneLinkHook.sessionEnded(this, LinuxAppsLink.DESKTOP, true);
         renote();
         DexLog.step("linux", "runtime stopped");
         virglIfIdle();
@@ -2584,6 +2674,9 @@ public class LinuxService extends Service {
                 + (verdict.isEmpty() ? "none" : verdict)
                 + (scriptKilled ? ", script killed before it could clean up" : "")
                 + (killed ? " (SIGKILL: Android's child-process limit is " + limit + ")" : ""));
+        // 0 is a logout and nothing else is (linux-rt.sh). A small Linux has nothing to log
+        // out with: there something from outside has ended what keeps its screen.
+        PhoneLinkHook.sessionEnded(this, LinuxAppsLink.DESKTOP, "0".equals(verdict) && !Linux.builtSmall(this));
         virglIfIdle();
         idleStop();
     }
@@ -2674,6 +2767,7 @@ public class LinuxService extends Service {
             // Its apps run in the apps process too, as the desktop's do.
             appsProcess.stage();
             appsProcess.hold();
+            PhoneLinkHook.sessionStarting(this, LinuxAppsLink.WINDOWS);
             writeFile(new File(dir, "win-geometry"),
                     Math.min(Math.max(w, 640), 7680) + "x" + Math.min(Math.max(h, 400), 4320));
             writeFile(new File(dir, "win-dpi"), String.valueOf(Math.min(Math.max(dpi, 48), 384)));
@@ -2685,7 +2779,7 @@ public class LinuxService extends Service {
             ProcessBuilder pb = new ProcessBuilder("/system/bin/sh", Linux.winScript(this).getAbsolutePath());
             pb.directory(dir);
             pb.environment().putAll(Linux.scriptEnv(this));
-            LinuxGpu.env(this, pb.environment());
+            gpu(pb.environment());
             pb.redirectErrorStream(true);
             pb.redirectOutput(new File(dir, "win.log"));
             String cores = coreGroupForLinux("the window session");
@@ -2694,7 +2788,7 @@ public class LinuxService extends Service {
             liveWin = p;
             watchWin(p);
             LinuxGpu.reportVerdict(pb.environment(), new File(dir, "win.log"));
-            LinuxAudio.start(LinuxAudio.WINDOWS);
+            soundOn(LinuxAudio.WINDOWS);
             goForeground(getString(R.string.ln_label));
             DexLog.step("linux", "window session started " + w + "x" + h + " at " + dpi + " dpi in " + cores);
             return true;
@@ -2702,6 +2796,7 @@ public class LinuxService extends Service {
             DexLog.step("linux", "window session start error: " + e);
             // Bound before the spawn that failed: with no session, let it go.
             appsIdle();
+            PhoneLinkHook.sessionEnded(this, LinuxAppsLink.WINDOWS, false);
             return false;
         }
     }
@@ -2800,6 +2895,7 @@ public class LinuxService extends Service {
         // Again, now that it is dead: see stopRuntime.
         appsProcess.stopDisplay(LinuxAppsLink.WINDOWS);
         appsIdle();
+        PhoneLinkHook.sessionEnded(this, LinuxAppsLink.WINDOWS, true);
         DexLog.step("linux", "window session stopped");
         virglIfIdle();
     }

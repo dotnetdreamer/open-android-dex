@@ -1,3 +1,5 @@
+import { useEffect, useRef } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { DesktopReceived, PutProgress, PutReport } from "../../lib/types";
 import { Icon } from "../../ui/Icon";
 import { Stage } from "../../ui/Stage";
@@ -82,12 +84,13 @@ export type Copy =
 
 /**
  * What the window shows instead of the desktop: reaching the phone, starting
- * the desktop on it, or why it cannot. The same picture as the main window —
+ * the desktop on it, waiting for its Linux or for its cable, or why it cannot. The same picture as the main window —
  * phone, computer, the link between them — so a person who has seen one knows
  * how to read the other.
  */
 export function DesktopCover({
   name,
+  shows,
   state,
   message,
   via = "wifi",
@@ -95,21 +98,43 @@ export function DesktopCover({
   onClose,
 }: {
   name: string;
-  state: "connecting" | "starting" | "stopped" | "failed";
+  /** The phone's Linux has no desktop: the program that fills its screen, by name. */
+  shows?: string | null;
+  state: "connecting" | "starting" | "waiting" | "stopped" | "failed" | "away";
   message?: string;
   /** Over adb on a cable, or over the network. */
   via?: "usb" | "wifi";
   onAgain?: () => void;
   onClose?: () => void;
 }) {
-  const busy = state === "connecting" || state === "starting";
+  const busy = state === "connecting" || state === "starting" || state === "waiting";
+  // Two words of this app's other half (remote_desktop.rs), each of them the button below:
+  // the same phone was opened once more, and this window has come to the front; and its
+  // Linux is up again after it was closed, as after a restart of the phone.
+  const again = useRef<{ opened?: () => void; runs?: () => void }>({});
+  again.current = { opened: busy ? undefined : onAgain, runs: state === "stopped" ? onAgain : undefined };
+  useEffect(() => {
+    const win = getCurrentWindow();
+    const heard = [win.listen("desktop:again", () => again.current.opened?.()), win.listen("desktop:runs", () => again.current.runs?.())];
+    for (const h of heard) h.catch(() => {});
+    return () => heard.forEach((h) => void h.then((un) => un()).catch(() => {}));
+  }, []);
+  const it = shows ?? "the desktop";
+  const It = shows ?? "The desktop";
   const copy: Record<typeof state, [string, string]> = {
     connecting: [`Reaching ${name}…`, ""],
-    starting: [`Starting the desktop on ${name}…`, "The first start can take a minute."],
+    starting: [`Starting ${it} on ${name}…`, "The first start can take a minute."],
+    // It is attached, and nothing in it answers: nobody has unlocked it since it
+    // started, or Linux is only just being started again.
+    waiting: [`Waiting for Linux on ${name}…`, `If ${name} was restarted, unlock ${name} once. ${It} shows up here by itself.`],
     // The phone says why when it was not someone on it: Android closing it for
     // running too many programs (ChildProcessLimit.java).
-    stopped: [`The desktop isn't running on ${name}`, message || "It was shut down, or logged out of, on the phone."],
-    failed: [`Couldn't open the desktop on ${name}`, message ?? ""],
+    stopped: [`${It} isn't running on ${name}`, message || (shows ? "Linux is closed on your phone." : "It was shut down, or logged out of, on the phone.")],
+    failed: [`Couldn't open ${it} on ${name}`, message ?? ""],
+    // Linux itself goes on: it lives on the phone.
+    away: message
+      ? [`Couldn't open ${it} on ${name}`, message]
+      : [`Connect ${name} to this computer`, `Linux goes on running on your phone. ${It} shows up here again when your phone is connected.`],
   };
   const [title, detail] = copy[state];
   return (
@@ -117,7 +142,7 @@ export function DesktopCover({
       <div className="m-auto flex w-[460px] max-w-full flex-col items-center text-center">
         <div className="w-[min(300px,62vw)]">
           <Stage
-            scene={state === "failed" ? "error" : state === "stopped" ? "ended" : "launching"}
+            scene={state === "failed" || (state === "away" && message) ? "error" : state === "stopped" ? "ended" : state === "away" ? "waiting" : "launching"}
             via={via}
             progress={state === "starting" ? 1 : 0}
           />
@@ -132,7 +157,7 @@ export function DesktopCover({
               {onAgain && (
                 <button className="btn btn-primary btn-lg" onClick={onAgain}>
                   <Icon name={state === "stopped" ? "play" : "refresh"} size={state === "stopped" ? 14 : 16} />
-                  {state === "stopped" ? "Start it" : "Try again"}
+                  {state !== "stopped" ? "Try again" : shows ? `Start ${shows}` : "Start it"}
                 </button>
               )}
               {onClose && (

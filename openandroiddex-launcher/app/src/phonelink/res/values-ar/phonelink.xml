@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pl_notice_channel">الرسائل النصية في لينكس</string>
+    <string name="pl_notice_title">الرسائل النصية الجديدة لا تصل إلى لينكس</string>
+    <string name="pl_notice_pc">افتح برنامج Open Android DeX على الكمبيوتر، ثم صِل الهاتف بالكمبيوتر مرة واحدة. بعد ذلك تصل الرسائل النصية الجديدة من جديد.</string>
+    <string name="pl_notice_wifi">تصل الرسائل النصية الجديدة فور اتصال الهاتف بشبكة Wi-Fi.</string>
+    <string name="pl_notice_ask">يسأل Android أولًا عن شبكة Wi-Fi هذه. انقر هنا ثم اختر «سماح».</string>
+    <string name="pl_notice_usb">ميزة «تصحيح أخطاء USB» متوقفة على الهاتف. انقر هنا لفتح الإعدادات، ثم شغّل «تصحيح أخطاء USB».</string>
+    <string name="pl_notice_linux">لينكس مغلق على الهاتف. انقر هنا لفتح لينكس.</string>
+    <string name="pl_notice_messages">تطبيق Messages مغلق في لينكس. انقر هنا لفتح لينكس.</string>
+</resources>

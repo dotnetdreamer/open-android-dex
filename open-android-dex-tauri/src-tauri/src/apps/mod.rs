@@ -191,6 +191,9 @@ pub struct PhoneApp {
     pub system: bool,
     /// "android", or "linux" for one of the phone's Linux apps (its `pkg` is "linux:<id>").
     pub kind: &'static str,
+    /// A Linux app that fills the screen of a Linux without a desktop, and has no window of its
+    /// own. The page opens it with "Open Messages" (`phonelink_open`), and not with `apps_open`.
+    pub screen: bool,
     /// A `data:` URL, when this computer already has the icon; else it follows as an `apps:icon` event.
     pub icon: Option<String>,
 }
@@ -499,6 +502,35 @@ fn to_download(app: &tauri::AppHandle, serial: &str, paths: Vec<PathBuf>, events
     Ok(())
 }
 
+/// One of the phone's Linux apps, as the phone's launcher names it (its AppsProvider's `linux.apps`).
+#[derive(Debug, PartialEq)]
+struct LinuxApp {
+    id: String,
+    label: String,
+    class: String,
+    /// See [`PhoneApp::screen`]. A launcher from before there was such an app says nothing about it.
+    screen: bool,
+}
+
+/// Those of them that this computer can open. `own`: it has windows of ours for the app's.
+fn linux_apps_of(v: &serde_json::Value, own: bool) -> Vec<LinuxApp> {
+    if v["installed"].as_bool() != Some(true) {
+        return Vec::new();
+    }
+    let all = v["list"].as_array().map(Vec::as_slice).unwrap_or_default().iter();
+    all.filter_map(|a| {
+        let id = a["id"].as_str().filter(|id| !id.is_empty())?;
+        let screen = a["screen"].as_bool() == Some(true);
+        (own || screen).then(|| LinuxApp {
+            id: id.to_string(),
+            label: a["name"].as_str().unwrap_or(id).to_string(),
+            class: a["cls"].as_str().unwrap_or("").to_string(),
+            screen,
+        })
+    })
+    .collect()
+}
+
 /// The phone's apps, in its own launcher's names, A to Z. Icons this
 /// computer already has come with them; the rest follow as `apps:icon`, for
 /// the `serial` the page asked with.
@@ -536,27 +568,21 @@ pub fn apps_list(app: tauri::AppHandle, serial: String) -> Result<Vec<PhoneApp>,
             label: row.label.clone(),
             system: a["system"].as_bool().unwrap_or(false),
             kind: "android",
+            screen: false,
             icon: icon.map(|png| icons::data_url(&png)),
         });
         table.insert(pkg, row);
     }
-    // The phone's Linux apps, beside its Android ones, when it has Linux — and
-    // this computer has a window of ours to show them in: scrcpy's cannot.
+    // The phone's Linux apps, beside its Android ones, when it has Linux. One with windows of
+    // its own needs a window of ours to show them in, which scrcpy's cannot be: a computer that
+    // has none lists only the one that fills Linux's screen, for the Linux tab's window shows
+    // that on every computer.
     let mut missing_linux = Vec::new();
-    match if NATIVE_WINDOWS { server.linux_apps() } else { Err("no app windows on this computer".into()) } {
-        Ok(v) if v["installed"].as_bool() == Some(true) => {
-            for a in v["list"].as_array().cloned().unwrap_or_default() {
-                let id = a["id"].as_str().unwrap_or("").to_string();
-                if id.is_empty() {
-                    continue;
-                }
+    match server.linux_apps() {
+        Ok(v) => {
+            for LinuxApp { id, label, class, screen } in linux_apps_of(&v, NATIVE_WINDOWS) {
                 let pkg = format!("linux:{id}");
-                let row = Row {
-                    label: a["name"].as_str().unwrap_or(&id).to_string(),
-                    activity: String::new(),
-                    updated: LINUX_ICON_VERSION,
-                    class: a["cls"].as_str().unwrap_or("").to_string(),
-                };
+                let row = Row { label, activity: String::new(), updated: LINUX_ICON_VERSION, class };
                 let icon = icons::cached(&app, &phone, &pkg, LINUX_ICON_VERSION);
                 if icon.is_none() {
                     missing_linux.push(id.clone());
@@ -566,12 +592,12 @@ pub fn apps_list(app: tauri::AppHandle, serial: String) -> Result<Vec<PhoneApp>,
                     label: row.label.clone(),
                     system: false,
                     kind: "linux",
+                    screen,
                     icon: icon.map(|png| icons::data_url(&png)),
                 });
                 table.insert(pkg, row);
             }
         }
-        Ok(_) => {}
         Err(e) => log::info!("apps [{serial}] no Linux apps: {e}"),
     }
     out.sort_by_key(|a| a.label.to_lowercase());
@@ -1867,8 +1893,9 @@ fn open(
     crate::scrcpy::start_mirror(app.clone(), options).map(|_| ())
 }
 
+/// The windows of this module that are open: those that end with this app.
 #[cfg(any(windows, target_os = "macos"))]
-fn open_windows() -> Vec<OpenWindow> {
+pub(crate) fn app_windows() -> Vec<OpenWindow> {
     let phones: HashMap<u64, String> = kept().lock().unwrap().iter().map(|(id, k)| (*id, k.phone.clone())).collect();
     windows()
         .lock()
@@ -1885,18 +1912,34 @@ fn open_windows() -> Vec<OpenWindow> {
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn open_windows() -> Vec<OpenWindow> {
+pub(crate) fn app_windows() -> Vec<OpenWindow> {
     Vec::new()
 }
 
-fn emit_windows(app: &tauri::AppHandle) {
-    let _ = app.emit("apps:windows", open_windows());
+/// Every window with an app of a phone in it: ours, and the one the Linux tab opens for a Linux
+/// that has one program and no desktop (phonelink/mod.rs). That one is no window of this module,
+/// and is here for the dot under the app's icon alone: its number is no window's.
+fn open_windows(app: &tauri::AppHandle) -> Vec<OpenWindow> {
+    let mut all = app_windows();
+    all.extend(crate::phonelink::shown(app).into_iter().map(|phone| OpenWindow {
+        id: 0,
+        serial: phone.clone(),
+        phone,
+        pkg: format!("linux:{}", crate::phonelink::PROGRAM_ID),
+        label: crate::phonelink::PROGRAM.to_string(),
+    }));
+    all
+}
+
+/// A window with a phone's app in it has come or gone.
+pub(crate) fn emit_windows(app: &tauri::AppHandle) {
+    let _ = app.emit("apps:windows", open_windows(app));
 }
 
 /// The app windows that are open.
 #[tauri::command]
-pub fn apps_windows() -> Vec<OpenWindow> {
-    open_windows()
+pub fn apps_windows(app: tauri::AppHandle) -> Vec<OpenWindow> {
+    open_windows(&app)
 }
 
 /// Close a phone's app windows (every phone's, without one), each app back on its phone.
@@ -2218,6 +2261,26 @@ fn open_linux_window(app: &tauri::AppHandle, serial: &str, xid: i32, title: &str
 mod tests {
     use super::*;
     use crate::adb::DeviceInfo;
+
+    #[test]
+    fn a_linux_app_is_listed_where_it_can_be_opened() {
+        let app = |id: &str, label: &str, class: &str, screen| LinuxApp { id: id.into(), label: label.into(), class: class.into(), screen };
+        // A Linux with a desktop, and a launcher that does not say more yet.
+        let desktop = serde_json::json!({"installed": true, "list": [
+            {"id": "firefox", "name": "Firefox", "cls": "firefox-esr"},
+            {"id": "", "name": "nothing"},
+            {"id": "mousepad", "screen": false},
+        ]});
+        assert_eq!(linux_apps_of(&desktop, true), [app("firefox", "Firefox", "firefox-esr", false), app("mousepad", "mousepad", "", false)]);
+        assert_eq!(linux_apps_of(&desktop, false), [], "scrcpy's window can show none of them");
+        // One without: the Linux tab's window shows its app, on every computer.
+        let small = serde_json::json!({"installed": true, "list": [{"id": "oadx-messages", "name": "Messages", "cls": "oadx-messages", "screen": true}]});
+        for own in [true, false] {
+            assert_eq!(linux_apps_of(&small, own), [app("oadx-messages", "Messages", "oadx-messages", true)]);
+        }
+        assert_eq!(linux_apps_of(&serde_json::json!({"installed": false, "list": small["list"]}), true), []);
+        assert_eq!(linux_apps_of(&serde_json::json!({"supported": false}), true), []);
+    }
 
     fn device(serial: &str, state: &str, hardware: &str) -> DeviceInfo {
         DeviceInfo {

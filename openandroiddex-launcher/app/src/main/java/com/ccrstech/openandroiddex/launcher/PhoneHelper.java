@@ -108,8 +108,25 @@ import javax.crypto.spec.SecretKeySpec;
  *   → project on|off   ← project on|off | error &lt;why&gt;
  *                                                Easy access: this app's PROJECT_MEDIA allowed, or
  *                                                back to Android's own default (protocol 3)
+ *   → link 1           ← link ok | link no &lt;why&gt;  the phone's texts for its own Linux: from "ok" on this
+ *                                                connection is theirs ({@link #LINK})
+ *   → unlink           ← unlink ok              they are switched off: nothing of them stays here
+ *   → pair &lt;name&gt; &lt;password&gt;   ← pair ok &lt;port&gt; switched|was-on | pair no &lt;why&gt;  the app pairs
+ *                                                with this phone's Wireless debugging, with no code to
+ *                                                type; switched: it went on for that
+ *   → unpair           ← unpair ok              done with that
+ *   → wireless-off     ← wireless-off ok | wireless-off no &lt;why&gt;  Wireless debugging off, which the
+ *                                                app had switched on and may not switch off any more
+ *   → wifi-trusted     ← wifi-trusted yes|no|unknown  whether Android would switch Wireless debugging
+ *                                                on for this Wi-Fi without asking the person
+ *   → unpair-key &lt;fingerprint&gt;   ← unpair-key ok | unpair-key no &lt;why&gt;  the app's own key taken off the
+ *                                                phone's list of paired computers, and no other
+ *   → has-key &lt;fingerprint&gt;   ← has-key yes | has-key no | has-key ? &lt;why&gt;  whether it is there still
  *   → quit             ← bye                    an app with a newer helper: this one goes
  * </pre>
+ * link, unlink and the six about pairing and Wireless debugging are there only
+ * in the launcher that the desktop app installs: LinuxOnDroid, and the launcher
+ * from Google Play, have no such classes and answer them "error unknown".
  * The handshake's three lines never change, whatever the version, so any
  * app can tell any helper to go.
  *
@@ -146,6 +163,14 @@ public final class PhoneHelper {
      * helper would answer it "error unknown", so it is told to go the same way.
      */
     static final int PROTOCOL = 3;
+    /**
+     * The phone's texts for its own Linux, by name: these classes are in the
+     * launcher that the desktop app installs, and in no other app that this
+     * file goes into.
+     */
+    private static final String LINK = "com.ccrstech.openandroiddex.launcher.phonelink.shell.LinkShell";
+    /** The lines that are theirs. */
+    private static final Pattern LINK_LINE = Pattern.compile("link 1|unlink|pair .*|unpair|wireless-off|wifi-trusted|(unpair-key|has-key) .*");
     /** The helper's own socket, for the shell only: one helper at a time, and its goodbye. */
     static final String LOCK_SUFFIX = ".helper-own";
 
@@ -158,6 +183,8 @@ public final class PhoneHelper {
     private static final long AWAKE_LOOK_MS = 300;
     /** A connection that has not proved itself by then is dropped. */
     private static final int HANDSHAKE_MS = 3000;
+    /** A helper that has not answered the shell by then is not going to. */
+    private static final int OWN_MS = 5000;
 
     private final String pkg;
     private final Power power;
@@ -239,13 +266,8 @@ public final class PhoneHelper {
             return;
         }
         String pkg = args[0];
-        LocalServerSocket own;
-        try {
-            own = new LocalServerSocket(pkg + LOCK_SUFFIX);
-        } catch (IOException e) {
-            System.out.println("helper: already running (" + e.getMessage() + ")");
-            return;
-        }
+        LocalServerSocket own = own(pkg);
+        if (own == null) return;
         ServerSocket server;
         byte[] key;
         if (register) {
@@ -297,6 +319,28 @@ public final class PhoneHelper {
         watch.setDaemon(true);
         watch.start();
         h.serveApp(server, key);
+    }
+
+    /**
+     * The name only one helper of {@code pkg} can have; null when another has
+     * it and stays. In the app that has {@link #LINK} the other one goes: once
+     * the app's data was cleared, or the app was installed anew, the app no
+     * longer has the key to that one, which would keep out every new one until
+     * the phone restarts.
+     */
+    private static LocalServerSocket own(String pkg) {
+        String name = pkg + LOCK_SUFFIX, taken = null;
+        for (int i = 0; i < 20; i++) {
+            try {
+                return new LocalServerSocket(name);
+            } catch (IOException e) {
+                taken = e.getMessage();
+            }
+            if (i == 0 && !(hasLink() && "bye".equals(say(name, "quit")))) break;
+            sleep(100);
+        }
+        System.out.println("helper: already running (" + taken + ")");
+        return null;
     }
 
     // ── the app ──
@@ -356,6 +400,10 @@ public final class PhoneHelper {
             while ((line = in.readLine()) != null) {
                 String reply = handle(c, line.trim());
                 if (reply != null) c.say(reply);
+                if ("link ok".equals(reply)) {
+                    linked("serve", new Class<?>[]{InputStream.class, OutputStream.class}, c.in, c.out);
+                    break;
+                }
                 if (quitting) {
                     System.out.println("helper: quit by the app");
                     System.out.flush();
@@ -381,6 +429,10 @@ public final class PhoneHelper {
             return null;
         }
         if (line.startsWith("project ")) return project(line.substring("project ".length()));
+        if (LINK_LINE.matcher(line).matches()) {
+            Object said = linked("verb", new Class<?>[]{String.class, String.class}, pkg, line);
+            return said != null ? (String) said : unknown(line);
+        }
         switch (line) {
             case "off":
                 synchronized (lock) {
@@ -399,6 +451,8 @@ public final class PhoneHelper {
                         power.markDark(true);
                     }
                     owner = c;
+                    // The watch sleeps while nothing is dark.
+                    lock.notifyAll();
                 }
                 return "off";
             case "on":
@@ -437,7 +491,31 @@ public final class PhoneHelper {
                 liftFinger();
                 return "bye";
             default:
-                return "error unknown " + line;
+                return unknown(line);
+        }
+    }
+
+    /** By its first word: what stands behind it may be a password, and answers are written down. */
+    private static String unknown(String line) {
+        return "error unknown " + line.split(" ", 2)[0];
+    }
+
+    /** Whether this app is the one with {@link #LINK}. */
+    private static boolean hasLink() {
+        try {
+            Class.forName(LINK);
+            return true;
+        } catch (ClassNotFoundException | LinkageError e) {
+            return false;
+        }
+    }
+
+    /** One of {@link #LINK}' own methods; null where this app has no such class. */
+    private static Object linked(String method, Class<?>[] types, Object... args) {
+        try {
+            return Class.forName(LINK).getMethod(method, types).invoke(null, args);
+        } catch (ReflectiveOperationException | LinkageError e) {
+            return null;
         }
     }
 
@@ -544,6 +622,14 @@ public final class PhoneHelper {
      */
     private void watchAwake() {
         while (!quitting) {
+            synchronized (lock) {
+                try {
+                    // Nothing of anybody's is dark: nothing to look after, for days maybe.
+                    while (owner == null) lock.wait();
+                } catch (InterruptedException e) {
+                    return;
+                }
+            }
             sleep(AWAKE_LOOK_MS);
             lookAwake();
             relightLeft();
@@ -765,6 +851,10 @@ public final class PhoneHelper {
     private static String say(String name, String line) {
         try (LocalSocket s = new LocalSocket()) {
             s.connect(new LocalSocketAddress(name, LocalSocketAddress.Namespace.ABSTRACT));
+            s.setSoTimeout(OWN_MS);
+            // Any app can take a name, and none can be the shell.
+            int uid = s.getPeerCredentials().getUid();
+            if (uid != SHELL_UID && uid != ROOT_UID) return "no helper running (an app has its name)";
             s.getOutputStream().write((line + "\n").getBytes(StandardCharsets.UTF_8));
             return new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.UTF_8)).readLine();
         } catch (IOException e) {

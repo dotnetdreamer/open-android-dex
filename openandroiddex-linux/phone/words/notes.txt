@@ -1,0 +1,245 @@
+# For whoever translates: where a sentence stands and what fills it, when the English alone does not tell.
+# The English, a tab, the note. "words.py list" prints them beside the sentences.
+#
+# The same thing has the same name everywhere, and the name it has in the launcher
+# (openandroiddex-launcher/app/src/main/res/values-*/strings.xml). A button that a sentence speaks of (“Try again”,
+# “Delivered”) is called there what stands on the button. Messages, Linux, Open Android DeX, Android and USB stay as
+# they are. "Text message" is an SMS or MMS, never a chat of another app.
+# A blank that no line may break at, and other signs that cannot be seen, are written as they are, not as a code.
+Messages	name of the program: stays as it is in every language, also in a sentence ("Messages cannot reach your phone")
+Airplane mode is on.	why a text message was not sent; behind "Not sent."; airplane mode is called what Android calls it
+Your phone has no signal.	why a text message was not sent; no mobile network
+Your phone could not reach the network.	why a text message was not sent; the mobile network
+Too many text messages in a short time. Wait a little.	why a text message was not sent: Android holds a program back that sends many
+This SIM card is not in your phone. Choose another SIM card.	why a text message was not sent
+Your phone does not allow text messages to this number.	why a text message was not sent
+Text messages to this number may cost extra. Send this text message on your phone.	why a text message was not sent: a short number of a service
+This number cannot receive text messages.	why a text message was not sent
+This text message is too long.	why a text message was not sent
+This text message is empty.	why a text message was not sent
+Your phone does not let Messages send text messages.	why a text message was not sent; "Messages" is this program
+The other phone may be switched off or have no signal.	line under a text message, behind "Did not arrive"
+Your phone may be asking whether to send this text message. Look at your phone.	line under a text message, behind "Sending…": Android sometimes asks its owner before a text message goes out
+Your phone has no space left. Free some space on your phone, and this text message goes out.	line under a text message, behind "Waiting for your phone"; space for files
+Your phone was not connected for a day. Choose “Try again” to send this text message.	why a text message was not sent; "away" is not connected; “Try again” is a button
+Text messages were turned off. Choose “Try again” to send this text message.	why a text message was not sent; turned off in Open Android DeX; “Try again” is a button
+Your phone has not confirmed whether this text message was sent. Look on your phone before you choose “Try again”.	line under a text message; “Try again” is the button there
+Your phone did not send this text message. Choose “Try again”.	why a text message was not sent, when the phone says no more than that; “Try again” is a button
+Unknown sender	instead of a name, in the list
+Your phone did not delete the conversation.	said at the bottom of the window for some seconds
+Your phone did not delete the text message.	said at the bottom of the window for some seconds
+%d text messages are locked on your phone and were not deleted.	said at the bottom of the window after a conversation was deleted; many texting apps can lock a text message, so that nobody deletes it by mistake
+Messages can only delete text messages while your phone is connected.	said at the bottom of the window; the first word is this program
+default:LTR	not a sentence: "default:RTL" for a language written from right to left (Arabic), else "default:LTR"
+Delete	button in a question that begins with "Delete"
+Cancel	button in a question
+There is no mail program in Linux on your phone. The mail address was copied.	said at the bottom of the window after a click on a mail address
+There is no web browser in Linux on your phone. The web address was copied.	said at the bottom of the window after a click on a link
+Code copied	said at the bottom of the window; the code out of "Your code is 482913"
+Text copied	said at the bottom of the window; words out of a text message
+Text message	title of a window that shows one whole long text message; also a value behind "Kind"
+Copy text	button and menu
+Close	button
+Phone number copied	said at the bottom of the window
+Copy %s	menu, or a button under a text message and in a notice; %s: a phone number, or a code such as 482913
+Copy number	menu; a phone number
+Write to %s	menu, and a line in the list of people; %s: a phone number, or the name of a person
+Write to this number	menu
+Show the whole text message	button under a very long text message of which only the beginning is shown
+Try again	button under a text message that was not sent, and in the line on top of the window; other sentences speak of it
+Waiting for your phone	state of a text message: not sent yet, because the phone is not connected
+Sending…	state of a text message
+Sent	state of a text message, behind the time: "14:05 · Sent"
+Delivered	state of a text message, behind the time; a sentence in the settings speaks of it
+Did not arrive	state of a text message: sent, but the other phone never got it
+Not sent	state of a text message
+%s. %s	a state and its reason: “Not sent. Airplane mode is on.” The reason ends with its own full stop
+Sent again	behind "Did not arrive", when the same words were sent once more
+Open %s	menu and tooltip; %s: the address of a web page, such as example.com
+%s, %s	two things in a row: “Today, 14:05”, a kind of file and its size, a name and a phone number
+You	for a screen reader, before the words of a text message: who wrote it
+Received	in "Details", before a day and a time: when somebody else's text message came in; and for a screen reader, before the words of a text message that has no name with it
+ (with a file)	for a screen reader, behind the words of a text message; the blank in front belongs to it
+This text message has not been sent yet.	in the question "Delete this text message?"
+Messages deletes this text message only here. Your phone keeps this text message.	in the question "Delete this text message?"; the first word is this program
+This text message is deleted on your phone too. You cannot get a deleted text message back.	in the question "Delete this text message?"
+Delete this text message?	question with the buttons "Cancel" and "Delete"
+Your phone is sending this text message now. You can delete this text message later.	said at the bottom of the window
+Details	menu; title of a small window about one text message, with lines such as "To", "Written", "SIM card", "State", "Kind"
+To	in "Details" and on the page "New message", before a name or a number
+From	in "Details", before a name or a number
+Written	in "Details", before a day and a time: when a text message of your own was written
+SIM card	in "Details", before the name of the SIM card; also instead of a name that the SIM card does not have
+State	in "Details", before "Sent", "Being sent" and the like
+Being sent	value behind "State"
+Sent and delivered	value behind "State"
+Sent, but did not arrive	value behind "State"
+Perhaps not sent	value behind "State": nobody can say whether the text message was sent
+Why	in "Details", before the reason why a text message was not sent
+Kind	in "Details", before "Text message" or "Multimedia message"
+Multimedia message	value behind "Kind": an MMS, with a picture, a sound or another file
+Text message in %d parts	value behind "Kind": a long one that is sent as so many SMS; %d is 2 or more
+Copy the marked words	menu; the words somebody has marked with the mouse
+Open the picture	menu, and for a screen reader
+Save the picture…	menu; asks where to
+Save the file…	menu; asks where to
+Delete…	menu; asks before it does
+Loading your text messages…	title of an empty page, right after the very first start
+Your text messages show up in a moment.	under "Getting your text messages…"
+No text messages yet	title of an empty page: the phone has none
+There is no SIM card in your phone.	under "No text messages yet"
+Text messages sent to your phone show up here.	under "No text messages yet"
+There is no SIM card in your phone. You can read your text messages here, but you cannot send text messages.	line on top of the window
+Connect your phone to your computer once, with Open Android DeX open. Then new text messages come in again.	line on top of the window; "connect" is with a USB cable or over Wi-Fi; Open Android DeX is the program on the computer
+Connect your phone once	title of an empty page
+Connect your phone to your computer, with Open Android DeX open. Then your text messages show up here, with or without the computer.	under "Connect your phone once"
+Waiting for Wi-Fi… New text messages come in as soon as your phone is on Wi-Fi.	line on top of the window
+Waiting for Wi-Fi…	title of an empty page
+Your text messages show up as soon as your phone is on Wi-Fi.	under "Waiting for Wi-Fi…"
+Your phone asks you a question. Please answer the question on your phone.	line on top of the window: Android shows a question on the phone's screen
+Look at your phone	title of an empty page: there is a question on the phone's screen
+Your phone asks you a question. Your text messages show up as soon as you have answered the question. If there is no question on your phone, choose “Try again”.	under "Look at your phone"; “Try again” is the button below
+USB debugging is off on your phone. Switch USB debugging on again, or connect your phone to your computer with Open Android DeX open.	line on top of the window; USB debugging is called what Android's settings call it in that language
+USB debugging is off	title of an empty page
+Messages needs USB debugging. Switch USB debugging on again in the settings of your phone, or connect your phone to your computer with Open Android DeX open.	under "USB debugging is off"; the first word is this program
+Text messages are turned off. Turn on text messages in Open Android DeX on your computer, on the Linux tab.	line on top of the window; "Linux" is a tab in the program Open Android DeX
+Text messages are turned off	title of an empty page
+Turn on text messages in Open Android DeX on your computer, on the Linux tab.	under "Text messages are turned off"
+Messages cannot reach your phone. Choose “Try again”, or connect your phone to your computer with Open Android DeX open.	line on top of the window; the first word is this program
+Messages cannot reach your phone	title of an empty page
+Choose “Try again”, or connect your phone to your computer with Open Android DeX open.	under "Messages cannot reach your phone"; “Try again” is the button below
+Connecting to your phone…	line on top of the window, and title of an empty page
+The first time takes a little longer.	under "Connecting to your phone…"
+Write a text message	pale words in the empty field to write in; also a button on an empty page
+Picture	in the list instead of words: the last text message is a picture
+Video	in the list instead of words
+Sound	in the list instead of words: a sound file or a spoken message
+Contact	in the list instead of words: somebody's contact card
+File	in the list instead of words: a file of any other kind
+Draft:	in the list, before the first words of a text message that was begun and not sent
+Did not arrive: %s	in the list; %s: the words of the last text message
+Perhaps not sent: %s	in the list; %s: the words of the last text message; nobody can say whether it was sent
+Not sent: %s	in the list; %s: the words of the last text message
+You: %s	in the list; %s: the words of the last text message, written by the person themselves
+%s, %s, %s, %d unread	for a screen reader, one line of the list: the name, the last words, the time, how many are unread
+%s, %s, %s	for a screen reader, a conversation in the list: a name, the newest text message, the time
+Conversations	for a screen reader: the name of the list; also a heading in what a search has found
+People	heading in what a search has found, and in the list for a new message
+Text messages	heading in what a search has found
+Looking…	a search that is not done
+Nothing found	title of an empty page after a search
+Your phone is not connected. Messages looked only through the newest text messages.	under "Nothing found"; "Messages" is this program
+No name, number or text message contains “%s”.	under "Nothing found"; %s: what was typed
+No unread text messages	empty list under "Unread"
+Delete the conversation with %s?	question with the buttons "Cancel" and "Delete"; %s: a name, several names, or a number
+The text messages in this conversation are deleted here and on your phone. The text messages in this conversation that you sent from Linux stay on your phone. You cannot get deleted text messages back.	in the question "Delete the conversation with …?"
+The text messages in this conversation are deleted on your phone too. You cannot get deleted text messages back.	in the question "Delete the conversation with …?"
+Mark as read	menu, and button in a notice; short
+Mark as unread	menu
+Delete conversation…	menu; asks before it does
+New message	menu, tooltip of a button with a pencil, and title of the page to write to somebody new. Not the same words as "New text message", which says that one has come in
+Mark all conversations as read	menu
+Settings	menu, and title of a page
+Search	pale word in the empty search field; short
+Search names and text messages	for a screen reader: the search field
+Menu	tooltip of a button with three lines
+All	one of two buttons above the list, beside "Unread": all conversations; short
+Unread	one of two buttons above the list, beside "All": only conversations with something unread; short
+Not one of your contacts	under a phone number that somebody types to write to
+Type a name or a phone number.	page for a new message, while nothing is typed
+Nobody found with this name or number.	page for a new message
+Your phone is not connected. Type the whole phone number to write to somebody.	page for a new message
+Back	tooltip of the arrow on top
+Name or phone number	pale words in the empty field on the page for a new message; short
+To whom: a name or a phone number	for a screen reader: that field
+and %d more text messages	last line of a notice, small letters
+Copied	on the button "Copy 482913" right after it was pressed; short
+New text message	title of a notice: a text message has come in. Not the same words as the button "New message"
+Copy code	button in a notice, when the words are not to be shown; the code out of "Your code is 482913"
+Open	button in a notice; opens Messages; short
+Reply	button in a notice; short
+Your reply	for a screen reader: the field to write in, in a notice
+Send	tooltip and name of the button with a paper plane, and button in a notice
+%s: %s	a name and what this person wrote
+%d new text messages	title of a notice after the phone was away
+Received in %d conversations while Messages could not reach your phone.	in a notice, under "7 new text messages"; %d is 2 or more; "Messages" is this program
+Received while Messages could not reach your phone.	in a notice, under "7 new text messages" or "1 new text message": its number, too; "Messages" is this program
+Save “%s”	tooltip; %s: the name of a file
+the LinuxOnDeX folder on your phone	stands where "your home folder" stands; LinuxOnDeX is the name of a folder that the person sees on the phone, too
+the Downloads folder in Linux	stands where "your home folder" stands; Downloads is the name of the folder and stays as it is
+your home folder	fills the second %s of "“%s” was saved in %s" and of the sentences like it, and stands nowhere else: in some languages it is only half a word group
+“%s” was saved in %s. Your phone made the picture smaller.	said at the bottom of the window; the name of a file, and of a folder ("Downloads", or "your home folder")
+“%s” was saved in %s	said at the bottom of the window; the name of a file, and of a folder
+“%s” was not saved. There is not enough space in %s.	said at the bottom of the window; the name of a file, and of a folder
+“%s” could not be saved in %s	said at the bottom of the window; the name of a file, and of a folder
+Your phone could not send “%s”	said at the bottom of the window; %s: the name of a file that was to be saved here
+“%s” was not saved. Messages cannot reach your phone.	said at the bottom of the window; %s: the name of a file; "Messages" is this program
+Saving “%s”…	said at the bottom of the window; %s: the name of a file
+Save the picture	title of the window that asks where to; also a tooltip
+Save the file	title of the window that asks where to
+Save	button
+This picture could not be loaded from your phone.	in place of a picture
+Loading the picture…	in place of a picture
+Close the picture	tooltip of a button
+Previous picture	tooltip of a button
+Next picture	tooltip of a button
+Shift+Enter begins a new line.	in the settings, under "Enter sends the text message"; the keys are called what is printed on a keyboard in that language
+Enter begins a new line. Ctrl+Enter sends the text message.	in the settings, under "Enter sends the text message", when that is off
+Automatic	in the settings, one of three buttons behind "Colors": as the desktop has it; short
+Light	in the settings, one of three buttons behind "Colors"; short
+Dark	in the settings, one of three buttons behind "Colors"; short
+Small	in the settings, one of three buttons behind "Text size"; short
+Normal	in the settings, one of three buttons behind "Text size"; short
+Large	in the settings, one of three buttons behind "Text size"; short
+When a text message comes in	in the settings, a heading
+Show a notice	in the settings, a switch
+At the top right of the desktop, also when Messages is closed.	in the settings, under "Show a notice"
+Show the text message in the notice	in the settings, a switch
+When this setting is off, a notice only shows who wrote.	in the settings, under "Show the text message in the notice"
+Play a sound	in the settings, a switch
+When you send a text message	in the settings, the heading of what happens when you send one, beside "When a text message comes in"
+Enter sends the text message	in the settings, a switch; the key
+Show whether a text message has arrived	in the settings, a switch; arrived on the other person's phone
+“Delivered” appears under a text message that has arrived. Your mobile operator may charge for delivery reports.	in the settings, under "Show whether a text message has arrived"; “Delivered” in the same word as that
+Appearance	in the settings, the heading of the colors and the size of the text
+Colors	in the settings, before "Automatic", "Light", "Dark"
+Text size	in the settings, before "Small", "Normal", "Large"
+Your text messages stay on your phone. When you delete a text message here, your phone deletes the text message too.	in the settings, at the end
+New	in a conversation, on a line above what was not read before; short
+Loading older text messages…	in a conversation, at the top
+Older text messages are on your phone	in a conversation, at the top: they cannot be fetched now
+%d people	under the names of a group conversation; %d is 2 or more
+Back to all conversations	tooltip of the arrow on top
+More options for this conversation	tooltip of a button with three dots
+Down to the newest text message	tooltip of a round button with an arrow
+Choose a conversation or write a new message.	the right side of the window, when no conversation is open
+This text message goes out with %s. Click to choose the other SIM card	tooltip in the field to write in; %s: the name of a SIM card, often a mobile operator's
+%d texts	above the button that sends: as how many SMS these words go out; %d is 2 or more; very short
+This sender has no phone number, so you cannot reply.	instead of the field to write in
+You can read this group conversation here. Use your phone to reply.	instead of the field to write in
+There is no SIM card in your phone, so you cannot send text messages.	instead of the field to write in
+Emoji	tooltip of a button, line in a menu
+Recently used	over the emoji that were used last, and tooltip of the button that leads to them
+Smileys	over a group of emoji, and tooltip of the button that leads to them; the first one, with the faces and the hearts
+People and gestures	over a group of emoji: people, hands, families
+Animals and nature	over a group of emoji
+Food and drink	over a group of emoji
+Travel and places	over a group of emoji: also cars, planes, buildings, the weather and clocks
+Activities	over a group of emoji: sports, games, festivals
+Objects	over a group of emoji: clothes, tools, telephones, books
+Symbols	over a group of emoji: arrows, signs, numbers
+Flags	over a group of emoji: the flags of all countries
+language:en	not a sentence: the short name of this language, "language:de" for German. The emoji have names in it then
+A long text message is sent in parts. The other person sees one text message.	tooltip of "3 texts"
+May (short)	the month May where the others are "Apr", "Jun"; without the bracket
+1 (first day)	the first day of a month in a date: “1 January”, in French “1er janvier”. Nearly everywhere: 1
+am	behind the time, before noon: "9:05 am"
+pm	behind the time, after noon: "9:05 pm"
+{hh}:{min}	a time on a clock with 24 hours: "14:05"
+{h12}:{min} {ampm}	a time on a clock with 12 hours: "2:05 pm"
+{d} {mon}	a day of this year in the list: "12 Dec"; {mon} is the short name of a month; the order and the signs between them are those of the language
+{d} {mon} {y}	a day of another year in the list: "12 Dec 2025"
+{weekday} {d} {month}	a day of this year above the text messages: "Saturday 12 December"
+{weekday} {d} {month} {y}	a day of another year above the text messages: "Saturday 12 December 2025"
+%d KB	how large a file is
+%d.%d MB	how large a file is; the sign between the two numbers is the one of the language: 1.2 or 1,2

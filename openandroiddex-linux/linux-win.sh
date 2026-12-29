@@ -85,6 +85,11 @@ fi
 PCI_BIND=
 mkdir -p "$ROOT/pci/devices" 2>/dev/null
 [ -d "$ROOT/pci/devices" ] && PCI_BIND="-b $ROOT/pci:/sys/bus/pci"
+# The phone's own fonts, for the program that has a folder for them: see
+# linux-rt.sh.
+FONTS_BIND=
+[ -d "$ROOT/rootfs/usr/local/lib/oadx-phone/fonts" ] && [ -r /system/fonts ] \
+  && FONTS_BIND="-b /system/fonts:/usr/local/lib/oadx-phone/fonts"
 
 # How Chromium draws, the same file linux-rt.sh writes and for the same reasons
 # (see it there): a window of its own may be the only way someone runs Chromium,
@@ -258,7 +263,7 @@ SESSION=$(echo "$SESSION" | sed -e "s/GEOMETRY/$GEO/" -e "s/DPIVALUE/$DPI/")
 exec 3<&0
 "$PROOT" -0 --link2symlink --kill-on-exit -r "$ROOT/rootfs" \
   -b /dev -b /proc -b /sys -b "$ROOT/tmp:/tmp" -b "$ROOT/shm:/dev/shm" \
-  $STORAGE_BIND $SHARED_BIND $PCI_BIND \
+  $STORAGE_BIND $SHARED_BIND $PCI_BIND $FONTS_BIND \
   -w /root /usr/bin/env -i HOME=/root TERM=xterm-256color \
   PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
   XDG_CONFIG_DIRS=/usr/local/etc/xdg:/etc/xdg \

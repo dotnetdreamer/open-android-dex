@@ -18,13 +18,19 @@ launcher's jniLibs for the two ABIs we stage — **arm64-v8a** (real phones) and
 why we do not use the upstream prebuilts. `sftp-shim/` builds the small library
 remote access preloads into the guest's sftp-server, without which SFTP — scp,
 sftp, WinSCP — cannot run under proot (its header says why); the two builds are
-committed under the launcher's `assets/linux/sftp/`. The Ubuntu base rootfs is
-downloaded by the app on first run.
+committed under the launcher's `assets/linux/sftp/`. `phone/` builds Messages
+(`oadx-phone`), the program for the phone's text messages in Linux, and
+`oadx-stage`, the window manager of a Linux without a desktop (see
+`doc/phone-texts.md`); both are committed under the launcher's
+`src/phonelink/assets/phonelink/bin/`. The Ubuntu base rootfs is downloaded by
+the app on first run.
 
 ## Standalone LinuxOnDroid
 
 The phone-only module adds the choice of distribution on a fresh install.
-The embedded launcher keeps Ubuntu. Both share the same service, XFCE session,
+The embedded launcher keeps Ubuntu, except when a computer switches on the text
+messages of a phone that has no Linux: that phone gets a small Void without a
+desktop, for Messages alone. Both share the same service, XFCE session,
 viewer, app list, restart controls and teardown. No payload or feature bump is
 needed. The launcher supplies arm64 and x86_64 PRoot. The standalone module
 also packages a native ARMv7 PRoot and loader for phones with a 32-bit OS.

@@ -486,6 +486,7 @@
     <string name="ln_step_skipping">جارٍ تخطي %1$s…</string>
     <string name="ln_step_restarting">جارٍ إعادة بدء الخطوة…</string>
     <string name="ln_starting">جارٍ تشغيل سطح مكتب لينكس…</string>
+    <string name="ln_starting_small">جارٍ تشغيل Linux…</string>
     <string name="ln_stage_display">جارٍ تشغيل خادم العرض…</string>
     <string name="ln_stage_services">جارٍ تشغيل خدمات سطح المكتب…</string>
     <string name="ln_stage_connecting">جارٍ الاتصال بسطح المكتب…</string>
@@ -1310,6 +1311,7 @@
     <string name="ln_reinstall_body_bare">سيؤدي هذا إلى حذف لينكس بالكامل، مع كل برنامج وكل ملف بداخله، وتثبيت نسخة جديدة. لن يتأثر أي شيء خارج لينكس.</string>
     <string name="ln_step_skip_desktop_name">سطح المكتب</string>
     <string name="ln_step_skip_desktop">يبقى لينكس بدون سطح مكتب. يمكنك إضافة سطح مكتب لاحقًا في LinuxOnDroid.</string>
+    <string name="ln_step_skip_desktop_tile">يبقى لينكس بدون سطح مكتب. لإضافة سطح مكتب لاحقًا، انقر بزر الماوس الأيمن على لينكس واختر %1$s</string>
     <string name="hm_ready_sub_bare">%1$s بدون سطح مكتب</string>
     <string name="hm_get_server">أو بدون سطح مكتب</string>
     <string name="hm_get_server_sub">أخف لينكس، لخادم ويب يعمل باستمرار</string>

@@ -9,6 +9,7 @@ mod files;
 mod gestures;
 mod hotkeys;
 mod notifications;
+mod phonelink;
 mod pmos;
 mod pointer_shape;
 mod projection;
@@ -153,6 +154,7 @@ pub fn run() {
             remote::remote_phones,
             remote::remote_pair_code,
             remote::remote_pair_usb,
+            remote::remote_desktop_phone,
             remote::remote_usb_status,
             remote::remote_forget,
             remote::remote_probe,
@@ -169,6 +171,13 @@ pub fn run() {
             remote_desktop::remote_phone_stream,
             remote_desktop::remote_desktop_reveal,
             remote_usb::remote_desktop_usb,
+            phonelink::phonelink_state,
+            phonelink::phonelink_on,
+            phonelink::phonelink_off,
+            phonelink::phonelink_on_loan,
+            phonelink::phonelink_dismiss,
+            phonelink::phonelink_forget,
+            phonelink::phonelink_open,
             pmos::pmos_status,
             pmos::pmos_pair,
             pmos::pmos_forget,
@@ -261,6 +270,7 @@ pub fn run() {
             // A phone's desktop window takes its local port and its tunnel with it.
             tauri::WindowEvent::Destroyed => {
                 remote_desktop::window_closed(window.label());
+                phonelink::window_closed(tauri::Manager::app_handle(window), window.label());
                 pmos::window_closed(window.label());
             }
             _ => {}
@@ -295,6 +305,7 @@ pub fn run() {
             notifications::start(&app.handle().clone());
             // Send to computer and the photos: each attached phone's link, while something wants it.
             send::start(&app.handle().clone());
+            phonelink::start(&app.handle().clone());
             // The Internet tab's settings and blocks, and a proxy setting a
             // previous run left pointing at a relay that is no longer there.
             tether::init(&app.handle().clone());
@@ -332,6 +343,7 @@ pub fn run() {
                 notifications::stop();
                 // What is on its way from a phone stops, its part and reservation removed.
                 send::stop();
+                phonelink::stop();
                 // Every phone app's window closes first, each app back on its
                 // phone at once — before the seconds the desktop's undo takes.
                 apps::shutdown(app);

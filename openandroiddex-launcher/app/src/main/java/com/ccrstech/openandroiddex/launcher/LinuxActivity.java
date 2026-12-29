@@ -415,7 +415,12 @@ public class LinuxActivity extends Activity {
         // Nor when closing for the home screen after the session ended by
         // itself: there is nothing to stop, and a stop would delete the
         // rt.exit that screen reads (backToHome).
-        if (!isChangingConfigurations() && !leavingForHome) LinuxService.stop(this);
+        // And not a Linux that is needed with nobody looking: it goes on, and
+        // only what was there for the window ends. "Shut down" has stopped it
+        // before this (shutdownAndFinish).
+        if (isChangingConfigurations() || leavingForHome) return;
+        if (PhoneLinkHook.unattended(this)) LinuxService.windowGone(this);
+        else LinuxService.stop(this);
     }
 
     /**
@@ -535,14 +540,20 @@ public class LinuxActivity extends Activity {
         // show: it was here for the chooser and the install, and what follows
         // is the terminal's. Once a desktop has been asked for ("Add a
         // desktop"), this is the wait for that install to say something.
-        if ("ready".equals(st.phase) && Linux.builtWithoutDesktop(this)) {
-            if (Linux.headless(this)) {
-                toTerminal();
-                return;
-            }
+        if ("ready".equals(st.phase) && Linux.addingDesktop(this)) {
             Linux.Status none = new Linux.Status();
             trackNone(none);
             showInstalling(none);
+            return;
+        }
+        if ("ready".equals(st.phase) && Linux.builtWithoutDesktop(this)) {
+            toTerminal();
+            return;
+        }
+        // Nor of a small one that has lost its program. That one has no
+        // terminal either: what is left is to give it a desktop.
+        if ("ready".equals(st.phase) && Linux.nothingToShow(this)) {
+            showNoDesktop();
             return;
         }
 
@@ -567,7 +578,7 @@ public class LinuxActivity extends Activity {
                     showKilled();
                     return;
                 }
-                boolean clean = st.sessionExit == 0;
+                boolean clean = st.sessionExit == 0 && !Linux.builtSmall(this); // which nobody logs out of
                 showAction(s(clean ? R.string.ln_session_ended : R.string.ln_session_failed),
                         s(clean ? R.string.ln_session_ended_sub : R.string.ln_session_failed_sub),
                         s(R.string.ln_session_start));
@@ -1579,7 +1590,7 @@ public class LinuxActivity extends Activity {
      */
     private boolean skippable(String step) {
         return Linux.isSkippableStep(step)
-                || ("desktop".equals(step) && Linux.builtWithoutDesktop(this));
+                || ("desktop".equals(step) && (Linux.builtWithoutDesktop(this) || Linux.addingDesktop(this)));
     }
 
     /**
@@ -1588,19 +1599,20 @@ public class LinuxActivity extends Activity {
      * as far as the step of that name.
      */
     private String failedAt(Linux.Status st) {
-        boolean adding = !Linux.headless(this) && Linux.builtWithoutDesktop(this);
-        return adding && (st.step == null || st.step.isEmpty()) ? "desktop" : st.step;
+        return Linux.addingDesktop(this) && (st.step == null || st.step.isEmpty()) ? "desktop" : st.step;
     }
 
     /** Skip, asked first: the step's app comes off the list, and the install goes on without it. */
     private void askSkip(String step, boolean fromError) {
         final String name = stepName(step);
-        // Where an app skipped now is added back later: the Linux tile's menu
-        // on the desktop, the home screen's Add apps in LinuxOnDroid, which
+        // Where an app or a desktop skipped now is added back later: the Linux
+        // tile's menu on the desktop, the home screen in LinuxOnDroid, which
         // has no tile and nothing to right-click.
-        String later = "desktop".equals(step) ? s(R.string.ln_step_skip_desktop)
-                : Linux.hasHomeScreen(this)
-                ? getString(R.string.ln_step_skip_body_app, s(R.string.hm_inside_add))
+        boolean home = Linux.hasHomeScreen(this);
+        String later = "desktop".equals(step)
+                ? home ? s(R.string.ln_step_skip_desktop)
+                : getString(R.string.ln_step_skip_desktop_tile, s(R.string.hm_inside_desktop))
+                : home ? getString(R.string.ln_step_skip_body_app, s(R.string.hm_inside_add))
                 : getString(R.string.ln_step_skip_body, s(R.string.ln_apps_menu));
         confirmStep(getString(R.string.ln_step_skip_title, name), later,
                 s(R.string.ln_step_skip_go), () -> {
@@ -1735,13 +1747,19 @@ public class LinuxActivity extends Activity {
         if (!rtLog.contains("Listening for VNC") && !rtLog.contains("VNC server")) {
             return s(R.string.ln_stage_display);
         }
+        // A small Linux has no desktop to speak of, neither here nor in the title above.
+        boolean small = Linux.builtSmall(this);
         if (!rtLog.contains("6080")) {
-            return s(R.string.ln_stage_services);
+            return s(small ? R.string.ln_stage_display : R.string.ln_stage_services);
         }
-        String msg = s(R.string.ln_stage_connecting);
+        String msg = s(small ? R.string.vw_connecting : R.string.ln_stage_connecting);
         // About three seconds in, as before the first tries came faster.
         if (loadTries > FAST_LOAD_TRIES + 1) msg = msg + "  (" + loadTries + ")";
         return msg;
+    }
+
+    private String connectFailedText() {
+        return s(Linux.builtSmall(this) ? R.string.ln_cannot_open : R.string.ln_connect_failed);
     }
 
     /** Build (once) / update the opaque starting-connecting overlay, on top. */
@@ -1756,7 +1774,7 @@ public class LinuxActivity extends Activity {
 
             LinearLayout column = centeredColumn();
             glyph(column);
-            title(column, s(R.string.ln_starting));
+            title(column, s(Linux.builtSmall(this) ? R.string.ln_starting_small : R.string.ln_starting));
             ProgressBar spinner = new ProgressBar(this);
             spinner.setIndeterminate(true);
             spinner.setIndeterminateTintList(ColorStateList.valueOf(theme.accent));
@@ -1813,6 +1831,7 @@ public class LinuxActivity extends Activity {
                 webView.evaluateJavascript(
                         "window.dexContext && window.dexContext('" + ctxName(phone) + "')", null);
                 DexLog.step("linux", "viewer context -> " + ctxName(phone));
+                PhoneLinkHook.shownOn(this, phone);
             }
             return;
         }
@@ -1871,7 +1890,7 @@ public class LinuxActivity extends Activity {
                 deadSince = 0;
                 if (++rendererLosses > 3) {
                     connectFailed = true;
-                    showError(s(R.string.ln_connect_failed), null);
+                    showError(connectFailedText(), null);
                 } else {
                     uiState = UI_START;
                     showStartCard(s(R.string.ln_stage_display));
@@ -1886,7 +1905,7 @@ public class LinuxActivity extends Activity {
                 if (view != webView) return;
                 if (++loadTries > MAX_LOAD_TRIES) {
                     connectFailed = true;
-                    showError(s(R.string.ln_connect_failed), null);
+                    showError(connectFailedText(), null);
                     return;
                 }
                 main.postDelayed(() -> {
@@ -2002,7 +2021,7 @@ public class LinuxActivity extends Activity {
                     vncConnected = false;
                     if (++loadTries > MAX_LOAD_TRIES) {
                         connectFailed = true;
-                        showError(s(R.string.ln_connect_failed), null);
+                        showError(connectFailedText(), null);
                         return;
                     }
                     // loadUrl and not reload(): the same page either way, except
@@ -2025,6 +2044,7 @@ public class LinuxActivity extends Activity {
     private boolean windowVisible, desktopBound;
 
     private void bindDesktop() {
+        if (windowVisible && webView != null) PhoneLinkHook.shownOn(this, onPhone());
         if (windowVisible && webView != null && !desktopBound && Linux.hasHomeScreen(this)) {
             desktopBound = bindService(new Intent(this, LinuxService.class), desktopConnection,
                     Context.BIND_IMPORTANT);
@@ -2032,6 +2052,7 @@ public class LinuxActivity extends Activity {
     }
 
     private void unbindDesktop() {
+        PhoneLinkHook.shownOn(this, null);
         if (!desktopBound) return;
         unbindService(desktopConnection);
         desktopBound = false;
@@ -2193,9 +2214,28 @@ public class LinuxActivity extends Activity {
     /** ...and, for a failed step that can be done without, Skip beside the button. */
     private void showAction(String titleText, String detail, String buttonLabel,
                             String skipStep) {
-        showAction(titleText, detail, buttonLabel,
+        showAction(titleText, detail, buttonLabel, this::retryProvision,
                 skipStep == null ? null : getString(R.string.ln_step_skip, stepName(skipStep)),
                 skipStep == null ? null : () -> askSkip(skipStep, true));
+    }
+
+    /**
+     * A small Linux with nothing in it to show ({@link Linux#nothingToShow}): what it is, and
+     * the button that makes more of it. The menu of the Linux tile has the same.
+     */
+    private void showNoDesktop() {
+        showAction(getString(R.string.hm_ready_sub_bare, LinuxDistro.selected(this).label),
+                s(R.string.hm_desktop_body) + "\n\n" + Linux.spaceWords(this,
+                        Linux.desktopNeeds(this), getFilesDir().getUsableSpace()),
+                s(R.string.hm_inside_desktop), () -> {
+                    if (!Linux.addDesktop(this)) {
+                        android.widget.Toast.makeText(this, R.string.ln_step_setup_failed,
+                                android.widget.Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    LinuxService.provision(this);
+                    leaveErrorForInstall();
+                }, null, null);
     }
 
     /**
@@ -2207,7 +2247,7 @@ public class LinuxActivity extends Activity {
         boolean offer = ChildProcessLimit.hasSwitch()
                 && ChildProcessLimit.state(this) != ChildProcessLimit.State.OFF;
         showAction(s(R.string.ln_session_killed), ChildProcessLimit.explain(this, false),
-                s(R.string.ln_session_start),
+                s(R.string.ln_session_start), this::retryProvision,
                 offer ? s(R.string.ln_dev_options) : null,
                 offer ? this::openDeveloperOptions : null);
     }
@@ -2229,7 +2269,7 @@ public class LinuxActivity extends Activity {
     }
 
     /** ...with a second, quieter button beside the first when {@code secondLabel} is given. */
-    private void showAction(String titleText, String detail, String buttonLabel,
+    private void showAction(String titleText, String detail, String buttonLabel, Runnable go,
                             String secondLabel, Runnable second) {
         if (UI_ERROR.equals(uiState) && titleText.equals(shownActionTitle)) return;
         uiState = UI_ERROR;
@@ -2245,7 +2285,7 @@ public class LinuxActivity extends Activity {
             if (detail.length() > 120) d.setMaxWidth(dp(360));
         }
 
-        TextView retry = primaryButton(buttonLabel, this::retryProvision);
+        TextView retry = primaryButton(buttonLabel, go);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.topMargin = dp(20);
@@ -2458,6 +2498,11 @@ public class LinuxActivity extends Activity {
     static String msgText(Context ctx, Linux.Status st) {
         String m = "-".equals(st.msg) ? st.phase : st.msg;
         if (m == null) m = "";
+        // The step has this name in every setup. In that of a small Linux it brings the few
+        // packages its screen needs, and no desktop.
+        if (("installing:desktop".equals(m) || "installing-desktop".equals(m)) && Linux.small(ctx)) {
+            m = "apt-install";
+        }
         int c = m.indexOf(':');
         String verb = c < 0 ? m : m.substring(0, c);
         String name = c < 0 ? "" : m.substring(c + 1).trim();

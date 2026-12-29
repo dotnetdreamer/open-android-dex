@@ -131,6 +131,22 @@ final class LinuxStream {
         String stoppedWhy(long waitMs);
 
         /**
+         * "stopped", and not for long: this phone starts the desktop by itself, as
+         * after a restart of the phone, or has done so this moment. Asking starts nothing.
+         */
+        default boolean startsItself() {
+            return false;
+        }
+
+        /**
+         * The desktop that goes now makes room for the next one, which this app starts at
+         * once. A window that hears no word comes back by itself, and waits for that one.
+         */
+        default boolean startsAnew() {
+            return false;
+        }
+
+        /**
          * A session began or ended: the service must not idle out from under
          * one, and the CPU must not sleep under it — a phone in a bag with its
          * screen off is still drawing the desktop for someone.
@@ -771,7 +787,9 @@ final class LinuxStream {
          * Until the desktop is up, saying how it is going — or say why it will
          * not be and give up. A desktop that is not running is started only
          * when the window asked ({@code start}): a window coming back after a
-         * drop does not boot a desktop someone logged out of behind them.
+         * drop does not boot a desktop someone logged out of behind them. Nor is
+         * that window told that the desktop is stopped while this phone is about
+         * to start it itself: it waits like one that asked.
          */
         private boolean awaitDesktop() throws IOException, InterruptedException {
             long deadline = SystemClock.elapsedRealtime() + START_WAIT_MS;
@@ -792,6 +810,8 @@ final class LinuxStream {
                 } else if ("stopped".equals(state) && askedAt > 0 && now - askedAt < 10_000) {
                     // The start is on its way through the service; it has not
                     // registered yet.
+                    state = "starting";
+                } else if ("stopped".equals(state) && host.startsItself()) {
                     state = "starting";
                 }
                 if (!"starting".equals(state)) {
@@ -852,7 +872,7 @@ final class LinuxStream {
             } catch (EOFException e) {
                 // Xvnc went away: the desktop was logged out of, or stopped,
                 // or killed by Android, which the window is told in words.
-                if (!closing) {
+                if (!closing && !host.startsAnew()) {
                     try {
                         state("stopped", host.stoppedWhy(3000));
                         closeAfterWord(null);
@@ -860,7 +880,7 @@ final class LinuxStream {
                     }
                 }
             } catch (Exception e) {
-                if (!closing) {
+                if (!closing && !host.startsAnew()) {
                     DexLog.warn("stream", "pump: " + e);
                     try {
                         state("failed", "The picture stopped: " + e.getMessage());

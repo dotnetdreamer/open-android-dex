@@ -130,6 +130,27 @@ android {
         }
     }
 
+    // The phone's texts inside its Linux (doc/phone-texts.md): a source folder of
+    // its own, because linuxapp/build.gradle builds LinuxOnDroid out of src/main
+    // and none of this may be in there. src/main calls it through PhoneLinkHook,
+    // which finds nothing in LinuxOnDroid.
+    //
+    // And only in `debug`, the build the desktop app installs over the cable
+    // (desktop.yml, npm run apk). `release` is the launcher for Google Play
+    // (android.yml): a store's app has nothing to do with a phone's texts, so the
+    // part is not in it, and neither are its lines for the manifest
+    // (src/debug/AndroidManifest.xml).
+    sourceSets {
+        debug {
+            java.srcDir 'src/phonelink/java'
+            res.srcDir 'src/phonelink/res'
+            assets.srcDir 'src/phonelink/assets'
+        }
+        testDebug {
+            java.srcDir 'src/testPhonelink/java'
+        }
+    }
+
     // Unit tests run on the computer under Robolectric (./gradlew :app:testDebugUnitTest):
     // the desktop's own windows are built for real at a desktop's size, with the app's
     // resources. Test-only: nothing here goes into the APK.
@@ -166,6 +187,11 @@ dependencies {
     // Tests only (app/src/test): not part of the APK.
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.robolectric:robolectric:4.14.1'
+}
+
+// `./gradlew test` builds the tests of `release` too, which has no texts to test.
+tasks.withType(JavaCompile).configureEach {
+    if (name.startsWith('compileRelease')) exclude '**/phonelink/**'
 }
 
 // Turns `release` above into a signable build type when the release key is in

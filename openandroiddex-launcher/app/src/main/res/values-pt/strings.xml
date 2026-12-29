@@ -486,6 +486,7 @@
     <string name="ln_step_skipping">A ignorar %1$s…</string>
     <string name="ln_step_restarting">A reiniciar o passo…</string>
     <string name="ln_starting">Iniciando o desktop Linux…</string>
+    <string name="ln_starting_small">A iniciar o Linux…</string>
     <string name="ln_stage_display">Iniciando o servidor de exibição…</string>
     <string name="ln_stage_services">Iniciando os serviços do desktop…</string>
     <string name="ln_stage_connecting">Conectando ao desktop…</string>
@@ -1294,6 +1295,7 @@ Se desativar isto mais tarde, o Android força o encerramento do Linux e o ambie
     <string name="ln_reinstall_body_bare">Isto apaga o Linux por completo, com todos os programas e ficheiros lá dentro, e instala um novo. Nada fora do Linux é afetado.</string>
     <string name="ln_step_skip_desktop_name">o desktop</string>
     <string name="ln_step_skip_desktop">O Linux fica sem desktop. Pode adicionar um desktop mais tarde no LinuxOnDroid.</string>
+    <string name="ln_step_skip_desktop_tile">O Linux fica sem desktop. Para adicionar um desktop mais tarde, clique com o botão direito em Linux e escolha %1$s</string>
     <string name="hm_ready_sub_bare">%1$s sem desktop</string>
     <string name="hm_get_server">Ou sem desktop</string>
     <string name="hm_get_server_sub">O Linux mais leve, para um servidor web sempre ligado</string>

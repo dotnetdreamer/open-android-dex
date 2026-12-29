@@ -1,0 +1,19 @@
+#!/bin/sh
+# desk [WIDTHxHEIGHT] [full] -- the session as linux-rt.sh starts it in the guest: Xvnc on :1,
+# the bus, the sound server, then the window manager; with "full" the whole of XFCE with its
+# panel. Ends with the window manager (or with XFCE), as the real one does.
+SIZE=${1:-1280x800}
+rm -rf /tmp/.X1-lock /tmp/.X11-unix/X1 /tmp/runtime-root
+mkdir -p /tmp/.X11-unix "$XDG_RUNTIME_DIR" /root/.vnc
+chmod 700 "$XDG_RUNTIME_DIR"
+Xvnc :1 -geometry "$SIZE" -depth 24 -rfbport 5901 -SecurityTypes None >/tmp/xvnc.log 2>&1 &
+dbus-daemon --session --address="$DBUS_SESSION_BUS_ADDRESS" --nofork >/tmp/dbus.log 2>&1 &
+until xset q >/dev/null 2>&1; do sleep .1; done
+pulseaudio -n --exit-idle-time=-1 -L 'module-null-sink sink_name=dex' \
+  -L 'module-native-protocol-tcp listen=127.0.0.1 port=4713 auth-anonymous=1' >/tmp/pulse.log 2>&1 &
+xsetroot -solid "#21242b"
+if [ "$2" = full ]; then
+  exec startxfce4 >/tmp/session.log 2>&1
+fi
+xfsettingsd --no-daemon >/tmp/xfsettingsd.log 2>&1 &
+exec xfwm4 >/tmp/xfwm4.log 2>&1

@@ -1,0 +1,277 @@
+# zh
+Messages	Messages
+Airplane mode is on.	飞行模式已开启。
+Your phone has no signal.	手机没有信号。
+Your phone could not reach the network.	手机无法连接到移动网络。
+Too many text messages in a short time. Wait a little.	短时间内发送的短信太多。请稍等一会儿。
+This SIM card is not in your phone. Choose another SIM card.	这张 SIM 卡不在手机里。请选择另一张 SIM 卡。
+Your phone does not allow text messages to this number.	手机不允许向这个号码发送短信。
+Text messages to this number may cost extra. Send this text message on your phone.	向这个号码发送短信可能会额外收费。请用手机发送这条短信。
+This number cannot receive text messages.	这个号码无法接收短信。
+This text message is too long.	这条短信太长了。
+This text message is empty.	这条短信没有内容。
+Your phone does not let Messages send text messages.	手机不允许 Messages 发送短信。
+The other phone may be switched off or have no signal.	对方的手机可能已关机或没有信号。
+Your phone may be asking whether to send this text message. Look at your phone.	手机可能正在询问是否发送这条短信。请查看手机。
+Your phone has no space left. Free some space on your phone, and this text message goes out.	手机存储空间已满。在手机上释放一些空间后，这条短信就会发出。
+Your phone was not connected for a day. Choose “Try again” to send this text message.	手机已有一天没有连接。要发送这条短信，请选择“重试”。
+Text messages were turned off. Choose “Try again” to send this text message.	短信功能之前被关闭了。要发送这条短信，请选择“重试”。
+Your phone has not confirmed whether this text message was sent. Look on your phone before you choose “Try again”.	手机没有确认这条短信是否已发送。选择“重试”前，请先在手机上查看。
+Your phone did not send this text message. Choose “Try again”.	手机未能发送这条短信。请选择“重试”。
+Unknown sender	未知发件人
+Your phone did not delete the conversation.	手机未能删除这个对话。
+Your phone did not delete the text message.	手机未能删除这条短信。
+%d text messages are locked on your phone and were not deleted.	手机上有 %d 条短信已锁定，没有被删除。
+Messages can only delete text messages while your phone is connected.	只有在手机已连接时，Messages 才能删除短信。
+default:LTR	default:LTR
+Delete	删除
+Cancel	取消
+There is no mail program in Linux on your phone. The mail address was copied.	手机上的 Linux 中没有邮件程序。邮箱地址已复制。
+There is no web browser in Linux on your phone. The web address was copied.	手机上的 Linux 中没有网页浏览器。网址已复制。
+Code copied	验证码已复制
+Text copied	文字已复制
+Text message	短信
+Copy text	复制文字
+Close	关闭
+Phone number copied	电话号码已复制
+Copy %s	复制 %s
+Copy number	复制号码
+Write to %s	发短信给 %s
+Write to this number	发短信给这个号码
+Show the whole text message	查看完整短信
+Try again	重试
+Waiting for your phone	正在等待手机
+Sending…	正在发送…
+Sent	已发送
+Delivered	已送达
+Did not arrive	未送达
+Not sent	未发送
+%s. %s	%s。%s
+Sent again	已重新发送
+Open %s	打开 %s
+%s, %s	%s，%s
+You	你
+Received	收到
+ (with a file)	 （附文件）
+This text message has not been sent yet.	这条短信还没有发送。
+Messages deletes this text message only here. Your phone keeps this text message.	Messages 只会在这里删除这条短信。手机上会保留这条短信。
+This text message is deleted on your phone too. You cannot get a deleted text message back.	手机上的这条短信也会被删除。删除的短信无法恢复。
+Delete this text message?	删除这条短信？
+Your phone is sending this text message now. You can delete this text message later.	手机正在发送这条短信。你可以稍后再删除这条短信。
+Details	详情
+To	收件人
+From	发件人
+Written	写于
+SIM card	SIM 卡
+State	状态
+Being sent	正在发送
+Sent and delivered	已发送并送达
+Sent, but did not arrive	已发送，但未送达
+Perhaps not sent	可能未发送
+Why	原因
+Kind	类型
+Multimedia message	彩信
+Text message in %d parts	短信（分 %d 条发送）
+Copy the marked words	复制选中的文字
+Open the picture	打开图片
+Save the picture…	保存图片…
+Save the file…	保存文件…
+Delete…	删除…
+Loading your text messages…	正在加载你的短信…
+Your text messages show up in a moment.	你的短信马上就会显示出来。
+No text messages yet	还没有短信
+There is no SIM card in your phone.	手机里没有 SIM 卡。
+Text messages sent to your phone show up here.	发到你手机上的短信会显示在这里。
+There is no SIM card in your phone. You can read your text messages here, but you cannot send text messages.	手机里没有 SIM 卡。你可以在这里查看短信，但不能发送短信。
+Connect your phone to your computer once, with Open Android DeX open. Then new text messages come in again.	请在电脑上打开 Open Android DeX，并连接一次手机。之后，新短信会继续显示在这里。
+Connect your phone once	请连接一次手机
+Connect your phone to your computer, with Open Android DeX open. Then your text messages show up here, with or without the computer.	请在电脑上打开 Open Android DeX，并连接手机。之后，无论有没有电脑，你的短信都会显示在这里。
+Waiting for Wi-Fi… New text messages come in as soon as your phone is on Wi-Fi.	正在等待 Wi-Fi… 手机连上 Wi-Fi 后，新短信就会显示在这里。
+Waiting for Wi-Fi…	正在等待 Wi-Fi…
+Your text messages show up as soon as your phone is on Wi-Fi.	手机连上 Wi-Fi 后，你的短信就会显示出来。
+Your phone asks you a question. Please answer the question on your phone.	手机上弹出了一个提示。请在手机上确认。
+Look at your phone	请查看手机
+Your phone asks you a question. Your text messages show up as soon as you have answered the question. If there is no question on your phone, choose “Try again”.	手机上弹出了一个提示。你确认后，短信就会显示出来。如果手机上没有提示，请选择“重试”。
+USB debugging is off on your phone. Switch USB debugging on again, or connect your phone to your computer with Open Android DeX open.	手机上的 USB 调试已关闭。请重新开启 USB 调试，或者在电脑上打开 Open Android DeX 并连接手机。
+USB debugging is off	USB 调试已关闭
+Messages needs USB debugging. Switch USB debugging on again in the settings of your phone, or connect your phone to your computer with Open Android DeX open.	Messages 需要 USB 调试。请在手机的设置中重新开启 USB 调试，或者在电脑上打开 Open Android DeX 并连接手机。
+Text messages are turned off. Turn on text messages in Open Android DeX on your computer, on the Linux tab.	短信功能已关闭。请在电脑上打开 Open Android DeX，在 Linux 标签页中开启短信功能。
+Text messages are turned off	短信功能已关闭
+Turn on text messages in Open Android DeX on your computer, on the Linux tab.	请在电脑上打开 Open Android DeX，在 Linux 标签页中开启短信功能。
+Messages cannot reach your phone. Choose “Try again”, or connect your phone to your computer with Open Android DeX open.	Messages 无法连接手机。请选择“重试”，或者在电脑上打开 Open Android DeX 并连接手机。
+Messages cannot reach your phone	Messages 无法连接手机
+Choose “Try again”, or connect your phone to your computer with Open Android DeX open.	请选择“重试”，或者在电脑上打开 Open Android DeX 并连接手机。
+Connecting to your phone…	正在连接手机…
+The first time takes a little longer.	第一次连接需要的时间稍长一些。
+Write a text message	写短信
+Picture	图片
+Video	视频
+Sound	音频
+Contact	名片
+File	文件
+%d KB	%d KB
+%d.%d MB	%d.%d MB
+Draft:	草稿：
+Did not arrive: %s	未送达：%s
+Perhaps not sent: %s	可能未发送：%s
+Not sent: %s	未发送：%s
+You: %s	你：%s
+%s, %s, %s, %d unread	%s，%s，%s，%d 条未读
+%s, %s, %s	%s，%s，%s
+Conversations	对话
+People	联系人
+Text messages	短信
+Looking…	正在搜索…
+Nothing found	没有找到结果
+Your phone is not connected. Messages looked only through the newest text messages.	手机未连接。Messages 只搜索了最近的短信。
+No name, number or text message contains “%s”.	姓名、号码和短信中都没有“%s”。
+No unread text messages	没有未读短信
+Delete the conversation with %s?	删除与“%s”的对话？
+The text messages in this conversation are deleted here and on your phone. The text messages in this conversation that you sent from Linux stay on your phone. You cannot get deleted text messages back.	这个对话中的短信会同时从这里和手机上删除。这个对话中你在 Linux 上发送的短信会保留在手机上。删除的短信无法恢复。
+The text messages in this conversation are deleted on your phone too. You cannot get deleted text messages back.	这个对话中的短信也会从手机上删除。删除的短信无法恢复。
+Mark as read	标记为已读
+Mark as unread	标记为未读
+Delete conversation…	删除对话…
+New message	新建短信
+Mark all conversations as read	将所有对话标记为已读
+Settings	设置
+Search	搜索
+Search names and text messages	搜索姓名和短信
+Menu	菜单
+All	全部
+Unread	未读
+Not one of your contacts	不在你的联系人中
+Type a name or a phone number.	请输入姓名或电话号码。
+Nobody found with this name or number.	没有找到姓名或号码相符的联系人。
+Your phone is not connected. Type the whole phone number to write to somebody.	手机未连接。要给别人发短信，请输入完整的电话号码。
+Back	返回
+Name or phone number	姓名或电话号码
+To whom: a name or a phone number	收件人：姓名或电话号码
+and %d more text messages	还有 %d 条短信
+Copied	已复制
+New text message	新短信
+Copy code	复制验证码
+Open	打开
+Reply	回复
+Your reply	你的回复
+Send	发送
+%s: %s	%s：%s
+%d new text messages	%d 条新短信
+Received in %d conversations while Messages could not reach your phone.	来自 %d 个对话，在 Messages 无法连接手机期间收到。
+Received while Messages could not reach your phone.	在 Messages 无法连接手机期间收到。
+Save “%s”	保存“%s”
+the LinuxOnDeX folder on your phone	手机上的 LinuxOnDeX 文件夹
+the Downloads folder in Linux	Linux 中的 Downloads 文件夹
+your home folder	主文件夹
+“%s” was saved in %s. Your phone made the picture smaller.	“%s”已保存到“%s”。手机已把图片缩小。
+“%s” was saved in %s	“%s”已保存到“%s”
+“%s” was not saved. There is not enough space in %s.	“%s”未保存。“%s”的空间不足。
+“%s” could not be saved in %s	无法将“%s”保存到“%s”
+Your phone could not send “%s”	无法从手机获取“%s”
+“%s” was not saved. Messages cannot reach your phone.	“%s”未保存。Messages 无法连接手机。
+Saving “%s”…	正在保存“%s”…
+Save the picture	保存图片
+Save the file	保存文件
+Save	保存
+This picture could not be loaded from your phone.	无法从手机加载这张图片。
+Loading the picture…	正在加载图片…
+Close the picture	关闭图片
+Previous picture	上一张图片
+Next picture	下一张图片
+Shift+Enter begins a new line.	按 Shift+Enter 换行。
+Enter begins a new line. Ctrl+Enter sends the text message.	按 Enter 换行。按 Ctrl+Enter 发送短信。
+Automatic	自动
+Light	浅色
+Dark	深色
+Small	小
+Normal	标准
+Large	大
+When a text message comes in	收到短信时
+Show a notice	显示通知
+At the top right of the desktop, also when Messages is closed.	显示在桌面右上角，Messages 关闭时也会显示。
+Show the text message in the notice	在通知中显示短信内容
+When this setting is off, a notice only shows who wrote.	关闭此设置后，通知只显示是谁发来的。
+Play a sound	播放提示音
+When you send a text message	发送短信时
+Enter sends the text message	按 Enter 发送短信
+Show whether a text message has arrived	显示短信是否已送达
+“Delivered” appears under a text message that has arrived. Your mobile operator may charge for delivery reports.	短信送达后，短信下方会显示“已送达”。移动运营商可能会对送达报告收费。
+Appearance	外观
+Colors	颜色
+Text size	文字大小
+Your text messages stay on your phone. When you delete a text message here, your phone deletes the text message too.	你的短信会保留在手机上。在这里删除一条短信时，手机也会删除这条短信。
+New	新短信
+Loading older text messages…	正在加载更早的短信…
+Older text messages are on your phone	更早的短信在手机上
+%d people	%d 人
+Back to all conversations	返回所有对话
+More options for this conversation	这个对话的更多选项
+Down to the newest text message	跳到最新短信
+Choose a conversation or write a new message.	请选择一个对话，或新建短信。
+This text message goes out with %s. Click to choose the other SIM card	这条短信将通过“%s”发送。点击可选择另一张 SIM 卡
+%d texts	%d 条
+This sender has no phone number, so you cannot reply.	这个发件人没有电话号码，所以你无法回复。
+You can read this group conversation here. Use your phone to reply.	你可以在这里查看这个群组对话。请用手机回复。
+There is no SIM card in your phone, so you cannot send text messages.	手机里没有 SIM 卡，所以你无法发送短信。
+Emoji	表情
+Recently used	最近使用
+Smileys	笑脸
+People and gestures	人物与手势
+Animals and nature	动物与自然
+Food and drink	食物与饮料
+Travel and places	旅行与地点
+Activities	活动
+Objects	物品
+Symbols	符号
+Flags	旗帜
+language:en	language:zh
+A long text message is sent in parts. The other person sees one text message.	较长的短信会分成多条发送。对方看到的是一条短信。
+Monday	星期一
+Tuesday	星期二
+Wednesday	星期三
+Thursday	星期四
+Friday	星期五
+Saturday	星期六
+Sunday	星期日
+Mon	周一
+Tue	周二
+Wed	周三
+Thu	周四
+Fri	周五
+Sat	周六
+Sun	周日
+January	1月
+February	2月
+March	3月
+April	4月
+May	5月
+June	6月
+July	7月
+August	8月
+September	9月
+October	10月
+November	11月
+December	12月
+Jan	1月
+Feb	2月
+Mar	3月
+Apr	4月
+May (short)	5月
+Jun	6月
+Jul	7月
+Aug	8月
+Sep	9月
+Oct	10月
+Nov	11月
+Dec	12月
+1 (first day)	1
+am	上午
+pm	下午
+{hh}:{min}	{hh}:{min}
+{h12}:{min} {ampm}	{ampm}{h12}:{min}
+Yesterday	昨天
+{d} {mon}	{mon}{d}日
+{d} {mon} {y}	{y}年{mon}{d}日
+Today	今天
+{weekday} {d} {month}	{month}{d}日 {weekday}
+{weekday} {d} {month} {y}	{y}年{month}{d}日 {weekday}

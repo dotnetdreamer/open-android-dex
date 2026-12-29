@@ -3,3 +3,7 @@
 # whatever the checkout platform (the repo root .gitattributes covers *.sh,
 # this covers the rest of the payload dir too).
 * text eol=lf
+
+# Pictures are no text: with the line above alone, git would take a CR LF out of
+# the middle of a PNG as it is added, and the picture would be broken.
+*.png -text

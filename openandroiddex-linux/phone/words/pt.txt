@@ -1,0 +1,286 @@
+# pt
+Messages	Messages
+Airplane mode is on.	O modo de avião está ativado.
+Your phone has no signal.	O seu telemóvel não tem rede.
+Your phone could not reach the network.	O seu telemóvel não conseguiu ligar-se à rede móvel.
+Too many text messages in a short time. Wait a little.	Demasiadas mensagens de texto em pouco tempo. Aguarde um pouco.
+This SIM card is not in your phone. Choose another SIM card.	Este cartão SIM não está no seu telemóvel. Escolha outro cartão SIM.
+Your phone does not allow text messages to this number.	O seu telemóvel não permite enviar mensagens de texto para este número.
+Text messages to this number may cost extra. Send this text message on your phone.	As mensagens de texto para este número podem custar mais do que o normal. Envie esta mensagem de texto a partir do seu telemóvel.
+This number cannot receive text messages.	Este número não pode receber mensagens de texto.
+This text message is too long.	Esta mensagem de texto é demasiado longa.
+This text message is empty.	Esta mensagem de texto está vazia.
+Your phone does not let Messages send text messages.	O seu telemóvel não permite que o Messages envie mensagens de texto.
+The other phone may be switched off or have no signal.	O outro telemóvel pode estar desligado ou sem rede.
+Your phone may be asking whether to send this text message. Look at your phone.	O seu telemóvel pode estar a perguntar-lhe se quer enviar esta mensagem de texto. Veja o ecrã do seu telemóvel.
+Your phone has no space left. Free some space on your phone, and this text message goes out.	O seu telemóvel não tem espaço livre. Liberte espaço no seu telemóvel e esta mensagem de texto será enviada.
+Your phone was not connected for a day. Choose “Try again” to send this text message.	O seu telemóvel esteve um dia sem ligação. Escolha «Tentar novamente» para enviar esta mensagem de texto.
+Text messages were turned off. Choose “Try again” to send this text message.	As mensagens de texto estavam desativadas. Escolha «Tentar novamente» para enviar esta mensagem de texto.
+Your phone has not confirmed whether this text message was sent. Look on your phone before you choose “Try again”.	O seu telemóvel não confirmou se esta mensagem de texto foi enviada. Verifique no seu telemóvel antes de escolher «Tentar novamente».
+Your phone did not send this text message. Choose “Try again”.	O seu telemóvel não enviou esta mensagem de texto. Escolha «Tentar novamente».
+Unknown sender	Remetente desconhecido
+Your phone did not delete the conversation.	O seu telemóvel não eliminou a conversa.
+Your phone did not delete the text message.	O seu telemóvel não eliminou a mensagem de texto.
+%d text messages are locked on your phone and were not deleted.	%d mensagens de texto estão protegidas no seu telemóvel e não foram eliminadas.
+%d text messages are locked on your phone and were not deleted.|one	%d mensagem de texto está protegida no seu telemóvel e não foi eliminada.
+Messages can only delete text messages while your phone is connected.	O Messages só consegue eliminar mensagens de texto quando há ligação ao seu telemóvel.
+default:LTR	default:LTR
+Delete	Eliminar
+Cancel	Cancelar
+There is no mail program in Linux on your phone. The mail address was copied.	O Linux do seu telemóvel não tem nenhum programa de email. O endereço de email foi copiado.
+There is no web browser in Linux on your phone. The web address was copied.	O Linux do seu telemóvel não tem nenhum navegador. O endereço web foi copiado.
+Code copied	Código copiado
+Text copied	Texto copiado
+Text message	Mensagem de texto
+Copy text	Copiar texto
+Close	Fechar
+Phone number copied	Número de telefone copiado
+Copy %s	Copiar %s
+Copy number	Copiar número
+Write to %s	Escrever para %s
+Write to this number	Escrever para este número
+Show the whole text message	Ver toda a mensagem de texto
+Try again	Tentar novamente
+Waiting for your phone	À espera do seu telemóvel
+Sending…	A enviar…
+Sent	Enviada
+Delivered	Entregue
+Did not arrive	Não chegou
+Not sent	Não enviada
+%s. %s	%s. %s
+Sent again	Enviada de novo
+Open %s	Abrir %s
+%s, %s	%s, %s
+You	Eu
+Received	Recebida
+ (with a file)	 (com um ficheiro)
+This text message has not been sent yet.	Esta mensagem de texto ainda não foi enviada.
+Messages deletes this text message only here. Your phone keeps this text message.	O Messages elimina esta mensagem de texto só aqui. A mensagem de texto continua no seu telemóvel.
+This text message is deleted on your phone too. You cannot get a deleted text message back.	Esta mensagem de texto também será eliminada do seu telemóvel. Não é possível recuperar uma mensagem de texto eliminada.
+Delete this text message?	Eliminar esta mensagem de texto?
+Your phone is sending this text message now. You can delete this text message later.	O seu telemóvel está a enviar esta mensagem de texto neste momento. Poderá eliminar esta mensagem de texto mais tarde.
+Details	Detalhes
+To	Para
+From	De
+Written	Escrita
+SIM card	Cartão SIM
+State	Estado
+Being sent	A ser enviada
+Sent and delivered	Enviada e entregue
+Sent, but did not arrive	Enviada, mas não chegou
+Perhaps not sent	Talvez não enviada
+Why	Motivo
+Kind	Tipo
+Multimedia message	Mensagem multimédia
+Text message in %d parts	Mensagem de texto em %d partes
+Text message in %d parts|one	Mensagem de texto em %d parte
+Copy the marked words	Copiar texto selecionado
+Open the picture	Abrir imagem
+Save the picture…	Guardar imagem…
+Save the file…	Guardar ficheiro…
+Delete…	Eliminar…
+Loading your text messages…	A carregar as suas mensagens de texto…
+Your text messages show up in a moment.	As suas mensagens de texto aparecem dentro de momentos.
+No text messages yet	Ainda não há mensagens de texto
+There is no SIM card in your phone.	O seu telemóvel não tem cartão SIM.
+Text messages sent to your phone show up here.	As mensagens de texto que chegarem ao seu telemóvel aparecem aqui.
+There is no SIM card in your phone. You can read your text messages here, but you cannot send text messages.	O seu telemóvel não tem cartão SIM. Pode ler aqui as suas mensagens de texto, mas não pode enviar novas mensagens de texto.
+Connect your phone to your computer once, with Open Android DeX open. Then new text messages come in again.	Abra o Open Android DeX no seu computador e ligue uma vez o seu telemóvel ao computador. Depois, as novas mensagens de texto voltam a chegar.
+Connect your phone once	Ligue o seu telemóvel ao computador uma vez
+Connect your phone to your computer, with Open Android DeX open. Then your text messages show up here, with or without the computer.	Abra o Open Android DeX no seu computador e ligue o seu telemóvel ao computador. Depois, verá aqui as suas mensagens de texto, com ou sem computador.
+Waiting for Wi-Fi… New text messages come in as soon as your phone is on Wi-Fi.	À espera de Wi-Fi… As novas mensagens de texto chegam assim que o seu telemóvel se ligar a uma rede Wi-Fi.
+Waiting for Wi-Fi…	À espera de Wi-Fi…
+Your text messages show up as soon as your phone is on Wi-Fi.	As suas mensagens de texto aparecem assim que o seu telemóvel se ligar a uma rede Wi-Fi.
+Your phone asks you a question. Please answer the question on your phone.	O seu telemóvel está a fazer-lhe uma pergunta. Responda à pergunta no seu telemóvel.
+Look at your phone	Veja o ecrã do seu telemóvel
+Your phone asks you a question. Your text messages show up as soon as you have answered the question. If there is no question on your phone, choose “Try again”.	O seu telemóvel está a fazer-lhe uma pergunta. As suas mensagens de texto aparecem assim que responder à pergunta. Se não houver nenhuma pergunta no seu telemóvel, escolha «Tentar novamente».
+USB debugging is off on your phone. Switch USB debugging on again, or connect your phone to your computer with Open Android DeX open.	A depuração USB está desativada no seu telemóvel. Volte a ativar a depuração USB, ou abra o Open Android DeX no seu computador e ligue o seu telemóvel ao computador.
+USB debugging is off	A depuração USB está desativada
+Messages needs USB debugging. Switch USB debugging on again in the settings of your phone, or connect your phone to your computer with Open Android DeX open.	O Messages precisa da depuração USB. Volte a ativar a depuração USB nas definições do seu telemóvel, ou abra o Open Android DeX no seu computador e ligue o seu telemóvel ao computador.
+Text messages are turned off. Turn on text messages in Open Android DeX on your computer, on the Linux tab.	As mensagens de texto estão desativadas. Abra o Open Android DeX no seu computador e ative as mensagens de texto no separador Linux.
+Text messages are turned off	As mensagens de texto estão desativadas
+Turn on text messages in Open Android DeX on your computer, on the Linux tab.	Abra o Open Android DeX no seu computador e ative as mensagens de texto no separador Linux.
+Messages cannot reach your phone. Choose “Try again”, or connect your phone to your computer with Open Android DeX open.	O Messages não consegue ligar-se ao seu telemóvel. Escolha «Tentar novamente», ou abra o Open Android DeX no seu computador e ligue o seu telemóvel ao computador.
+Messages cannot reach your phone	O Messages não consegue ligar-se ao seu telemóvel
+Choose “Try again”, or connect your phone to your computer with Open Android DeX open.	Escolha «Tentar novamente», ou abra o Open Android DeX no seu computador e ligue o seu telemóvel ao computador.
+Connecting to your phone…	A estabelecer ligação ao seu telemóvel…
+The first time takes a little longer.	A primeira vez demora um pouco mais.
+Write a text message	Escrever mensagem de texto
+Picture	Imagem
+Video	Vídeo
+Sound	Áudio
+Contact	Contacto
+File	Ficheiro
+%d KB	%d KB
+%d.%d MB	%d,%d MB
+Draft:	Rascunho:
+Did not arrive: %s	Não chegou: %s
+Perhaps not sent: %s	Talvez não enviada: %s
+Not sent: %s	Não enviada: %s
+You: %s	Eu: %s
+%s, %s, %s, %d unread	%s, %s, %s, %d não lidas
+%s, %s, %s, %d unread|one	%s, %s, %s, %d não lida
+%s, %s, %s	%s, %s, %s
+Conversations	Conversas
+People	Pessoas
+Text messages	Mensagens de texto
+Looking…	A pesquisar…
+Nothing found	Sem resultados
+Your phone is not connected. Messages looked only through the newest text messages.	Sem ligação ao seu telemóvel. O Messages pesquisou apenas nas mensagens de texto mais recentes.
+No name, number or text message contains “%s”.	Nenhum nome, número ou mensagem de texto contém «%s».
+No unread text messages	Sem mensagens de texto não lidas
+Delete the conversation with %s?	Eliminar a conversa com %s?
+The text messages in this conversation are deleted here and on your phone. The text messages in this conversation that you sent from Linux stay on your phone. You cannot get deleted text messages back.	As mensagens de texto desta conversa serão eliminadas aqui e no seu telemóvel. As mensagens de texto desta conversa que enviou a partir do Linux ficam no seu telemóvel. Não é possível recuperar mensagens de texto eliminadas.
+The text messages in this conversation are deleted on your phone too. You cannot get deleted text messages back.	As mensagens de texto desta conversa também serão eliminadas do seu telemóvel. Não é possível recuperar mensagens de texto eliminadas.
+Mark as read	Marcar como lida
+Mark as unread	Marcar como não lida
+Delete conversation…	Eliminar conversa…
+New message	Nova mensagem
+Mark all conversations as read	Marcar todas as conversas como lidas
+Settings	Definições
+Search	Pesquisar
+Search names and text messages	Pesquisar nomes e mensagens de texto
+Menu	Menu
+All	Todas
+Unread	Não lidas
+Not one of your contacts	Não está nos seus contactos
+Type a name or a phone number.	Escreva um nome ou um número de telefone.
+Nobody found with this name or number.	Não foi encontrada nenhuma pessoa com este nome ou número.
+Your phone is not connected. Type the whole phone number to write to somebody.	Sem ligação ao seu telemóvel. Escreva o número de telefone completo para enviar uma mensagem de texto.
+Back	Voltar
+Name or phone number	Nome ou número de telefone
+To whom: a name or a phone number	Para quem: um nome ou um número de telefone
+and %d more text messages	e mais %d mensagens de texto
+and %d more text messages|one	e mais %d mensagem de texto
+Copied	Copiado
+New text message	Nova mensagem de texto
+Copy code	Copiar código
+Open	Abrir
+Reply	Responder
+Your reply	A sua resposta
+Send	Enviar
+%s: %s	%s: %s
+%d new text messages	%d novas mensagens de texto
+%d new text messages|one	%d nova mensagem de texto
+Received in %d conversations while Messages could not reach your phone.	Recebidas em %d conversas enquanto o Messages não conseguia ligar-se ao seu telemóvel.
+Received in %d conversations while Messages could not reach your phone.|one	Recebidas em %d conversa enquanto o Messages não conseguia ligar-se ao seu telemóvel.
+Received while Messages could not reach your phone.	Recebidas enquanto o Messages não conseguia ligar-se ao seu telemóvel.
+Received while Messages could not reach your phone.|one	Recebida enquanto o Messages não conseguia ligar-se ao seu telemóvel.
+Save “%s”	Guardar «%s»
+the LinuxOnDeX folder on your phone	LinuxOnDeX do seu telemóvel
+the Downloads folder in Linux	Downloads do Linux
+your home folder	pessoal
+“%s” was saved in %s. Your phone made the picture smaller.	O ficheiro «%s» foi guardado na pasta %s. O seu telemóvel reduziu o tamanho da imagem.
+“%s” was saved in %s	O ficheiro «%s» foi guardado na pasta %s
+“%s” was not saved. There is not enough space in %s.	O ficheiro «%s» não foi guardado. Não há espaço suficiente na pasta %s.
+“%s” could not be saved in %s	Não foi possível guardar «%s» na pasta %s
+Your phone could not send “%s”	O seu telemóvel não conseguiu enviar «%s»
+“%s” was not saved. Messages cannot reach your phone.	O ficheiro «%s» não foi guardado. O Messages não consegue ligar-se ao seu telemóvel.
+Saving “%s”…	A guardar «%s»…
+Save the picture	Guardar imagem
+Save the file	Guardar ficheiro
+Save	Guardar
+This picture could not be loaded from your phone.	Não foi possível carregar esta imagem a partir do seu telemóvel.
+Loading the picture…	A carregar a imagem…
+Close the picture	Fechar imagem
+Previous picture	Imagem anterior
+Next picture	Imagem seguinte
+Shift+Enter begins a new line.	Prima Shift+Enter para começar uma nova linha.
+Enter begins a new line. Ctrl+Enter sends the text message.	Prima Enter para começar uma nova linha. Prima Ctrl+Enter para enviar a mensagem de texto.
+Automatic	Automático
+Light	Claro
+Dark	Escuro
+Small	Pequeno
+Normal	Normal
+Large	Grande
+When a text message comes in	Quando chega uma mensagem de texto
+Show a notice	Mostrar uma notificação
+At the top right of the desktop, also when Messages is closed.	No canto superior direito do ambiente de trabalho, mesmo com o Messages fechado.
+Show the text message in the notice	Mostrar a mensagem de texto na notificação
+When this setting is off, a notice only shows who wrote.	Com esta opção desativada, a notificação mostra apenas quem escreveu.
+Play a sound	Reproduzir um som
+When you send a text message	Quando envia uma mensagem de texto
+Enter sends the text message	A tecla Enter envia a mensagem de texto
+Show whether a text message has arrived	Mostrar se uma mensagem de texto chegou ao destino
+“Delivered” appears under a text message that has arrived. Your mobile operator may charge for delivery reports.	«Entregue» aparece por baixo de cada mensagem de texto que chegou ao destino. O seu operador móvel pode cobrar pelos relatórios de entrega.
+Appearance	Aspeto
+Colors	Cores
+Text size	Tamanho do texto
+Your text messages stay on your phone. When you delete a text message here, your phone deletes the text message too.	As suas mensagens de texto ficam no seu telemóvel. Quando elimina aqui uma mensagem de texto, o seu telemóvel também elimina a mensagem de texto.
+New	Novas
+Loading older text messages…	A carregar mensagens de texto anteriores…
+Older text messages are on your phone	Há mensagens de texto anteriores no seu telemóvel
+%d people	%d pessoas
+%d people|one	%d pessoa
+Back to all conversations	Voltar a todas as conversas
+More options for this conversation	Mais opções para esta conversa
+Down to the newest text message	Ir para a mensagem de texto mais recente
+Choose a conversation or write a new message.	Escolha uma conversa ou escreva uma nova mensagem.
+This text message goes out with %s. Click to choose the other SIM card	Cartão SIM para esta mensagem de texto: %s. Clique para escolher o outro cartão SIM
+%d texts	%d SMS
+%d texts|one	%d SMS
+This sender has no phone number, so you cannot reply.	Este remetente não tem número de telefone, por isso não é possível responder.
+You can read this group conversation here. Use your phone to reply.	Pode ler aqui esta conversa de grupo. Para responder, use o seu telemóvel.
+There is no SIM card in your phone, so you cannot send text messages.	O seu telemóvel não tem cartão SIM, por isso não é possível enviar mensagens de texto.
+Emoji	Emojis
+Recently used	Usados recentemente
+Smileys	Smileys
+People and gestures	Pessoas e gestos
+Animals and nature	Animais e natureza
+Food and drink	Comida e bebida
+Travel and places	Viagens e locais
+Activities	Atividades
+Objects	Objetos
+Symbols	Símbolos
+Flags	Bandeiras
+language:en	language:pt
+A long text message is sent in parts. The other person sees one text message.	Uma mensagem de texto longa é enviada em várias partes. A outra pessoa vê uma só mensagem de texto.
+Monday	Segunda-feira
+Tuesday	Terça-feira
+Wednesday	Quarta-feira
+Thursday	Quinta-feira
+Friday	Sexta-feira
+Saturday	Sábado
+Sunday	Domingo
+Mon	Seg.
+Tue	Ter.
+Wed	Qua.
+Thu	Qui.
+Fri	Sex.
+Sat	Sáb.
+Sun	Dom.
+January	janeiro
+February	fevereiro
+March	março
+April	abril
+May	maio
+June	junho
+July	julho
+August	agosto
+September	setembro
+October	outubro
+November	novembro
+December	dezembro
+Jan	jan.
+Feb	fev.
+Mar	mar.
+Apr	abr.
+May (short)	maio
+Jun	jun.
+Jul	jul.
+Aug	ago.
+Sep	set.
+Oct	out.
+Nov	nov.
+Dec	dez.
+1 (first day)	1
+am	a.m.
+pm	p.m.
+{hh}:{min}	{hh}:{min}
+{h12}:{min} {ampm}	{h12}:{min} {ampm}
+Yesterday	Ontem
+{d} {mon}	{d} {mon}
+{d} {mon} {y}	{d} {mon} {y}
+Today	Hoje
+{weekday} {d} {month}	{weekday}, {d} de {month}
+{weekday} {d} {month} {y}	{weekday}, {d} de {month} de {y}

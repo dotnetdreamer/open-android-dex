@@ -35,7 +35,9 @@ import java.util.concurrent.TimeUnit;
  *
  * <ul>
  * <li>{@code linux.apps} — whether Linux can run here and is installed, and
- *     its apps: what XFCE's Applications menu lists.</li>
+ *     its apps: what XFCE's Applications menu lists. One with {@code screen} fills the
+ *     screen of a Linux without a desktop: it has no window of its own to ask for, and
+ *     the computer shows that screen.</li>
  * <li>{@code linux.icon} {@code {id, px}} — one app's icon, a PNG in base64.</li>
  * <li>{@code linux.run} {@code {id, w, h, dpi}} — open it, its windows bound
  *     for the computer: the window session starts at that size and density
@@ -158,9 +160,10 @@ public class AppsProvider extends ContentProvider {
                         CountDownLatch done = new CountDownLatch(1);
                         windows.loadApps(done::countDown);
                         done.await(LIST_WAIT_S, TimeUnit.SECONDS);
+                        boolean screen = windows.hasTheScreen();
                         for (LinuxApps.App a : windows.apps()) {
                             list.put(new JSONObject().put("id", a.id).put("name", a.name)
-                                    .put("cls", a.wmClass).put("comment", a.comment));
+                                    .put("cls", a.wmClass).put("comment", a.comment).put("screen", screen));
                         }
                     }
                     out.put("list", list);

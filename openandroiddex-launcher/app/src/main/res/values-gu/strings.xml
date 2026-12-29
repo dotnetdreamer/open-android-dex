@@ -486,6 +486,7 @@
     <string name="ln_step_skipping">%1$s છોડી રહ્યા છીએ…</string>
     <string name="ln_step_restarting">પગલું ફરી શરૂ થઈ રહ્યું છે…</string>
     <string name="ln_starting">લિનક્સ ડેસ્કટોપ શરૂ થઈ રહ્યું છે…</string>
+    <string name="ln_starting_small">Linux શરૂ થઈ રહ્યું છે…</string>
     <string name="ln_stage_display">ડિસ્પ્લે સર્વર શરૂ થઈ રહ્યું છે…</string>
     <string name="ln_stage_services">ડેસ્કટોપ સેવાઓ શરૂ થઈ રહી છે…</string>
     <string name="ln_stage_connecting">ડેસ્કટોપ સાથે કનેક્ટ થઈ રહ્યું છે…</string>
@@ -1294,6 +1295,7 @@
     <string name="ln_reinstall_body_bare">આનાથી લિનક્સ દરેક પ્રોગ્રામ અને દરેક ફાઇલ સાથે સંપૂર્ણપણે કાઢી નાખવામાં આવશે, અને નવું લિનક્સ ઇન્સ્ટોલ થશે. લિનક્સ બહારનું કંઈ પ્રભાવિત થતું નથી.</string>
     <string name="ln_step_skip_desktop_name">ડેસ્કટોપ</string>
     <string name="ln_step_skip_desktop">લિનક્સ ડેસ્કટોપ વગર રહેશે. તમે પછીથી LinuxOnDroid માં ડેસ્કટોપ ઉમેરી શકો છો.</string>
+    <string name="ln_step_skip_desktop_tile">લિનક્સ ડેસ્કટોપ વગર રહેશે. પછીથી ડેસ્કટોપ ઉમેરવા માટે લિનક્સ પર રાઇટ-ક્લિક કરો અને %1$s પસંદ કરો</string>
     <string name="hm_ready_sub_bare">ડેસ્કટોપ વગર %1$s</string>
     <string name="hm_get_server">અથવા ડેસ્કટોપ વગર</string>
     <string name="hm_get_server_sub">સૌથી હળવું લિનક્સ, સતત ચાલતા વેબ સર્વર માટે</string>

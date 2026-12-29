@@ -486,6 +486,7 @@
     <string name="ln_step_skipping">%1$s छोड़ा जा रहा है…</string>
     <string name="ln_step_restarting">चरण फिर से शुरू हो रहा है…</string>
     <string name="ln_starting">लिनक्स डेस्कटॉप शुरू हो रहा है…</string>
+    <string name="ln_starting_small">Linux शुरू हो रहा है…</string>
     <string name="ln_stage_display">डिस्प्ले सर्वर शुरू हो रहा है…</string>
     <string name="ln_stage_services">डेस्कटॉप सेवाएँ शुरू हो रही हैं…</string>
     <string name="ln_stage_connecting">डेस्कटॉप से कनेक्ट हो रहा है…</string>
@@ -1294,6 +1295,7 @@
     <string name="ln_reinstall_body_bare">इससे लिनक्स अपने हर प्रोग्राम और हर फ़ाइल के साथ पूरी तरह मिट जाएगा, और नया लिनक्स इंस्टॉल होगा। लिनक्स के बाहर कुछ भी प्रभावित नहीं होता।</string>
     <string name="ln_step_skip_desktop_name">डेस्कटॉप</string>
     <string name="ln_step_skip_desktop">लिनक्स डेस्कटॉप के बिना रहेगा। आप बाद में LinuxOnDroid में डेस्कटॉप जोड़ सकते हैं।</string>
+    <string name="ln_step_skip_desktop_tile">लिनक्स डेस्कटॉप के बिना रहेगा. बाद में डेस्कटॉप जोड़ने के लिए लिनक्स पर राइट-क्लिक करें और %1$s चुनें</string>
     <string name="hm_ready_sub_bare">डेस्कटॉप के बिना %1$s</string>
     <string name="hm_get_server">या डेस्कटॉप के बिना</string>
     <string name="hm_get_server_sub">सबसे हल्का लिनक्स, लगातार चलने वाले वेब सर्वर के लिए</string>

@@ -136,6 +136,7 @@ public class RemoteProvider extends ContentProvider {
         JSONArray peers = new JSONArray();
         for (LinuxRemote.Peer p : LinuxRemote.peers(ctx)) peers.put(p.id);
         out.put("peers", peers);
+        PhoneLinkHook.describe(ctx, out);
     }
 
     private static void pair(Context ctx, JSONObject in, JSONObject out) throws Exception {

@@ -486,6 +486,7 @@
     <string name="ln_step_skipping">正在跳过 %1$s…</string>
     <string name="ln_step_restarting">正在重新开始此步骤…</string>
     <string name="ln_starting">正在启动 Linux 桌面…</string>
+    <string name="ln_starting_small">正在启动 Linux…</string>
     <string name="ln_stage_display">正在启动显示服务器…</string>
     <string name="ln_stage_services">正在启动桌面服务…</string>
     <string name="ln_stage_connecting">正在连接到桌面…</string>
@@ -1293,6 +1294,7 @@
     <string name="ln_reinstall_body_bare">这会彻底删除 Linux，包括其中的每个程序和每个文件，并安装一个全新的 Linux。Linux 之外的内容不受影响。</string>
     <string name="ln_step_skip_desktop_name">桌面</string>
     <string name="ln_step_skip_desktop">Linux 将继续不带桌面。以后可以在 LinuxOnDroid 中添加桌面。</string>
+    <string name="ln_step_skip_desktop_tile">Linux 将继续不带桌面。以后要添加桌面，请右键点击 Linux 并选择%1$s</string>
     <string name="hm_ready_sub_bare">不带桌面的 %1$s</string>
     <string name="hm_get_server">也可以不带桌面</string>
     <string name="hm_get_server_sub">最轻量的 Linux，适合一直运行的 Web 服务器</string>

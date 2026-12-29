@@ -17,6 +17,7 @@
 //!   which computer is at the other end, so [`remote_pair_usb`] exchanges keys
 //!   with the launcher's RemoteProvider in one `content call` — no code at all.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -142,6 +143,8 @@ pub async fn remote_pair_code(code: String) -> Result<PhoneView, String> {
         .await
         .map_err(|e| e.to_string())?;
     let phone = c.add_phone(&paired, "code", &proxy_command()).map_err(|e| e.to_string())?;
+    // It answered through remote access.
+    has_remote(&phone.id, true);
     log::info!("remote: paired with {} as `{}`", phone.name, phone.alias);
     Ok(PhoneView::from(&phone))
 }
@@ -169,7 +172,11 @@ pub async fn remote_forget(app: AppHandle, id: String, serial: Option<String>) -
 pub async fn remote_probe(id: String) -> Result<ProbeView, String> {
     let phone: EndpointId = id.parse().map_err(|_| "not a phone id".to_string())?;
     let client = client().await?;
-    Ok(match client.probe(phone).await {
+    let probed = client.probe(phone).await;
+    if probed.is_ok() {
+        has_remote(&id, true);
+    }
+    Ok(match probed {
         Ok(p) => ProbeView {
             reachable: true,
             direct: p.direct,
@@ -221,6 +228,9 @@ fn content_call(app: &AppHandle, serial: &str, method: &str, arg: &serde_json::V
 
 fn usb_status_blocking(app: &AppHandle, serial: &str) -> Result<UsbStatus, String> {
     let answer = content_call(app, serial, "status", &serde_json::json!({}))?;
+    if answer.ok {
+        has_remote(&answer.id, answer.enabled);
+    }
     let me = computer()?.endpoint_key().map_err(|e| e.to_string())?.public().to_string();
     let ours = computer()?.phones().iter().any(|p| p.id == answer.id);
     Ok(UsbStatus {
@@ -259,6 +269,7 @@ pub async fn remote_pair_usb(app: AppHandle, serial: String, enable: bool) -> Re
         let answer = content_call(&app, &serial, "pair", &request)?;
         let paired = answer.paired()?;
         let phone = c.add_phone(&paired, "usb", &proxy_command()).map_err(|e| e.to_string())?;
+        met(&serial, &phone.id, &phone.name, answer.enabled);
         log::info!("remote: paired over USB with {} as `{}`", phone.name, phone.alias);
         let mut view = PhoneView::from(&phone);
         view.note = answer.caveat().map(str::to_string);
@@ -279,6 +290,95 @@ pub fn phone_remote_status(app: &AppHandle, serial: &str) -> Option<PhoneAnswer>
     content_call(app, serial, "status", &serde_json::json!({}))
         .ok()
         .filter(|a| a.ok)
+}
+
+// ── a desktop over adb, without pairing ────────────────────────────────────
+
+/// What a phone on adb said about itself when its desktop was opened from here.
+#[derive(Debug, Clone)]
+struct Met {
+    name: String,
+    /// Its remote access is on.
+    enabled: bool,
+}
+
+/// Such phones, by their ids. They need not be in this computer's list.
+fn met_on_adb() -> &'static std::sync::Mutex<HashMap<String, Met>> {
+    static MET: OnceLock<std::sync::Mutex<HashMap<String, Met>>> = OnceLock::new();
+    MET.get_or_init(Default::default)
+}
+
+fn met(serial: &str, id: &str, name: &str, enabled: bool) {
+    met_on_adb().lock().unwrap().insert(id.into(), Met { name: name_from(name), enabled });
+    crate::remote_usb::phone_is(serial, id);
+}
+
+/// Heard since, one way or another: remote access is on there, or off. A phone
+/// that is not known by adb needs no word of it, for it counts as on.
+fn has_remote(id: &str, on: bool) {
+    if let Some(m) = met_on_adb().lock().unwrap().get_mut(id) {
+        m.enabled = on;
+    }
+}
+
+/// The id of the phone on adb, for a window with its desktop. Nothing is
+/// paired, and nothing kept: adb has shown already which phone it is, and the
+/// window's picture comes over adb as well. A phone whose remote access nobody
+/// asked for is not written into this computer's list, nor into its ssh files.
+///
+/// Asked anew each time. A phone our app was taken off, and put on again, has
+/// another id than before.
+pub async fn phone_on_adb(app: AppHandle, serial: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let answer = content_call(&app, &serial, "status", &serde_json::json!({}))?;
+        let id = id_from(&answer)?;
+        met(&serial, &id, &answer.name, answer.enabled);
+        Ok(id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// A phone's id out of its answer: it names a window and stands in a page's address.
+fn id_from(answer: &PhoneAnswer) -> Result<String, String> {
+    if !answer.ok || !answer.available {
+        return Err("the phone has no Linux desktop".into());
+    }
+    let id: EndpointId = answer.id.parse().map_err(|_| "the phone sent no id".to_string())?;
+    Ok(id.to_string())
+}
+
+/// A phone's name as it said it, for a window's title.
+fn name_from(said: &str) -> String {
+    let name: String = said.chars().filter(|c| !c.is_control()).take(60).collect();
+    match name.trim() {
+        "" => "Phone".into(),
+        name => name.into(),
+    }
+}
+
+/// What a phone's desktop window calls it: by the list, or by its own word on adb.
+pub(crate) fn desktop_name(id: &str) -> Result<String, String> {
+    find(id).map(|p| p.name).or_else(|e| met_on_adb().lock().unwrap().get(id).map(|m| m.name.clone()).ok_or(e))
+}
+
+/// A phone, for its desktop window.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopPhone {
+    pub name: String,
+    /// There is a way to it besides adb: it is paired, and its remote access
+    /// was not off when it was last asked here.
+    pub remote: bool,
+    /// Its Linux has no desktop: the program that is all the window shows.
+    pub shows: Option<&'static str>,
+}
+
+#[tauri::command]
+pub fn remote_desktop_phone(id: String) -> Result<DesktopPhone, String> {
+    let off = met_on_adb().lock().unwrap().get(&id).is_some_and(|m| !m.enabled);
+    let shows = crate::remote_desktop::shows(&crate::remote_desktop::label_for(&id));
+    Ok(DesktopPhone { name: desktop_name(&id)?, remote: !off && find(&id).is_ok(), shows })
 }
 
 // ── opening things ─────────────────────────────────────────────────────────
@@ -401,4 +501,40 @@ pub fn run_cli() -> Option<i32> {
             255
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn says(id: &str, ok: bool) -> PhoneAnswer {
+        serde_json::from_value(serde_json::json!({ "ok": ok, "available": true, "id": id, "name": "Galaxy S24" })).unwrap()
+    }
+
+    #[test]
+    fn a_phone_on_adb_is_known_by_the_id_it_says_now() {
+        let id = |seed: u8| dexremote::iroh::SecretKey::from_bytes(&[seed; 32]).public().to_string();
+        assert_eq!(id_from(&says(&id(1), true)), Ok(id(1)));
+        for no_id in ["", "../../x", "R5CT30ABCDE", "desktop=1&x"] {
+            assert!(id_from(&says(no_id, true)).is_err(), "{no_id:?}");
+        }
+        assert!(id_from(&says(&id(1), false)).is_err());
+        // Its window opens without a pairing, and knows that adb is its only way.
+        met("a serial", &id(1), "Galaxy S24", false);
+        let phone = remote_desktop_phone(id(1)).unwrap();
+        assert_eq!((phone.name.as_str(), phone.remote, phone.shows), ("Galaxy S24", false, None));
+        // A Linux without a desktop shows Messages alone, and may get a desktop later.
+        for program in [Some("Messages"), None] {
+            crate::remote_desktop::note_shows(&id(1), program);
+            assert_eq!(remote_desktop_phone(id(1)).unwrap().shows, program);
+        }
+        assert!(remote_desktop_phone(id(9)).is_err(), "no window for one that was never here");
+    }
+
+    #[test]
+    fn a_phones_name_fits_a_title() {
+        assert_eq!(name_from(" Pixel\n8\u{7} "), "Pixel8");
+        assert_eq!(name_from("\u{1b}\n"), "Phone");
+        assert_eq!(name_from(&"x".repeat(500)).len(), 60);
+    }
 }

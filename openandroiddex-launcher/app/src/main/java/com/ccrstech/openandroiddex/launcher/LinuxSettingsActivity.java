@@ -340,13 +340,13 @@ public class LinuxSettingsActivity extends Activity {
         content.addView(boot, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        if (!Linux.builtWithoutDesktop(this)) graphics();
+        if (!Linux.builtWithoutDesktop(this) && !Linux.builtSmall(this)) graphics();
 
         DexFonts.applyTo(this, content);
         DexCursors.decorate(content);
     }
 
-    /** Nothing in a Linux without a desktop draws, so there it is left out. */
+    /** Nothing in a Linux without a desktop draws, and nothing in a small one draws with the GPU: there it is left out. */
     private void graphics() {
         // The graphics chip for Linux apps, and every state says so: Remote
         // desktop uses the chip whatever this says. On a phone where Linux

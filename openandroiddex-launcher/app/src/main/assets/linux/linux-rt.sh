@@ -154,6 +154,16 @@ PCI_BIND=
 mkdir -p "$ROOT/pci/devices" 2>/dev/null
 [ -d "$ROOT/pci/devices" ] && PCI_BIND="-b $ROOT/pci:/sys/bus/pci"
 
+# The phone's own fonts, in the one folder made for them. A program that the
+# launcher itself brings into Linux shows every script and emoji the phone can
+# with them, and no font package has to be fetched into the guest for it. The
+# folder is that program's: where it is not installed there is none, and nothing
+# is bound; and no other program looks there, so nothing else in Linux changes
+# its looks. Guarded like the rest: a missing -b source stops proot.
+FONTS_BIND=
+[ -d "$ROOT/rootfs/usr/local/lib/oadx-phone/fonts" ] && [ -r /system/fonts ] \
+  && FONTS_BIND="-b /system/fonts:/usr/local/lib/oadx-phone/fonts"
+
 # The dock's keeper, written into the guest at every start for the reason the
 # app copies this script in at every start: a guest built by an older setup
 # gets it with no setup pass. Started beside XFCE further down.
@@ -166,8 +176,10 @@ mkdir -p "$ROOT/pci/devices" 2>/dev/null
 # desktop display dragged, a computer through remote access), and the same
 # percent of a new height leaves a gap under the top bar, or runs the dock up
 # into it and over the Applications button.
-mkdir -p "$ROOT/rootfs/usr/local/share/openandroiddex" 2>/dev/null
-cat > "$ROOT/rootfs/usr/local/share/openandroiddex/dockfit.py" 2>/dev/null <<'PYEOF'
+#
+# A small Linux ($ROOT/.small, see SMALL further down) has no dock.
+[ -f "$ROOT/.small" ] || mkdir -p "$ROOT/rootfs/usr/local/share/openandroiddex" 2>/dev/null
+[ -f "$ROOT/.small" ] || cat > "$ROOT/rootfs/usr/local/share/openandroiddex/dockfit.py" 2>/dev/null <<'PYEOF'
 """Keep the dock meeting the top bar whenever the screen changes size.
 
 Waits on the X server and puts the dock's length right after every resize.
@@ -462,7 +474,7 @@ fi
 # could not make the pipe still has its sound card and its tap, which dex.pa
 # keeps fatal.
 mkdir -p "$ROOT/tmp" 2>/dev/null
-cat > "$ROOT/tmp/.oadx-desk.pa" 2>/dev/null <<'PAEOF'
+[ -f "$ROOT/.small" ] || cat > "$ROOT/tmp/.oadx-desk.pa" 2>/dev/null <<'PAEOF'
 # Written by LinuxOnDroid's linux-rt.sh at every start of the desktop.
 .include /etc/pulse/dex.pa
 .nofail
@@ -775,6 +787,64 @@ RC=$?
 kill -9 $WS $DBUS $XVNC $PULSE $FIT 2>/dev/null
 exit $RC'
 
+# The session of a small Linux ($ROOT/.small, written by linux-setup.sh): a
+# screen with one program on it, which the launcher brings along, and no
+# desktop. The X server, the bus, the proxy and their ports are the ones from
+# above, so a viewer sees no difference. The proxy starts the way it does on Void
+# there, for no other Linux is ever small. oadx-stage (phone/stage) is in the
+# place of XFCE, a window manager of our own: it waits for the X server, colours
+# the screen, starts the program it is there for and keeps its windows in order.
+# There is no sound server, for the program makes no sound, and no GPU, for
+# GTK 3 draws without one. The rule of the string above holds here too: no
+# apostrophes.
+#
+# The launcher puts oadx-stage here before a start. Without it there would be an
+# empty screen for good, so then there is no session at all.
+SMALL='STAGE=/usr/local/lib/oadx-phone/oadx-stage
+if [ ! -x $STAGE ]; then
+  echo "rt: no session, for $STAGE is not there"
+  exit 127
+fi
+rm -f /tmp/.X1-lock /tmp/.X11-unix/X1 /tmp/.oadx-bus
+mkdir -p /tmp/runtime-root && chmod 700 /tmp/runtime-root
+# Or websockify says at every start that it would like to have NumPy.
+export PYTHONWARNINGS=ignore
+Xvnc :1 -geometry GEOMETRY -depth 24 -rfbport 5901 -localhost \
+  -rfbauth /root/.vnc/passwd -SecurityTypes VncAuth &
+XVNC=$!
+dbus-daemon --session --address=unix:abstract=dex-session-bus --nofork \
+  --print-address=5 5>/tmp/.oadx-bus &
+DBUS=$!
+/usr/bin/python3 -c "
+import sys, socketserver
+sys.path[0] = \"/usr/local/lib/websockify\"
+from websockify import websocketproxy
+websocketproxy.LibProxyServer.unix_listen = None
+socketserver.StreamRequestHandler.disable_nagle_algorithm = True
+websocketproxy.websockify_init()" --libserver \
+  --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5901 &
+WS=$!
+# Not before the bus answers: a program looks for it once, at its start.
+n=0
+until [ -s /tmp/.oadx-bus ]; do
+  n=$((n + 1))
+  [ $n -gt 50 ] && break
+  kill -0 $DBUS 2>/dev/null || break
+  sleep 0.1
+done
+env DISPLAY=:1 DBUS_SESSION_BUS_ADDRESS=unix:abstract=dex-session-bus \
+  XDG_RUNTIME_DIR=/tmp/runtime-root XDG_SESSION_TYPE=x11 \
+  OADX_STAGE=1 NO_AT_BRIDGE=1 \
+  $STAGE >/root/.vnc/session.log 2>&1 &
+SCREEN=$!
+# The life of the session. It ends with 0 when oadx-stage was asked to end, and
+# with another number when the X server is gone.
+wait $SCREEN
+RC=$?
+kill -9 $WS $DBUS $XVNC 2>/dev/null
+exit $RC'
+[ ! -f "$ROOT/.small" ] || SESSION=$SMALL
+
 # $GEO is host-side; substitute it rather than letting the guest shell see it.
 SESSION=$(echo "$SESSION" | sed "s/GEOMETRY/$GEO/")
 
@@ -800,7 +870,7 @@ SESSION=$(echo "$SESSION" | sed "s/GEOMETRY/$GEO/")
 # $SESSION, so the only environment both of them share is this one.
 "$PROOT" ${LINUX_KERNEL:+-k "$LINUX_KERNEL"} -0 --link2symlink --kill-on-exit -r "$ROOT/rootfs" \
   -b /dev -b /proc -b /sys -b "$ROOT/tmp:/tmp" -b "$ROOT/shm:/dev/shm" \
-  $STORAGE_BIND $SHARED_BIND $PCI_BIND \
+  $STORAGE_BIND $SHARED_BIND $PCI_BIND $FONTS_BIND \
   -w /root /usr/bin/env -i HOME=/root TERM=xterm-256color DEBIAN_FRONTEND=noninteractive \
   PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
   XDG_CONFIG_DIRS=/usr/local/etc/xdg:/etc/xdg \

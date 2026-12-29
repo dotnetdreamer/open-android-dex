@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pl_notice_channel">Linux 中的短信</string>
+    <string name="pl_notice_title">Linux 收不到新短信</string>
+    <string name="pl_notice_pc">请把手机连接到电脑一次，并在电脑上打开 Open Android DeX。之后新短信会重新出现。</string>
+    <string name="pl_notice_wifi">手机连上 Wi-Fi 后，新短信就会出现。</string>
+    <string name="pl_notice_ask">Android 要先询问这个 Wi-Fi。点按此处，然后选择“允许”。</string>
+    <string name="pl_notice_usb">手机的 USB 调试已关闭。点按此处打开设置，然后开启“USB 调试”。</string>
+    <string name="pl_notice_linux">手机上的 Linux 已关闭。点按此处打开 Linux。</string>
+    <string name="pl_notice_messages">Linux 中的 Messages 已关闭。点按此处打开 Linux。</string>
+</resources>

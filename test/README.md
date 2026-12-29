@@ -622,6 +622,33 @@ docker run --rm --cap-add NET_ADMIN --device /dev/net/tun -v "$PWD":/src:ro \
 The whole switch end to end needs a phone on a USB cable; `doc/phone-internet.md`
 says what of it has run for real, and what has not.
 
+The phone's text messages in its own Linux (`doc/phone-texts.md`) are checked in
+six places, and only the last of them needs a phone (the two before it need Docker):
+
+```sh
+node test/phonelink-bridge-test.mjs                    # the files the launcher puts into Linux, and that LinuxOnDroid has none of them
+cd openandroiddex-launcher && ./gradlew :app:testDebugUnitTest :linuxapp:testDebugUnitTest
+cd open-android-dex-tauri/src-tauri && cargo test --lib phonelink
+openandroiddex-linux/phone/test/run.sh                 # the program in Linux behind its windows, against a pretend phone
+openandroiddex-linux/phone/test/ui-drive.sh            # its windows, used with a real mouse and keyboard on a screen nobody sees
+node test/phonelink-helper-test.mjs <serial>           # the phone's half, on a real phone
+```
+
+The last one installs nothing: the shell's classes are built into a dex of their
+own and run with `app_process`. It reads the phone's conversations over the wire a
+Linux program uses, then gives the phone texts of its own as the network would
+(`SmsManager.injectSmsPdu`: nothing is sent and nothing costs anything) and
+follows each: told once, also after a break in the connection, read, unread,
+found, deleted, and what came after the window was drawn stays. What must be
+refused before it reaches the network is asked for too. Then a new helper finds
+two texts that the one before it left on their way, both made up, and has to say
+what became of each. It prints how many and how long, never a word or a name.
+Its texts come from numbers nobody has, and they are gone when it ends, with the
+app-op it needed; the phone's own texting app rings for them. `--speed 10000`
+measures with ten thousand invented texts in memory; `--send-to <your own
+number>` really sends two texts, to nobody but you.
+
 Everything else needs a device. `doc/web-viewer.md`, `doc/remote-access.md`,
 `doc/usb-desktop.md`, `doc/apps-on-pc.md`, `doc/phone-notifications.md`,
-`doc/game-mode.md` and `doc/phone-internet.md` list what is still unverified there.
+`doc/game-mode.md`, `doc/phone-internet.md` and `doc/phone-texts.md` list what is
+still unverified there.

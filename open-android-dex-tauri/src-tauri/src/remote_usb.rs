@@ -1,5 +1,6 @@
-//! A paired phone's Linux desktop over adb — the cable, or wireless debugging
-//! — as video from the phone's own encoder.
+//! A phone's Linux desktop over adb — the cable, or wireless debugging — as
+//! video from the phone's own encoder. The phone need not be paired: Messages
+//! is opened this way with nothing set up (remote.rs, `phone_on_adb`).
 //!
 //! The desktop window's second way to its phone; remote_desktop.rs is the
 //! first, through the tunnel, wherever the two are. With the phone on adb the
@@ -166,6 +167,12 @@ fn seen() -> &'static Mutex<HashMap<String, String>> {
     SEEN.get_or_init(Default::default)
 }
 
+/// `serial` is `id` now. Known from elsewhere (remote.rs), and not to be left at
+/// an id it had before: a phone gets another one when our app is put on it afresh.
+pub(crate) fn phone_is(serial: &str, id: &str) {
+    seen().lock().unwrap().insert(serial.to_string(), id.to_string());
+}
+
 /// `content call … --method stream`: wake the launcher's Linux service, where
 /// the socket lives. Blocking — the content tool boots a VM per call.
 fn wake_blocking(app: &AppHandle, serial: &str) -> Result<dexremote::usb::PhoneAnswer, String> {
@@ -328,7 +335,7 @@ async fn serve(
 /// last ends — which the tunnel's watch refines, if the window goes there.
 fn retitle(titles: &Titles, route: Option<&str>) {
     if let Some(window) = titles.app.get_webview_window(&titles.label) {
-        let _ = window.set_title(&crate::remote_desktop::title_for(&titles.name, route));
+        let _ = window.set_title(&crate::remote_desktop::title_for_window(&titles.label, &titles.name, route));
     }
 }
 
@@ -493,24 +500,42 @@ pub struct UsbDesktop {
     pub wireless: bool,
 }
 
+/// What a desktop window hears about its phone on adb.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OnAdb {
+    /// The way to its video, with a launcher there that streams.
+    pub link: Option<UsbDesktop>,
+    /// The phone is attached, also when nothing in it answers: its Linux was
+    /// just closed, or nobody has unlocked it since it started.
+    pub here: bool,
+}
+
+/// The phone `id` is attached, as far as this run of the app has met it there.
+async fn is_attached(id: &str) -> bool {
+    let devices = attached().await.unwrap_or_default();
+    let seen = seen().lock().unwrap();
+    devices.iter().any(|d| seen.get(&d.serial).is_some_and(|s| s == id))
+}
+
 /// From a desktop window: is its phone on adb, with a launcher that streams?
-/// `Some` with the WebSocket to open if so; `None` sends the window through
-/// the tunnel instead. `wake` lets a sleeping launcher be woken first, which
-/// costs a second; the window's watch for the cable coming back does not.
+/// `link` with the WebSocket to open if so; without one the window goes
+/// through the tunnel instead. `wake` lets a sleeping launcher be woken first,
+/// which costs a second; the window's watch for the cable coming back does not.
 #[tauri::command]
 pub async fn remote_desktop_usb(
     app: AppHandle,
     window: WebviewWindow,
     id: String,
     wake: bool,
-) -> Result<Option<UsbDesktop>, String> {
+) -> Result<OnAdb, String> {
     // A window reaches its own phone and no other.
     if window.label() != crate::remote_desktop::label_for(&id) {
         return Err("this window belongs to another phone".into());
     }
-    let paired = crate::remote::find(&id)?;
+    let name = crate::remote::desktop_name(&id)?;
     let Some(device) = find(&app, &id, wake).await else {
-        return Ok(None);
+        return Ok(OnAdb { link: None, here: is_attached(&id).await });
     };
     // Android's child-process limit is what killed this desktop under a busy
     // browser (adb.rs, ensure_child_process_limit_off). The device poll has
@@ -537,14 +562,15 @@ pub async fn remote_desktop_usb(
     } else {
         None
     };
-    let titles = Titles { app: app.clone(), label: window.label().to_string(), name: paired.name };
+    let titles = Titles { app: app.clone(), label: window.label().to_string(), name };
     let (port, token) = link(window.label(), &device, dev, titles).await?;
     log::info!(
         "remote: the desktop goes over adb ({}, {})",
         device.serial,
         if device.wireless { "wireless debugging" } else { "the cable" }
     );
-    Ok(Some(UsbDesktop { url: format!("ws://127.0.0.1:{port}/stream/{token}"), wireless: device.wireless }))
+    let link = UsbDesktop { url: format!("ws://127.0.0.1:{port}/stream/{token}"), wireless: device.wireless };
+    Ok(OnAdb { link: Some(link), here: true })
 }
 
 #[cfg(test)]
@@ -569,6 +595,15 @@ mod tests {
                 Device { serial: "adb-RFCY10FRKBK-JGcERD (2)._adb-tls-connect._tcp".into(), wireless: true },
             ]
         );
+    }
+
+    /// Our app was put on it afresh, and it has another id: it is looked at
+    /// again for the window of the new one, and no more for the old.
+    #[test]
+    fn a_phone_that_got_another_id_is_not_left_at_the_old() {
+        phone_is("a phone put on afresh", "old");
+        phone_is("a phone put on afresh", "new");
+        assert_eq!(seen().lock().unwrap().get("a phone put on afresh").map(String::as_str), Some("new"));
     }
 
     #[test]

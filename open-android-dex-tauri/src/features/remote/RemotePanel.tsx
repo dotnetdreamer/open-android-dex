@@ -7,6 +7,7 @@ import type { DeviceInfo, RemotePhone, RemoteProbe, RemoteUsbStatus } from "../.
 import { Icon } from "../../ui/Icon";
 import { Menu, MenuItem } from "../../ui/kit";
 import { Stage } from "../../ui/Stage";
+import { PhoneTextsCard } from "../phonelink/PhoneTextsCard";
 import { PmosLinuxCard } from "../pmos/PmosLinuxCard";
 
 /**
@@ -63,10 +64,29 @@ function describe(probe: ProbeState | undefined): { pill: string; tone: "ok" | "
   }
 }
 
-export function RemotePanel({ devices }: { devices: DeviceInfo[] }) {
+export function RemotePanel({
+  devices,
+  device,
+  texts,
+  onChoose,
+  onConnect,
+  onLog,
+}: {
+  devices: DeviceInfo[];
+  /** The phone in use, as the title bar has it; none while that is a postmarketOS phone. */
+  device?: DeviceInfo;
+  /** Whether text messages are to be had here: a postmarketOS phone has none for this. */
+  texts: boolean;
+  onChoose: (d: DeviceInfo) => void;
+  /** To the page that shows how a phone is connected. */
+  onConnect: () => void;
+  onLog: () => void;
+}) {
   const [phones, setPhones] = useState<RemotePhone[] | null>(null);
   const [probes, setProbes] = useState<Record<string, ProbeState>>({});
   const [code, setCode] = useState("");
+  /** Asked again after a pairing: what the phone on adb says about remote access. */
+  const [usbTurn, setUsbTurn] = useState(0);
   /** Which pairing is in flight, so its own button says so. */
   const [busy, setBusy] = useState<{ kind: "code" | "usb"; text: string } | null>(null);
   const [error, setError] = useState("");
@@ -109,8 +129,8 @@ export function RemotePanel({ devices }: { devices: DeviceInfo[] }) {
     };
   }, [ids]);
 
-  // ── a phone on the cable (or on wireless adb — just as proven) ──
-  const adbPhone = devices.find((d) => d.state === "device");
+  // ── a phone on the cable (or on wireless adb — just as proven): with two, the one in use ──
+  const adbPhone = device ?? devices.find((d) => d.state === "device");
   const adbSerial = adbPhone?.serial;
   useEffect(() => {
     if (!adbSerial) {
@@ -118,19 +138,29 @@ export function RemotePanel({ devices }: { devices: DeviceInfo[] }) {
       return;
     }
     let live = true;
-    invoke<RemoteUsbStatus>("remote_usb_status", { serial: adbSerial })
-      .then((status) => live && setUsb({ serial: adbSerial, status }))
-      .catch(() => live && setUsb(null));
+    let timer = 0;
+    const ask = () =>
+      invoke<RemoteUsbStatus>("remote_usb_status", { serial: adbSerial })
+        .then((status) => {
+          if (!live) return;
+          setUsb({ serial: adbSerial, status });
+          // Off, and in the list: it may be switched on again on the phone itself.
+          if (status.pairedHere && !status.enabled) timer = window.setTimeout(ask, PROBE_MS);
+        })
+        .catch(() => live && setUsb(null));
+    void ask();
     return () => {
       live = false;
+      window.clearTimeout(timer);
     };
-  }, [adbSerial, phones?.length]);
+  }, [adbSerial, phones?.length, usbTurn]);
 
   const succeed = useCallback(
     (phone: RemotePhone) => {
       setBusy(null);
       setError("");
       setCode("");
+      setUsbTurn((n) => n + 1);
       setNotice(
         // The Mac App Store edition: the phone's `Host` block is in the app's own
         // folder, which no terminal reads (src-tauri/src/store.rs).
@@ -203,7 +233,8 @@ export function RemotePanel({ devices }: { devices: DeviceInfo[] }) {
   if (phones === null) return null;
 
   const codeReady = code.replace("-", "").length === 8;
-  const usbOffer = usb && usb.status.ok && usb.status.available && !usb.status.pairedHere ? usb : null;
+  // Also for one that is in the list with its remote access off: nothing else here switches that on again.
+  const usbOffer = usb && usb.status.ok && usb.status.available && !(usb.status.pairedHere && usb.status.enabled) ? usb : null;
   const list = phones;
   const empty = list.length === 0;
 
@@ -217,10 +248,14 @@ export function RemotePanel({ devices }: { devices: DeviceInfo[] }) {
         )}
         <h1 className="display">Linux on your phone</h1>
         <p className={`lede mt-2 ${empty ? "max-w-[460px]" : ""}`}>
-          Open the Ubuntu desktop{SANDBOXED ? "" : " or a terminal"} on your phone from {THIS_COMPUTER} — on the same
+          Open the Linux desktop{SANDBOXED ? "" : " or a terminal"} on your phone from {THIS_COMPUTER} — on the same
           Wi‑Fi, another network, or mobile data.
         </p>
       </header>
+
+      {texts && (
+        <PhoneTextsCard device={device} devices={devices} onChoose={onChoose} onConnect={onConnect} onLog={onLog} onPaired={refresh} />
+      )}
 
       <PmosLinuxCard />
 
@@ -228,7 +263,9 @@ export function RemotePanel({ devices }: { devices: DeviceInfo[] }) {
         <section className="stagger flex flex-col gap-2.5">
           {list.map((p) => {
             const probe = probes[p.id];
-            const s = describe(probe);
+            // Remote access is off on it: over adb there is still its desktop, and nothing else.
+            const off = !!usb && usb.status.id === p.id && !usb.status.enabled;
+            const s = off ? { pill: "Off", tone: "" as const, line: "Remote access is off on your phone" } : describe(probe);
             const tooOld = !!probe && probe !== "probing" && probe.reachable && !probe.desktopOk;
             return (
               <article key={p.id} className="card px-4 pb-3.5 pt-3.5">
@@ -240,7 +277,7 @@ export function RemotePanel({ devices }: { devices: DeviceInfo[] }) {
                     <div className="flex items-center gap-2">
                       <p className="heading truncate text-[14px]">{p.name}</p>
                       <span className={`pill ${s.tone ? `pill-${s.tone}` : ""}`}>
-                        {s.busy ? (
+                        {"busy" in s && s.busy ? (
                           <span className="spinner !h-2.5 !w-2.5 !border-[1.5px]" aria-hidden="true" />
                         ) : (
                           <span className={`dot ${s.tone === "ok" ? "dot-ok" : s.tone === "warn" ? "dot-warn" : s.tone === "accent" ? "dot-accent" : ""} !h-1.5 !w-1.5 !shadow-none`} aria-hidden="true" />
@@ -267,7 +304,7 @@ export function RemotePanel({ devices }: { devices: DeviceInfo[] }) {
                   >
                     {(close) => (
                       <>
-                        {!SANDBOXED && (
+                        {!SANDBOXED && !off && (
                           <MenuItem
                             icon="copy"
                             onSelect={() => {
@@ -318,18 +355,20 @@ export function RemotePanel({ devices }: { devices: DeviceInfo[] }) {
                       <Icon name="monitor" size={14} />
                       Open desktop
                     </button>
-                    <button
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => invoke("remote_open_phone", { id: p.id }).catch(fail)}
-                      title="See and use the phone's own screen in a window: Remote desktop, which is turned on in the phone's Settings"
-                    >
-                      <Icon name="phone" size={14} />
-                      Phone screen
-                    </button>
+                    {!off && (
+                      <button
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => invoke("remote_open_phone", { id: p.id }).catch(fail)}
+                        title="See and use the phone's own screen in a window: Remote desktop, which is turned on in the phone's Settings"
+                      >
+                        <Icon name="phone" size={14} />
+                        Phone screen
+                      </button>
+                    )}
                     {/* The Mac App Store edition has no Terminal, VS Code or ssh command:
                         all three need the phone's `Host` block in ~/.ssh/config
                         (src-tauri/src/store.rs). */}
-                    {!SANDBOXED && (
+                    {!SANDBOXED && !off && (
                       <>
                         <button
                           className="btn btn-secondary btn-sm"
@@ -407,13 +446,15 @@ export function RemotePanel({ devices }: { devices: DeviceInfo[] }) {
               <Icon name="cable" size={20} />
             </span>
             <div className="min-w-0 flex-1">
-              <p className="heading text-[14px]">{usbOffer.status.name} is plugged in</p>
+              {/* What this is for, by its name: right above is a card that sets something else up on the same phone. */}
+              <p className="heading text-[14px]">Remote access to {usbOffer.status.name}</p>
               <p className="body mt-0.5">
-                Set it up now — there's no code to type.
-                {usbOffer.status.linux === "missing" && " Linux isn't installed on it yet; that's fine, SSH starts working once it is."}
-                {usbOffer.status.linux === "failed" &&
-                  " Linux on it didn't finish setting up. Pairing works now; open Linux on the phone to try the setup again."}
-                {usbOffer.status.linux === "ssh-failed" && " The SSH server wouldn't install in its Linux. Setting up from here tries again."}
+                {usbOffer.status.pairedHere
+                  ? "Remote access is off on your phone. Turn on remote access now."
+                  : "With remote access, this computer opens Linux on your phone without a cable, from any network. There is no code to type."}
+                {usbOffer.status.linux === "missing" && " Remote access works once Linux is on your phone."}
+                {usbOffer.status.linux === "failed" && " The setup of Linux on your phone didn't finish. Open Linux on your phone to try the setup again."}
+                {usbOffer.status.linux === "ssh-failed" && " The SSH server couldn't be added to Linux. The button below tries again."}
               </p>
               <button className="btn btn-primary mt-3.5" onClick={pairUsb} disabled={!!busy}>
                 {busy?.kind === "usb" ? (
@@ -421,7 +462,7 @@ export function RemotePanel({ devices }: { devices: DeviceInfo[] }) {
                 ) : (
                   <Icon name="link" size={15} />
                 )}
-                {busy?.kind === "usb" ? busy.text : `Set up ${usbOffer.status.name}`}
+                {busy?.kind === "usb" ? busy.text : usbOffer.status.pairedHere ? "Turn on remote access" : "Set up remote access"}
               </button>
             </div>
           </div>

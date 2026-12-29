@@ -1,0 +1,286 @@
+# fr
+Messages	Messages
+Airplane mode is on.	Le mode Avion est activé.
+Your phone has no signal.	Votre téléphone n’a pas de réseau.
+Your phone could not reach the network.	Votre téléphone n’a pas pu se connecter au réseau mobile.
+Too many text messages in a short time. Wait a little.	Trop de SMS en peu de temps. Patientez un peu.
+This SIM card is not in your phone. Choose another SIM card.	Cette carte SIM n’est pas dans votre téléphone. Choisissez une autre carte SIM.
+Your phone does not allow text messages to this number.	Votre téléphone n’autorise pas les SMS vers ce numéro.
+Text messages to this number may cost extra. Send this text message on your phone.	Les SMS vers ce numéro peuvent être surtaxés. Envoyez ce SMS depuis votre téléphone.
+This number cannot receive text messages.	Ce numéro ne peut pas recevoir de SMS.
+This text message is too long.	Ce SMS est trop long.
+This text message is empty.	Ce SMS est vide.
+Your phone does not let Messages send text messages.	Votre téléphone n’autorise pas Messages à envoyer des SMS.
+The other phone may be switched off or have no signal.	Le téléphone du destinataire est peut-être éteint ou sans réseau.
+Your phone may be asking whether to send this text message. Look at your phone.	Votre téléphone demande peut-être s’il faut envoyer ce SMS. Regardez votre téléphone.
+Your phone has no space left. Free some space on your phone, and this text message goes out.	Votre téléphone n’a plus d’espace libre. Libérez de l’espace sur votre téléphone, et ce SMS partira.
+Your phone was not connected for a day. Choose “Try again” to send this text message.	Votre téléphone est resté déconnecté pendant une journée. Choisissez « Réessayer » pour envoyer ce SMS.
+Text messages were turned off. Choose “Try again” to send this text message.	Les SMS étaient désactivés. Choisissez « Réessayer » pour envoyer ce SMS.
+Your phone has not confirmed whether this text message was sent. Look on your phone before you choose “Try again”.	Votre téléphone n’a pas confirmé l’envoi de ce SMS. Vérifiez sur votre téléphone avant de choisir « Réessayer ».
+Your phone did not send this text message. Choose “Try again”.	Votre téléphone n’a pas envoyé ce SMS. Choisissez « Réessayer ».
+Unknown sender	Expéditeur inconnu
+Your phone did not delete the conversation.	Votre téléphone n’a pas supprimé la conversation.
+Your phone did not delete the text message.	Votre téléphone n’a pas supprimé le SMS.
+%d text messages are locked on your phone and were not deleted.	%d SMS sont verrouillés sur votre téléphone et n’ont pas été supprimés.
+%d text messages are locked on your phone and were not deleted.|one	%d SMS est verrouillé sur votre téléphone et n’a pas été supprimé.
+Messages can only delete text messages while your phone is connected.	Messages ne peut supprimer des SMS que si votre téléphone est connecté.
+default:LTR	default:LTR
+Delete	Supprimer
+Cancel	Annuler
+There is no mail program in Linux on your phone. The mail address was copied.	Linux sur votre téléphone n’a pas de programme pour les e-mails. L’adresse e-mail a été copiée.
+There is no web browser in Linux on your phone. The web address was copied.	Linux sur votre téléphone n’a pas de navigateur web. L’adresse web a été copiée.
+Code copied	Code copié
+Text copied	Texte copié
+Text message	SMS
+Copy text	Copier le texte
+Close	Fermer
+Phone number copied	Numéro de téléphone copié
+Copy %s	Copier %s
+Copy number	Copier le numéro
+Write to %s	Écrire à %s
+Write to this number	Écrire à ce numéro
+Show the whole text message	Afficher le SMS en entier
+Try again	Réessayer
+Waiting for your phone	En attente de votre téléphone
+Sending…	Envoi…
+Sent	Envoyé
+Delivered	Distribué
+Did not arrive	Non distribué
+Not sent	Non envoyé
+%s. %s	%s. %s
+Sent again	Envoyé de nouveau
+Open %s	Ouvrir %s
+%s, %s	%s, %s
+You	Vous
+Received	Reçu
+ (with a file)	 (avec un fichier)
+This text message has not been sent yet.	Ce SMS n’a pas encore été envoyé.
+Messages deletes this text message only here. Your phone keeps this text message.	Messages supprimera ce SMS uniquement ici. Votre téléphone conservera ce SMS.
+This text message is deleted on your phone too. You cannot get a deleted text message back.	Ce SMS sera aussi supprimé sur votre téléphone. Un SMS supprimé ne peut pas être récupéré.
+Delete this text message?	Supprimer ce SMS ?
+Your phone is sending this text message now. You can delete this text message later.	Votre téléphone envoie ce SMS en ce moment. Vous pourrez supprimer ce SMS plus tard.
+Details	Détails
+To	À
+From	De
+Written	Écrit
+SIM card	Carte SIM
+State	État
+Being sent	Envoi en cours
+Sent and delivered	Envoyé et distribué
+Sent, but did not arrive	Envoyé, mais non distribué
+Perhaps not sent	Peut-être pas envoyé
+Why	Raison
+Kind	Type
+Multimedia message	MMS
+Text message in %d parts	SMS en %d parties
+Text message in %d parts|one	SMS en %d partie
+Copy the marked words	Copier la sélection
+Open the picture	Ouvrir l’image
+Save the picture…	Enregistrer l’image…
+Save the file…	Enregistrer le fichier…
+Delete…	Supprimer…
+Loading your text messages…	Chargement de vos SMS…
+Your text messages show up in a moment.	Vos SMS s’afficheront dans un instant.
+No text messages yet	Aucun SMS pour l’instant
+There is no SIM card in your phone.	Il n’y a pas de carte SIM dans votre téléphone.
+Text messages sent to your phone show up here.	Les SMS reçus sur votre téléphone s’affichent ici.
+There is no SIM card in your phone. You can read your text messages here, but you cannot send text messages.	Il n’y a pas de carte SIM dans votre téléphone. Vous pouvez lire vos SMS ici, mais pas envoyer de SMS.
+Connect your phone to your computer once, with Open Android DeX open. Then new text messages come in again.	Ouvrez Open Android DeX sur votre ordinateur et connectez votre téléphone une fois. Ensuite, les nouveaux SMS s’afficheront ici comme avant.
+Connect your phone once	Connectez votre téléphone une fois
+Connect your phone to your computer, with Open Android DeX open. Then your text messages show up here, with or without the computer.	Ouvrez Open Android DeX sur votre ordinateur et connectez votre téléphone. Vos SMS s’afficheront ensuite ici, avec ou sans l’ordinateur.
+Waiting for Wi-Fi… New text messages come in as soon as your phone is on Wi-Fi.	En attente du Wi-Fi… Les nouveaux SMS s’afficheront ici dès que votre téléphone sera connecté au Wi-Fi.
+Waiting for Wi-Fi…	En attente du Wi-Fi…
+Your text messages show up as soon as your phone is on Wi-Fi.	Vos SMS s’afficheront dès que votre téléphone sera connecté au Wi-Fi.
+Your phone asks you a question. Please answer the question on your phone.	Votre téléphone vous pose une question. Répondez à la question affichée sur votre téléphone.
+Look at your phone	Regardez votre téléphone
+Your phone asks you a question. Your text messages show up as soon as you have answered the question. If there is no question on your phone, choose “Try again”.	Votre téléphone vous pose une question. Vos SMS s’afficheront dès que vous aurez répondu à la question. Si aucune question n’est affichée sur votre téléphone, choisissez « Réessayer ».
+USB debugging is off on your phone. Switch USB debugging on again, or connect your phone to your computer with Open Android DeX open.	Le débogage USB est désactivé sur votre téléphone. Réactivez le débogage USB, ou ouvrez Open Android DeX sur votre ordinateur et connectez votre téléphone.
+USB debugging is off	Le débogage USB est désactivé
+Messages needs USB debugging. Switch USB debugging on again in the settings of your phone, or connect your phone to your computer with Open Android DeX open.	Messages a besoin du débogage USB. Réactivez le débogage USB dans les paramètres de votre téléphone, ou ouvrez Open Android DeX sur votre ordinateur et connectez votre téléphone.
+Text messages are turned off. Turn on text messages in Open Android DeX on your computer, on the Linux tab.	Les SMS sont désactivés. Ouvrez Open Android DeX sur votre ordinateur et activez les SMS dans l’onglet Linux.
+Text messages are turned off	Les SMS sont désactivés
+Turn on text messages in Open Android DeX on your computer, on the Linux tab.	Ouvrez Open Android DeX sur votre ordinateur et activez les SMS dans l’onglet Linux.
+Messages cannot reach your phone. Choose “Try again”, or connect your phone to your computer with Open Android DeX open.	Messages ne peut pas joindre votre téléphone. Choisissez « Réessayer », ou ouvrez Open Android DeX sur votre ordinateur et connectez votre téléphone.
+Messages cannot reach your phone	Messages ne peut pas joindre votre téléphone
+Choose “Try again”, or connect your phone to your computer with Open Android DeX open.	Choisissez « Réessayer », ou ouvrez Open Android DeX sur votre ordinateur et connectez votre téléphone.
+Connecting to your phone…	Connexion à votre téléphone…
+The first time takes a little longer.	La première connexion prend un peu plus de temps.
+Write a text message	Écrire un SMS
+Picture	Image
+Video	Vidéo
+Sound	Audio
+Contact	Contact
+File	Fichier
+%d KB	%d ko
+%d.%d MB	%d,%d Mo
+Draft:	Brouillon :
+Did not arrive: %s	Non distribué : %s
+Perhaps not sent: %s	Peut-être pas envoyé : %s
+Not sent: %s	Non envoyé : %s
+You: %s	Vous : %s
+%s, %s, %s, %d unread	%s, %s, %s, %d non lus
+%s, %s, %s, %d unread|one	%s, %s, %s, %d non lu
+%s, %s, %s	%s, %s, %s
+Conversations	Conversations
+People	Contacts
+Text messages	SMS
+Looking…	Recherche…
+Nothing found	Aucun résultat
+Your phone is not connected. Messages looked only through the newest text messages.	Votre téléphone n’est pas connecté. Messages n’a cherché que dans les SMS les plus récents.
+No name, number or text message contains “%s”.	Aucun nom, numéro ou SMS ne contient « %s ».
+No unread text messages	Aucun SMS non lu
+Delete the conversation with %s?	Supprimer la conversation avec %s ?
+The text messages in this conversation are deleted here and on your phone. The text messages in this conversation that you sent from Linux stay on your phone. You cannot get deleted text messages back.	Les SMS de cette conversation seront supprimés ici et sur votre téléphone. Les SMS de cette conversation que vous avez envoyés depuis Linux resteront sur votre téléphone. Vous ne pourrez pas récupérer les SMS supprimés.
+The text messages in this conversation are deleted on your phone too. You cannot get deleted text messages back.	Les SMS de cette conversation seront aussi supprimés sur votre téléphone. Vous ne pourrez pas récupérer les SMS supprimés.
+Mark as read	Marquer comme lu
+Mark as unread	Marquer comme non lu
+Delete conversation…	Supprimer la conversation…
+New message	Nouveau message
+Mark all conversations as read	Marquer toutes les conversations comme lues
+Settings	Paramètres
+Search	Rechercher
+Search names and text messages	Rechercher dans les noms et les SMS
+Menu	Menu
+All	Toutes
+Unread	Non lues
+Not one of your contacts	Pas dans vos contacts
+Type a name or a phone number.	Saisissez un nom ou un numéro de téléphone.
+Nobody found with this name or number.	Aucun contact trouvé avec ce nom ou ce numéro.
+Your phone is not connected. Type the whole phone number to write to somebody.	Votre téléphone n’est pas connecté. Saisissez le numéro de téléphone complet pour écrire à quelqu’un.
+Back	Retour
+Name or phone number	Nom ou numéro de téléphone
+To whom: a name or a phone number	Destinataire : un nom ou un numéro de téléphone
+and %d more text messages	et %d autres SMS
+and %d more text messages|one	et %d autre SMS
+Copied	Copié
+New text message	Nouveau SMS
+Copy code	Copier le code
+Open	Ouvrir
+Reply	Répondre
+Your reply	Votre réponse
+Send	Envoyer
+%s: %s	%s : %s
+%d new text messages	%d nouveaux SMS
+%d new text messages|one	%d nouveau SMS
+Received in %d conversations while Messages could not reach your phone.	Reçus dans %d conversations pendant que Messages ne pouvait pas joindre votre téléphone.
+Received in %d conversations while Messages could not reach your phone.|one	Reçus dans %d conversation pendant que Messages ne pouvait pas joindre votre téléphone.
+Received while Messages could not reach your phone.	Reçus pendant que Messages ne pouvait pas joindre votre téléphone.
+Received while Messages could not reach your phone.|one	Reçu pendant que Messages ne pouvait pas joindre votre téléphone.
+Save “%s”	Enregistrer « %s »
+the LinuxOnDeX folder on your phone	le dossier LinuxOnDeX de votre téléphone
+the Downloads folder in Linux	le dossier Downloads de Linux
+your home folder	votre dossier personnel
+“%s” was saved in %s. Your phone made the picture smaller.	« %s » a été enregistré dans %s. Votre téléphone a réduit la taille de l’image.
+“%s” was saved in %s	« %s » a été enregistré dans %s
+“%s” was not saved. There is not enough space in %s.	« %s » n’a pas été enregistré. Il n’y a pas assez d’espace dans %s.
+“%s” could not be saved in %s	« %s » n’a pas pu être enregistré dans %s
+Your phone could not send “%s”	Impossible de charger « %s » depuis votre téléphone
+“%s” was not saved. Messages cannot reach your phone.	« %s » n’a pas été enregistré. Messages ne peut pas joindre votre téléphone.
+Saving “%s”…	Enregistrement de « %s »…
+Save the picture	Enregistrer l’image
+Save the file	Enregistrer le fichier
+Save	Enregistrer
+This picture could not be loaded from your phone.	Impossible de charger cette image depuis votre téléphone.
+Loading the picture…	Chargement de l’image…
+Close the picture	Fermer l’image
+Previous picture	Image précédente
+Next picture	Image suivante
+Shift+Enter begins a new line.	Maj+Entrée permet d’aller à la ligne.
+Enter begins a new line. Ctrl+Enter sends the text message.	Entrée permet d’aller à la ligne. Ctrl+Entrée envoie le SMS.
+Automatic	Automatique
+Light	Clair
+Dark	Sombre
+Small	Petite
+Normal	Normale
+Large	Grande
+When a text message comes in	Quand vous recevez un SMS
+Show a notice	Afficher une notification
+At the top right of the desktop, also when Messages is closed.	En haut à droite du bureau, même quand Messages est fermé.
+Show the text message in the notice	Afficher le SMS dans la notification
+When this setting is off, a notice only shows who wrote.	Quand ce réglage est désactivé, la notification indique seulement qui a écrit.
+Play a sound	Jouer un son
+When you send a text message	Quand vous envoyez un SMS
+Enter sends the text message	La touche Entrée envoie le SMS
+Show whether a text message has arrived	Indiquer si un SMS envoyé est bien arrivé
+“Delivered” appears under a text message that has arrived. Your mobile operator may charge for delivery reports.	« Distribué » apparaît sous chaque SMS qui est bien arrivé. Votre opérateur mobile peut facturer les accusés de réception.
+Appearance	Apparence
+Colors	Thème
+Text size	Taille du texte
+Your text messages stay on your phone. When you delete a text message here, your phone deletes the text message too.	Vos SMS restent sur votre téléphone. Quand vous supprimez un SMS ici, votre téléphone supprime aussi ce SMS.
+New	Nouveau
+Loading older text messages…	Chargement des SMS plus anciens…
+Older text messages are on your phone	Les SMS plus anciens sont sur votre téléphone
+%d people	%d personnes
+%d people|one	%d personne
+Back to all conversations	Retour à toutes les conversations
+More options for this conversation	Plus d’options pour cette conversation
+Down to the newest text message	Aller au SMS le plus récent
+Choose a conversation or write a new message.	Choisissez une conversation ou écrivez un nouveau message.
+This text message goes out with %s. Click to choose the other SIM card	Ce SMS sera envoyé avec %s. Cliquez pour choisir l’autre carte SIM
+%d texts	%d SMS
+%d texts|one	%d SMS
+This sender has no phone number, so you cannot reply.	Cet expéditeur n’a pas de numéro de téléphone, vous ne pouvez donc pas répondre.
+You can read this group conversation here. Use your phone to reply.	Vous pouvez lire cette conversation de groupe ici. Utilisez votre téléphone pour répondre.
+There is no SIM card in your phone, so you cannot send text messages.	Il n’y a pas de carte SIM dans votre téléphone, vous ne pouvez donc pas envoyer de SMS.
+Emoji	Emoji
+Recently used	Utilisés récemment
+Smileys	Smileys
+People and gestures	Personnes et gestes
+Animals and nature	Animaux et nature
+Food and drink	Nourriture et boissons
+Travel and places	Voyages et lieux
+Activities	Activités
+Objects	Objets
+Symbols	Symboles
+Flags	Drapeaux
+language:en	language:fr
+A long text message is sent in parts. The other person sees one text message.	Un long SMS est envoyé en plusieurs parties. Le destinataire ne voit qu’un seul SMS.
+Monday	Lundi
+Tuesday	Mardi
+Wednesday	Mercredi
+Thursday	Jeudi
+Friday	Vendredi
+Saturday	Samedi
+Sunday	Dimanche
+Mon	Lun.
+Tue	Mar.
+Wed	Mer.
+Thu	Jeu.
+Fri	Ven.
+Sat	Sam.
+Sun	Dim.
+January	janvier
+February	février
+March	mars
+April	avril
+May	mai
+June	juin
+July	juillet
+August	août
+September	septembre
+October	octobre
+November	novembre
+December	décembre
+Jan	janv.
+Feb	févr.
+Mar	mars
+Apr	avr.
+May (short)	mai
+Jun	juin
+Jul	juil.
+Aug	août
+Sep	sept.
+Oct	oct.
+Nov	nov.
+Dec	déc.
+1 (first day)	1er
+am	AM
+pm	PM
+{hh}:{min}	{hh}:{min}
+{h12}:{min} {ampm}	{h12}:{min} {ampm}
+Yesterday	Hier
+{d} {mon}	{d} {mon}
+{d} {mon} {y}	{d} {mon} {y}
+Today	Aujourd’hui
+{weekday} {d} {month}	{weekday} {d} {month}
+{weekday} {d} {month} {y}	{weekday} {d} {month} {y}

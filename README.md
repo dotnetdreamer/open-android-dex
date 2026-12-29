@@ -52,6 +52,7 @@ access it through the built-in Web viewer in a browser.
 - **Pull out the cable and keep working** over Wi-Fi
 - **Works without a computer too**, right on your phone or on a monitor
 - **Run Ubuntu Linux on your phone** with Firefox and VS Code, plus Docker
+- **Read and answer your phone's text messages in Linux on your phone**, even while your computer is off
 - **Open your phone's desktop in a web browser** on any computer, with nothing to install
 - **Make it yours** with themes, wallpapers, nine languages and a Windows 11 look
 - **Works on almost any Android phone** with Android 8 or newer, not just Samsung
@@ -601,6 +602,62 @@ screen as a touchscreen, or use it as a trackpad. Each one spells out what taps,
 drags and two finger gestures do.
 
 <img src="doc/img/linux-controls.png" alt="The interaction method panel offering Direct, Touch and Mouse control" width="380">
+
+### Your phone's text messages, in Linux on your phone
+
+Read and answer your phone's text messages in **Messages**, a program that runs in
+Linux on your phone. Messages shows up in a window on your computer, and opens on
+your phone too. No extra app and no permission is needed, and your phone's own
+messages app stays as it is. With Android 11 or newer, new text messages arrive in
+Linux even when your computer is off.
+
+1. Connect your phone to Wi-Fi, and to your computer with a cable
+2. Open the **Linux** tab
+3. Under **Text messages in Linux**, click **Turn on**
+
+Your phone then downloads a small Void Linux, about 100 MB, and finishes the setup
+alone. This Linux has no desktop, because Messages is all that runs there. The
+first setup takes 2 to 5 minutes, and longer on a slow phone or a slow network.
+When your text messages are ready, **Open Messages** shows Messages in a window on
+your computer.
+
+- **New text messages come with a notice.** You can answer right in the notice,
+  and one click copies a code that somebody sent you
+- **Search** finds names, numbers and words in all your text messages
+- **Messages has an icon on your phone**, next to your other apps and with a small
+  Linux mark, so you can read and answer without your computer. The same icon is
+  in the **Apps** tab on your computer
+- **Your answer is on your phone too.** Your phone's own messages app shows the
+  same conversations
+- **Turn off** deletes the small Linux from your phone, with Messages and the
+  copies of your text messages. Your text messages stay on your phone. If you put
+  files or programs of your own into Linux, Linux stays too
+- **Linux with a desktop is fine too.** If Void Linux with a desktop is already on
+  your phone, Messages goes into that Linux. **Turn off** then removes Messages, and
+  Linux stays
+
+What to know first:
+
+- WhatsApp chats, and RCS chats in Google Messages, are not text messages. You
+  can't see chats in Linux
+- You can read a group's text messages, but you answer a group on your phone.
+  Messages shows pictures, but can't send pictures yet
+- Your phone needs a SIM card, a 64-bit processor and about 1 GB of free space.
+  After the setup, Linux takes about 300 MB
+- Text messages need Void Linux. If Ubuntu is already on your phone, nothing
+  changes. To switch, uninstall Ubuntu first
+- After your phone restarts, unlock your phone once. With Android 11 or newer and
+  Wi-Fi, new text messages then arrive in Linux again. On a Xiaomi phone, switch
+  on **Autostart** for Open Android DeX, and **USB debugging (Security settings)**
+  in Developer options
+- With Android 10, or without Wi-Fi, new text messages arrive in Linux while your
+  phone is connected to your computer and Open Android DeX is open. Keep your
+  phone connected during the setup too
+- Every program in Linux on your phone can read and send your text messages. The
+  same is true for everybody you let into Linux by remote access
+
+This part is new and was tested on one phone so far, a DOOGEE N55 with Android 16.
+How it works: [doc/phone-texts.md](doc/phone-texts.md).
 
 ### Use your phone from your computer, from anywhere
 

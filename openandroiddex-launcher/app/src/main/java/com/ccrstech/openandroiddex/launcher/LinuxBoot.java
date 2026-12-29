@@ -163,6 +163,7 @@ final class LinuxBoot {
         // desktop now would leave it running over a setup run.
         if (Linux.needsProvision(ctx)) return "it has an update to bring in first";
         if (Linux.builtWithoutDesktop(ctx)) return "it has no desktop and no program to start";
+        if (Linux.nothingToShow(ctx)) return "it is a small one, and its program is not in it";
         return null;
     }
 

@@ -1,0 +1,918 @@
+# What text_code() (src/code.c) has to find. One text a line: the code, or "-" for none, a tab, the text
+# (\n is a line break). All invented, in the shapes real ones have. New shapes that go wrong belong here first.
+482913	Your code is 482913. Never share this code, not even with us.
+729104	G-729104 is your Google verification code.
+551207	Uw DigiD sms-code: 551 207. Geldig tot 15 minuten na aanvraag.
+KX4F9	Your Steam verification code is KX4F9
+0452	Use 0452 to confirm your visit on 14 March at 10:30.
+123456	Your WhatsApp code: 123-456\n\nYou can also tap on this link to verify your phone: v.whatsapp.com/123456\n\nDon't share this code with others
+31415	Telegram code: 31415. Do not give this code to anyone, even if they say they are from Telegram!
+7340912	Use 7340912 as Microsoft account security code
+904417	Your Apple ID Code is: 904417. Don't share it with anyone.
+904417	Your Apple Account code is: 904417. Don't share it with anyone.\n\n@apple.com #904417 %apple.com
+55120	FB-55120 is your Facebook confirmation code
+667201	Your Amazon OTP for order 4829133 is 667201. Do not share it.
+482913	482913 is your one-time password for signing in. It expires in 10 minutes.
+482913	<#> 482913 is your Uber code. Never share this code. qlEk3nPPRwt
+4821	Your Lyft code is 4821
+4821	4821 is your verification code for Bolt.
+339172	Hi Sam, your verification code is 339172. It is valid until 14:05 on 12/03/2026.
+662013	Code: 662013\nAmount: 1,250.00 EUR\nCard ending in 4417\nNever pass it on.
+662013	Payment of EUR 2500 to ACME, card ending 4417. Confirm with code 662013.
+662013	OTP for txn of Rs.4500.00 at SHOP on card XX4417 is 662013. Valid till 12:30:45. Do not share OTP with anyone.
+662013	662013 is the OTP for INR 12500 on your card ending 4417
+662013	Your code for the card ending in 4417 is 662013.
+90817	PayPal: 90817 is your security code. Don't share it.
+120593	Your verification code is:\n120593\nIf you did not ask for it, call 0800 000 0000.
+120593	Verification code\n120593
+120593	Your one-time passcode is 120593 and will expire in 5 minutes
+8812	Your parcel is ready. Pick-up code 8812, order 77120934.
+8812	Order 77120934 is ready! Your code is 8812.
+8812	Your locker PIN is 8812. Address: Dorpsstraat 1234, 1011 AB Amsterdam
+A7K2P9	Your booking code is A7K2P9
+8KF3-9QW2	Your recovery code: 8KF3-9QW2
+48291376	Your code: 4829 1376
+482913	482913
+482913	482-913
+482913	482 913
+4829	4829
+771034	Your login code for example.com is 771034.\n\n@example.com #771034
+771034	Sign in with the number below.\n\n@login.example.com #771034
+5512	Reply with your PIN. Your PIN: 5512
+5512	Your temporary password: 5512
+2047	Your code is 2047
+1987	Verification code: 1987.
+2026	Your code: 2026 (valid for 5 minutes)
+662013	Use verification code 662013 for Example authentication.
+662013	Example: Enter 662013 to verify your phone number.
+662013	Enter the code 662013 on the page to log in
+662013	[Example] Verification code: 662013, valid for 5 minutes.
+662013	【Example】Your code is 662013
+662013	Your 2FA code: 662013
+662013	Do NOT share your code. Bank staff will never ask for it. 662013
+# Dutch
+482913	ING: 482913 is uw TAN-code voor overboeking van € 1.250,00 naar NL12BANK0123456789.
+482913	Je verificatiecode is 482913
+482913	Uw inlogcode voor Mijn Voorbeeld: 482913. Deel deze nooit met anderen.
+482913	Gebruik 482913 om in te loggen. Deze code is 10 minuten geldig.
+4829	Je pakket ligt klaar. Ophaalcode: 4829. Bestelnummer 90817263.
+482913	Bevestigingscode 482913. Bel 0900-1234 als u dit niet was.
+482913	Uw beveiligingscode is:\n482913
+# German
+482913	Ihr Bestätigungscode lautet 482913. Geben Sie ihn nicht weiter.
+482913	Ihre mTAN: 482913 für die Überweisung von 1.250,00 EUR auf das Konto DE00 1234
+482913	482913 ist dein Instagram-Code. Teile ihn nicht.
+482913	Ihre TAN 482913 gilt für die Zahlung über 99,90 EUR mit Ihrer Karte, die auf 4417 endet.
+7731	Dein Sicherheitscode: 7731
+482913	Einmalpasswort: 482913 (gültig bis 14:35 Uhr)
+# French
+482913	Votre code de vérification est 482913
+482913	Votre code confidentiel est le 482 913. Il est valable 10 minutes.
+482913	482913 est votre code de validation pour l'achat de 59,90 € chez EXEMPLE.
+482913	Saisissez 482913 pour vous connecter
+7731	Colis disponible. Code de retrait : 7731. Commande 90817263.
+# Spanish, Portuguese, Italian
+482913	Tu código de verificación es 482913
+482913	482913 es tu código de Facebook
+482913	BANCO: Clave de un solo uso. Código 482913 para compra de 1.250,00 EUR con tarjeta terminada en 4417.
+482913	O seu código de verificação é 482913. Não o partilhe.
+482913	Seu codigo e 482913
+482913	Il tuo codice di verifica è 482913
+482913	Codice OTP: 482913 per il pagamento di 59,90 EUR
+# Polish, Czech, Hungarian, Romanian, Turkish
+482913	Twój kod weryfikacyjny to 482913
+482913	Kod: 482913. Przelew na kwotę 1 250,00 PLN na rachunek 12...3456
+482913	Vas overovaci kod je 482913
+482913	Az Ön ellenőrző kódja: 482913
+482913	Codul tau de verificare este 482913
+482913	Doğrulama kodunuz: 482913
+482913	482913 doğrulama kodunuzu kimseyle paylaşmayın.
+482913	Tek kullanımlık şifreniz 482913. Tutar: 1250 TL.
+# Nordic
+482913	Din verifieringskod är 482913
+482913	Din kode er 482913
+482913	Vahvistuskoodisi on 482913
+# Russian, Ukrainian, Greek
+482913	Ваш код подтверждения: 482913
+482913	482913 — ваш код для входа. Никому его не сообщайте.
+482913	Код 482913. Покупка 1250 руб., карта *4417. Никому не говорите код!
+482913	Пароль: 482913. Сумма 59.90 RUB
+482913	Ваш код: 482913. Нікому не повідомляйте його.
+482913	Ο κωδικός επιβεβαίωσης είναι 482913
+# Arabic, Persian, Hebrew
+482913	رمز التحقق الخاص بك هو 482913
+482913	رمز التحقق: ٤٨٢٩١٣
+482913	كود التفعيل الخاص بك هو 482913 ولا تشاركه مع أحد
+482913	482913 هو رمز التحقق الخاص بك
+4829	الرمز السري لمرة واحدة 4829 لعملية شراء بمبلغ 125.00 ريال
+482913	کد تایید شما: ۴۸۲۹۱۳
+482913	קוד האימות שלך הוא 482913
+482913	הקוד שלך: 482913. בתוקף ל-10 דקות
+# Hindi, Gujarati, Bengali
+482913	आपका ओटीपी 482913 है। इसे किसी के साथ साझा न करें।
+482913	आपका सत्यापन कोड ४८२९१३ है
+482913	તમારો ઓટીપી 482913 છે
+482913	আপনার কোড 482913
+# Chinese, Japanese, Korean, Thai, Vietnamese, Indonesian
+482913	您的验证码是482913，5分钟内有效，请勿泄露。
+482913	【示例】482913（登录验证码），请勿告诉他人。
+482913	【示例银行】您尾号4417的卡消费1250.00元，动态密码482913。
+482913	您的驗證碼為 482913，請於10分鐘內輸入。
+482913	認証コード：482913\nこのコードは10分間有効です。
+482913	認証番号は「482913」です。
+482913	[예시] 인증번호 [482913]를 입력해 주세요.
+482913	인증번호는 482913입니다.
+482913	รหัสยืนยันของคุณคือ 482913
+482913	Mã xác nhận của bạn là 482913
+482913	Kode OTP Anda adalah 482913. JANGAN BERIKAN kode ini ke siapa pun.
+# None: money, dates, times
+-	Your balance is EUR 4829.13 on 12/03/2026.
+-	The rent of 1250 euros is due on 1 January 2027.
+-	That is $4829 in total, card ending 4417.
+-	Lunch at 12:30? Or 13:45, code word is bring cake
+-	Your password was changed on 12 March 2026 at 14:05.
+-	Your PIN was changed on 2026-03-12.
+-	Password expires in 14 days. Call 0800 1234 for help.
+-	Sale! 50% off everything until 31-12-2026. Discount code SAVE2026
+-	Met kortingscode 482913 krijg je 10% korting
+-	Code promo 482913 : -20% sur tout le site
+-	Mit dem Rabattcode SOMMER25 sparen Sie 20%
+-	Tu código de descuento: 482913
+-	Your promo code is 482913, valid until 2027.
+-	Your voucher code: 4829-1376
+# None: orders, parcels, numbers to call, tables, addresses
+-	Your order 482913 has been shipped.
+-	Bestelnummer 90817263 is onderweg.
+-	Your parcel JD0000001234 is on its way. Follow it: https://example.com/t/JD0000001234?code=482913
+-	Invoice 482913 is due. Reference 77120934.
+-	Call me on 0600000012
+-	Call 5550123 to confirm your code word
+-	Text MORE to 2525 for 1 GB extra.
+-	You have used 4800 MB of your data.
+-	Flight KL1234 departs at 14:05 from gate 12
+-	The zip code is 90210
+-	Postcode 1011 AB, huisnummer 1234
+-	What is the postcode of number 1234?
+-	See you in 2027!
+-	Born in 1987, retired in 2024, never looked back
+-	The code of conduct is on page 1234 of the book we read in 2019, remember?
+-	Table for 4 at 19:00, booking 77120934.
+-	Your card ending in 4417 was used abroad for the first time. Not you? Call us.
+-	Kaart eindigend op 4417 is geblokkeerd. Bel 088 000 00 00.
+-	Reminder: your appointment is on 28 December at 09:20. Cannot come? Reply NO at least 24 hours before.
+-	We were at your door at 14:10. Your parcel is at the pick-up point, Dorpsstraat 1, until 2 January. Bring your ID.
+-	Are you there?
+-	Size 39 or 40, anything goes
+-	I ran 10000 steps today!
+-	Meet you at platform 12, train 4829
+-	+31600000012 tried to call you
+-	你好！明天的会议改到下午三点了，在二楼 204 号房间。
+-	您的订单482913已发货
+-	Ваш заказ 482913 готов к выдаче
+-	تم شحن طلبك 482913
+# More of both, found by thinking of what would trip it
+482913	[TikTok] 482913 is your verification code, valid for 5 minutes. To keep your account safe, never forward this code.
+482913	Your Signal verification code: 482-913 Don't share this code with anyone. Our employees will NEVER ask for the code
+482913	Discord: Your security code is: 482913
+4829	Your Airbnb verification code is 4829. Don't share this code with anyone; our employees will never ask for the code. @www.airbnb.com #4829
+4829	DHL: Ihr Abholcode lautet 4829. Abholbereit bis 31.12.2026.
+4829	Ihre Sendung 00340434161094042557 liegt ab morgen 09:00 Uhr in der Packstation 123, Musterstr. 5, 12345 Stadt bereit. mTAN: 4829
+482913	Uw pincode voor de PostNL pakketautomaat is 482913
+4829	Your DoorDash PIN is 4829
+482913	Dropbox: 482913 is your security code
+482913	eBay: Your security code is 482913. Do not share this code.
+482913	Use code 482913 for Microsoft authentication
+482913	OTP is 482913 for txn of INR 1,250.00 on HDFC Bank card ending 4417 at AMAZON on 2026-03-12 14:05:12. Not you? Call 18000000000/SMS BLOCK CC 4417 to 7300000000
+482913	Dear Customer, OTP for online txn of Rs 500 at SHOP using card 4417 is 482913. Do not share.
+482913	Snapchat Code: 482913. Happy Snapping!
+482913	Your Tinder code is 482913 Don’t share it
+482913	482913 is your Netflix verification code
+4829	The door code is 4829
+4829	Gate code 4829#, second floor
+48291376	The wifi password is 48291376
+482913	Your code is 48 29 13
+48291376	Votre code est 48 29 13 76
+482913	Code 4 8 2 9 1 3
+AB12CD	Your verification code is AB12CD.
+A1B2-C3D4	Your backup code is A1B2-C3D4
+482913	Bonjour, voici votre code : 482913. Ne le communiquez à personne.
+482913	Code de sécurité 482913, valable jusqu'au 12/03/2026 à 14h05
+482913	Votre code secret 3D Secure est 482913 pour un achat de 1 250,00 EUR
+482913	Banque : le code 482913 autorise l’ajout du bénéficiaire FR76 3000 4000 1234
+482913	Il codice per autorizzare il pagamento di 1.250,00 euro e' 482913
+482913	Il tuo PIN temporaneo: 482913
+482913	Uw code: 482913. Hiermee keurt u de betaling van EUR 1250 goed.
+482913	482913: je code om in te loggen bij Voorbeeld
+482913	Je bent er bijna! Vul 482913 in om je nummer te bevestigen.
+4829	Afhaalcode 4829, kluis 12, tot 28-12-2026
+4829	Je tafel is klaar. Toon code 4829.
+482913	Ihr Code: 482 913
+482913	Verwenden Sie 482913 zur Anmeldung
+482913	Dein Code für die Anmeldung bei Beispiel ist 482913.
+482913	Koden din er 482913. Den er gyldig i 10 minutter.
+482913	Tu PIN es 482913
+482913	482913 é o seu código do Exemplo
+482913	Seu código de acesso: 482913. Valor: R$ 1250,00
+482913	Kod SMS nr 2 z dnia 12-03-2026: 482913. Operacja: przelew na 1250 PLN
+482913	Operacja nr 3 z dn. 12-03-2026 kod SMS: 482913
+482913	Kodunuz 482913
+482913	Код подтверждения 482913. Срок действия 5 мин.
+482913	Введите 482913 для входа
+482913	482913 – Ihr Code
+482913	验证码：482913。您正在登录，若非本人操作，请勿泄露。
+4829	取件码4829，请到丰巢柜取件
+482913	【银行】您正在向尾号4417的账户转账1250.00元，验证码482913，请勿告知他人
+482913	ワンタイムパスワード: 482913 有効期限は10分です
+482913	[Web발신] 본인확인 인증번호는 482913 입니다
+482913	OTP ของคุณคือ 482913 (Ref: ABCD)
+482913	Kode verifikasi: 482913. Berlaku 5 menit.
+482913	رمز الدخول 482913 صالح لمدة 10 دقائق
+482913	كلمة المرور لمرة واحدة: ٤٨٢٩١٣
+482913	आपका OTP है 482913
+48291376	Your code is 4829 1376
+48291376	Your code is 4829-1376. It works once.
+48291376	48 29 13 76 is your code
+4829	Your parcel is in the locker. Pick-up code: 4829
+4829	Ihr Paket liegt in der Paketstation. Abholcode 4829
+4829	取货码：4829，请尽快取餐
+482913	كلمة السر 482913
+-	【菜鸟驿站】您的包裹已到，凭12-3-4567到店取件
+-	Reply STOP to 82913 to unsubscribe.
+-	Use code SAVE20 at checkout
+-	Use code FLASH50 for 50% off
+-	Use code 482913 at checkout for free delivery
+-	Zip code 90210
+-	The area code is 0161
+-	The dress code is 1920s glamour
+-	The printer shows error code 5200
+-	The barcode number is 48291376
+-	Your verification code was entered wrong 3 times. Your account 48291376 is locked.
+-	Never share your code. Call 0900 1234 if in doubt
+-	We never ask for your PIN or password. Ref 482913.
+-	Your PIN has been sent to you by post. Questions? 0800 4829
+-	Your code expires at 14:05
+-	We changed the door code. Ask Sam for the new one, room 4829
+-	Order #4829 confirmed. Total 1250.00
+-	Invoice 2026-4829 is ready
+-	The code review is at 14:00 in room 1234
+-	Your case number is 482913
+-	Your ticket number is 482913
+-	Your booking 482913 is confirmed for 12 March 2026
+-	Reservation 482913, 2 nights, total 250 EUR
+-	Tracking number 48291376
+-	Track your parcel with 3SABCD1234567
+-	Ihre Bestellung 482913 wurde versendet
+-	Ihre Rechnung 482913 ist fällig
+-	PLZ 12345 ist richtig
+-	Votre commande 482913 a été expédiée
+-	Votre colis 482913 arrive demain entre 14h05 et 15h05
+-	Tu pedido 482913 está en camino
+-	Il tuo ordine 482913 è stato spedito
+-	Uw factuur 482913 van 1250 euro staat klaar
+-	Uw klantnummer is 482913
+-	Uw afspraak is op 12-03-2026 om 14:05. Afspraaknummer 482913.
+-	Text WIN to 4829 for a chance
+-	Bus 4829 leaves in 5 min
+-	Train 1234 is delayed by 20 minutes
+-	Your account balance is 48291
+-	Balance: 4829. Thank you
+-	You owe me 1250
+-	I will be there at 1430
+-	The meeting id is 48291376
+-	My new number is 48291376
+-	password reset? I sent it at 1405
+-	Steps today: 10482
+-	Tu saldo es 4829
+-	Kwota 1250 PLN zostala przelana
+-	Ваш баланс 4829 руб.
+-	您的快递单号48291376正在派送
+-	尾号4417的卡支出1250元，余额4829元
+-	ご注文番号482913を発送しました
+-	주문번호 482913 배송이 시작되었습니다
+-	Your data plan renews on 1 April 2027 for 1250 INR. Dial *123# for details.
+-	Happy new year 2027 everybody!!!
+-	Get 20% off with code SAVE20
+-	20% off with code 482913, today only
+-	Fehlercode 5200 beim Drucken
+-	Code d'erreur 5200
+-	Ring 4829 1376 and ask for the code
+-	The code is in the letter. My number: 4829 1376
+-	Choose 1 2 3 4 or 5
+-	The code word is 1 2 3 go
+-	Kod rabatowy 482913, -20%
+# From a look at this by somebody who had not written it: his list
+482913	[#] Your TikTok code is 482913. It's valid for 5 minutes. fJpzQvK2eu1
+482913	482913 is your Netflix verification code. We will never call or text you to ask for it.
+4829	Your Tinder code is 4829. Don't share @tinder.com #4829
+482913	<#> 482913 is your Snapchat code. Happy Snapping! LFsdf83kd0s
+48291	Your Signal verification code: 482-91
+482913	Your SIGNAL verification code: 482-913\n\nDo not share this code
+482913	Your Discord security code is: 482913
+482913	Revolut: your verification code is 482 913. Never share it with anyone, not even Revolut staff.
+482913	Wise: 482913 is your 6 digit code for paying 250.00 EUR to J. Smith. Don't share it.
+482913	482913 is your Coinbase verification code. Do not share this code with anyone. Our employees will never ask for the code.
+482913	Your bunq code: 482913. Not you? Block your card in the app.
+482913	(ID:1234) Your one time password is 482913.
+482913	DO NOT SHARE. Your Chase one-time code is 482913. We'll NEVER call, email or text you for this. Call 1-800-555-0123 if you didn't request it
+482913	Your Santander OTP is 482913. To pay GBP 25.00 at SHOP LTD with card ending 4417.
+482913	HSBC: To authorise your payment of GBP1250.00 to SHOP use code 482913. If this wasn't you call the number on your card
+482913	Barclays: NEVER share this code, even with us. Your passcode is 482913 for a new payment of £250.00 to J SMITH
+482913	Lloyds Bank: 482913 is the code to set up your new payee.
+482913	Amex SafeKey code: 482913 for a transaction of £35.99 at SHOP. Card ending 41007.
+482913	482913 is your One-Time Password (OTP) for transaction of INR 4,500.00 on card XX4417 at SHOP. OTPs are SECRET. DO NOT disclose it to anyone.
+482913	Dear Customer, OTP for login to NetBanking is 482913. Valid for 10 mins.
+4829	4829 is your OTP to login to Swiggy. Valid for 5 mins.
+482913	Your Airbnb verification code is 482913. Don't share this code with anyone; our employees will never ask for the code.
+4829	Your Airbnb security code is: 4829. Use this to finish verification.
+482913	Your Booking.com verification code is 482913
+482913	Your eBay security code is 482913. Don't share this code.
+482913	PayPal: Your security code is 482913. It expires in 10 minutes. Don't share this code with anyone.
+482913	482913 is your Twitter login code. Don't reply to this message with your code.
+482913	Your LinkedIn verification code is 482913.
+482913	Vinted: 482913 is your verification code
+482913	Marktplaats: Je code is 482913. Deel deze code met niemand.
+482913	DigiD: 482913 is uw code om in te loggen. Deel deze code nooit!
+482913	Uw code voor MijnOverheid is 482913
+482913	Rabobank: signeercode 482913 voor het wijzigen van uw adres
+4829	PostNL: je pakket ligt klaar bij het afhaalpunt, Dorpsstraat 12. Afhaalcode 4829. Neem je ID mee.
+482913	Ihr Code lautet: 482913. Er ist 5 Minuten gültig.
+482913	Sparkasse: Ihre SMS-TAN 482913 fuer die Ueberweisung von 125,00 EUR an DE12...3456
+482913	Dein WhatsApp-Code: 482-913\nGib diesen Code nicht weiter
+482913	Votre code WhatsApp : 482-913
+482913	Votre code de sécurité à usage unique est 482913. Ne le communiquez à personne.
+482913	BNP Paribas : Code 482913 pour valider votre paiement de 45,90 EUR
+482913	La Banque Postale - Code de validation: 482913
+482913	Su código de verificación de WhatsApp es 482-913
+482913	Bizum: tu clave es 482913
+482913	Tu clave de acceso es 482913
+482913	Código de segurança: 482913. Não compartilhe.
+482913	Seu token e 482913
+482913	Codice di sicurezza: 482913
+482913	Il codice per accedere è 482913
+482913	Kod BLIK: 482913
+482913	mBank: Operacja nr 3 z dn. 12-03-2026 Przelew na rach. 12...3456 kwota: 250,00 PLN haslo: 482913
+482913	Váš ověřovací kód je 482913.
+482913	Overovací kód: 482913
+482913	A belépési kód: 482913
+482913	Kodas: 482913
+482913	Din BankID-kod: 482913
+482913	Engangskoden din er 482913
+482913	Koodi: 482913
+482913	Ваш код 482913. Никому его не говорите
+482913	Код подтверждения Telegram: 482913
+482913	Никому не сообщайте код: 482913. Вход в СберБанк Онлайн.
+482913	Kodunuz 482913. Bu kodu kimseyle paylaşmayın.
+482913	Onay kodu: 482913
+482913	كود التحقق: 482913
+482913	رمز التأكيد 482913
+482913	Mã OTP của bạn là 482913
+482913	Kode verifikasi Anda: 482913
+482913	【微信】482913是你的登录验证码
+482913	【支付宝】验证码：482913，用于登录
+482913	お客様の認証コードは482913です
+482913	[카카오] 인증번호 482913
+# Codes too, in rarer words
+482913	Je beveiligingscode voor bol is 4 8 2 9 1 3
+482913	Your code is 482913 (expires in 10 min)
+482913	Code 482913 expires in 10 minutes
+482913	The code for your visit on 12-03-2026 is 482913
+482913	Your verification code is 482913, it's valid until 2026-03-12 14:05
+4829	Your garage door PIN is now 4829
+48291	Your access code for the building is 48291. Floor 3, room 12.
+482913	To reset your password enter 482913
+-	We got a request to reset your password. Your number is 482913
+# None: other numbers of a sender, near a word for a code
+-	Your password was changed. If this was not you call 0200000000
+-	Your password was changed. Not you? Contact us on 08001234.
+-	Vergeet je pincode niet mee te nemen. Klant 482913
+-	Never share your PIN. Your membership is 482913
+-	Never tell anybody your PIN. Meter reading: 48291
+-	We never ask for your password. Your balance is 25000 points
+-	We never ask for your password. Your new limit is 25000
+-	Bank: we never ask for your PIN. New loan offer up to 50000!
+-	Your password expires soon. Employee 482913
+-	Reminder: bring the code for the locker. The bill was 12500
+-	Kod pocztowy 12345
+-	Posta kodu 34710
+-	Codice postale 00184
+-	Codice fiscale 48291376
+-	Zipcode 90210
+-	My zipcode: 90210
+-	Postnummer 11122, portkod ändrad
+-	The country code is 0031
+-	Dresscode: casual. Party of 12345 people
+-	Error code 48291 on the washing machine, can you look it up?
+-	The error code is 0x80070057
+-	Your username is 482913 and your password is the one you chose
+-	User ID 482913. Password will follow by mail.
+-	Votre numéro client 482913. Le mot de passe vous sera envoyé.
+-	Ihr Kennwort kommt per Post. Mitglied 482913
+-	Tracking code 48291376
+-	Track your parcel with code 48291376
+-	Sort code 123456 account 12345678
+-	Sort code: 12-34-56 Account number: 12345678
+-	Our bank details: sort code 40-47-84, account 70872490
+-	BIC code 482913
+-	Seat 12345, booking code follows
+-	Use discount code 4829 today
+-	Use code 25OFF today: 25% off everything
+-	Win 5000! Text WIN to 48291. Code word: sun
+-	Vote with code 4829 to 48291
+-	He is learning to code since 2019
+-	Can you code? 5000 a month
+-	Meeting ID 482913, no password
+-	Zoom meeting ID: 829 1376 4829 Passcode: sunflower
+482913	Join Zoom Meeting ID: 829 1376 4829 Passcode: 482913
+-	Your PIN is blocked. Go to a branch, bring ID 48291376
+# WhatsApp, as it writes in each language
+482913	Your WhatsApp code: 482-913\n\nYou can also tap on this link to verify your phone: v.whatsapp.com/482913\n\nDon't share this code with others
+482913	Tu código de WhatsApp: 482-913\n\nTambién puedes tocar este enlace para verificar tu teléfono: v.whatsapp.com/482913\n\nNo compartas este código con nadie
+482913	Seu código do WhatsApp: 482-913\n\nVocê também pode tocar neste link para confirmar seu número: v.whatsapp.com/482913
+482913	Votre code WhatsApp : 482-913\n\nNe partagez pas ce code
+482913	Il tuo codice WhatsApp è 482-913\n\nNon condividere questo codice
+482913	Dein WhatsApp-Code: 482-913
+482913	Je WhatsApp-code: 482-913
+482913	Kode WhatsApp Anda: 482-913
+482913	Ваш код WhatsApp: 482-913
+482913	WhatsApp kodunuz: 482-913
+482913	आपका WhatsApp कोड: 482-913
+482913	رمز واتساب الخاص بك: 482-913
+482913	Twój kod WhatsApp: 482-913
+482913	Codul tău WhatsApp: 482-913
+482913	Your code for the room is 482913
+482913	Votre code pour la carte est 482913
+482913	Your code for the ticket: 482913
+482913	Votre code de confirmation pour la commande est 482913
+482913	Your code to pick up the package: 482913
+482913	Code für dein Paket: 482913
+482913	Code voor je pakket: 482913
+482913	Afhaalcode pakket 482913
+# Spanish banks, and texts without their accents, as many of them are sent
+482913	BBVA: 482913 es la clave para confirmar tu compra de 45,90 EUR
+482913	Clave: 482913
+482913	CaixaBank: Clave de firma 482913 para tu transferencia
+482913	Haslo: 482913
+482913	haslo SMS 482913
+482913	Sifreniz: 482913
+482913	Tek kullanimlik sifreniz 482913
+482913	Jelszo: 482913
+482913	Ma xac thuc cua ban la 482913
+482913	Ma xac nhan: 482913
+482913	Lozinka: 482913
+482913	Vaš jednokratni kod je 482913
+482913	Verifikacioni kod: 482913
+482913	Kodi yt eshte 482913
+482913	Din bekræftelseskode er 482913
+482913	Kóði: 482913
+482913	Cód. de verificação 482913
+482913	Kontrollkood: 482913
+482913	Votre clé de sécurité : 482913
+482913	Freischaltcode: 482913
+482913	Aktivierungs-PIN 482913
+-	Ihre Transaktionsnummer: 482913
+482913	482913 ist Ihr Bestätigungs-Code
+# Codes, in still more shapes and languages
+482913	Your code: 482913. Your order 48291376 is confirmed.
+4829	Use 4829 as your pickup code
+4829	Pickup code for order 48291376: 4829
+4829	Your delivery PIN is 4829. Give it to the driver.
+482913	Verification code for Example is 482913
+482913	482913 is your Example login code
+482913	482913 is your verification code for Example
+482913	Example: use code 482913 to sign in.
+482913	Hello! Your one time code is 482913, valid for 10 minutes.
+482913	Security code 482913. If you did not request this, ignore this text.
+482913	(482913) is your code
+482913	Code: 482913 - Example
+482913	Your access code for Example is 482913. It expires at 14:05.
+482913	To log in, enter 482913. Never share it.
+482913	Please enter the following code: 482913
+482913	Please use the code 482913 to complete your registration
+482913	Authorization code: 482913
+482913	One-time passcode (OTP): 482913
+482913	482913 is your Amazon OTP. Do not share it with anyone.
+482913	Amazon: 482913 is your code. Don't share it. If you didn't request it, deny here https://amazon.com/a/c/r/abcd1234
+482913	<#> Your Example code is: 482913 FA+9qCX9VSu
+4829	Hi, your table is ready. Door code: 4829
+4829	Welcome to Example Hotel. Your room is 204, the door PIN is 4829
+4829	Key box code 4829. Check in after 15:00.
+482913	Bunq: 482913 is je inlogcode
+482913	Je hebt een inlogcode aangevraagd: 482913
+482913	Uw verificatiecode voor Voorbeeld is: 482913
+482913	Uw eenmalige code is 482913. Deze is 5 minuten geldig.
+482913	Vul code 482913 in om je bestelling te bevestigen
+482913	Je beveiligingscode is 482913. Geef deze nooit door.
+4829	Ophaalcode voor bestelling 48291376: 4829
+4829	Je code voor de kluis is 4829
+482913	Ihr Einmalcode: 482913
+482913	Ihr Code für den Login ist 482913
+482913	Dein Bestätigungscode für Beispiel lautet: 482913
+482913	482913 ist Ihr Einmalpasswort
+482913	Verwenden Sie den Code 482913, um sich anzumelden.
+4829	Ihr Paket ist da. Abholcode: 4829
+482913	Ihre TAN lautet 482913. Betrag: 1250 EUR
+482913	Votre code est : 482913
+482913	482913 est votre code Exemple
+482913	Code 482913 : à saisir pour valider votre achat
+482913	Utilisez le code 482913 pour vous connecter à Exemple
+482913	Votre code d'accès temporaire est le 482913
+4829	Votre colis est arrivé. Code de retrait 4829
+482913	Tu código es 482913. No lo compartas.
+482913	482913 es tu código de verificación de Ejemplo
+482913	Usa el código 482913 para entrar en Ejemplo
+482913	Tu clave temporal es 482913
+482913	Código de confirmación: 482913. Válido por 10 minutos
+482913	O teu código é 482913
+482913	Use o código 482913 para entrar
+482913	482913 é o teu código de verificação
+482913	Código de verificação Exemplo: 482913
+482913	Il tuo codice è 482913
+482913	482913 è il tuo codice di verifica
+482913	Usa il codice 482913 per accedere
+482913	Codice di conferma 482913
+482913	Kod do logowania: 482913
+482913	Twój kod to 482913. Nie udostępniaj go nikomu.
+482913	482913 to Twój kod weryfikacyjny
+482913	Wpisz kod 482913, aby się zalogować
+482913	Váš kód je 482913
+482913	Ověřovací kód pro přihlášení: 482913
+482913	Az Ön kódja 482913
+482913	Codul dvs. este 482913
+482913	Doğrulama kodu: 482913
+482913	482913 Example doğrulama kodunuzdur
+482913	Din kod är 482913
+482913	Din engangskode er 482913
+482913	Bruk koden 482913 for å logge inn
+482913	Koodisi on 482913
+482913	Kirjautumiskoodi: 482913
+482913	Код для входа: 482913
+482913	482913 - код подтверждения
+482913	Ваш проверочный код 482913
+482913	Код: 482913. Никому не сообщайте
+482913	Ваш одноразовый пароль: 482913
+482913	Ваш код для Прикладу: 482913
+482913	Ο κωδικός σας είναι 482913
+482913	رمزك هو 482913
+482913	رمز الدخول الخاص بك هو: 482913
+482913	كود الخصوصية 482913
+482913	استخدم الرمز 482913 لتسجيل الدخول
+482913	כדי להתחבר, הקוד הוא 482913
+482913	आपका OTP 482913 है
+482913	482913 आपका सत्यापन कोड है
+482913	તમારો ઓટીપી છે 482913
+482913	482913 is your OTP for HDFC Bank NetBanking login. DO NOT SHARE.
+482913	OTP to login is 482913. Valid for 5 min. Example.in
+482913	482913 is OTP for txn of INR 1250.00 at SHOP on card ending 4417
+482913	Your OTP for registration is 482913
+482913	【示例】验证码482913，5分钟内有效
+482913	验证码：482913（10分钟内有效）
+482913	您的登录验证码为：482913
+482913	【示例】您的验证码：482913。请勿转发。
+482913	您的一次性密碼是 482913
+482913	確認コード: 482913
+482913	482913 が認証コードです
+482913	認証コードは 482913 です
+482913	인증번호 [482913] 타인에게 절대 알려주지 마세요
+482913	[예시] 인증번호는 [482913] 입니다.
+482913	รหัส OTP ของคุณคือ 482913
+482913	OTP=482913 สำหรับทำรายการ
+482913	Ma xac thuc: 482913
+482913	482913 la ma xac thuc cua ban
+482913	Kode OTP: 482913
+482913	482913 adalah kode verifikasi Anda
+482913	Kode keamanan Anda 482913
+4829	Your Uber code is 4829. Never share this code.
+4829	Lyft: your code is 4829
+A7K2P9	Your Example verification code is: A7K2P9
+K4T9XB	Steam Guard code: K4T9XB
+482913	Your Example account recovery code is 482913
+482913	Example: Your confirmation number is on the way. Your code is 482913.
+4829	4829 is your code for the door at the back
+482913	Your code for Tuesday's visit: 482913
+482913	Example code: 482913. Valid until 14:05 on 12/03.
+48291376	Your backup code: 48291376
+4829	Le code du portail est 4829
+4829A	Le code de la porte : 4829A
+4829	Code portail 4829
+4829	De code van de voordeur is 4829
+4829	Der Code für die Haustür ist 4829
+4829	The gate code is 4829, see you soon
+4829	wifi code 4829
+# None: numbers in texts that speak of codes, passwords and the like
+-	Your code was sent to 48291376
+-	We have sent a verification code to your phone 48291376
+-	A code has been sent to the number ending in 4417.
+-	Forward this code to 7726 if it looks strange
+-	OTP for txn of 4500 at SHOP has been declined
+-	Your OTP request for txn 48291376 has timed out
+-	Password changed for user 482913. Not you? Call 18000000000
+-	Your PIN for card 4417 was changed at the ATM in Main Street 1234
+-	Dear member 482913, your password expires in 5 days
+-	Please collect your order 482913 with the code in the app
+-	Your parcel 48291376 can be picked up with the code from your mail
+-	Verification code expired. Request a new one within 48291 seconds
+-	Your account 482913 needs a new password
+-	The password for the wifi is on the wall in room 4829
+-	COD amount 1250 to be paid on delivery
+-	COD order 48291376 is out for delivery
+-	Visit us: Shop 5, MG Road, Pune PIN 411001
+-	Deliver to pincode 400001 is not possible
+-	Your pin code 110001 is now served by us
+-	IFSC code SBIN0001234, account 48291376
+-	Branch code 012345
+-	Product code 48291 is back in stock
+-	Your lottery numbers 1234 5678, code word sunshine
+-	Class code review moved to 1430
+-	Password must have 8 to 1024 characters
+-	Your bill of 1250 is due. Pay with code in the app
+-	The code since 2019 says so
+-	Entry code changed on 2026
+-	Our code of 1987 still holds
+-	Use code WELCOME10 for your first order
+-	Your code SUMMER2026 is waiting
+-	Dein Gutscheincode 482913 wartet
+-	Code postal 75011 Paris
+-	Votre code a été envoyé au 48291376
+-	Votre mot de passe a été changé. Service client 48291376
+-	Votre code promo NOEL2026
+-	Votre colis 48291376 : code envoyé par mail
+-	Tu código fue enviado al 48291376
+-	Su clave vence en 2026
+-	Ha cambiado su clave. Si no fue usted llame al 48291376
+-	Código postal 28013 Madrid
+-	O seu código foi enviado para 48291376
+-	Il codice è stato inviato al 48291376
+-	Il tuo codice cliente 482913
+-	Hasło zostało zmienione. Infolinia 48291376
+-	Kod błędu 48291
+-	Nie podawaj nikomu kodu PIN. Klient 482913
+-	Ваш пароль изменён. Поддержка 88000000000
+-	Код ошибки 48291
+-	Код отправлен на номер 48291376
+-	Şifreniz değiştirildi. Müşteri no 482913
+-	Hata kodu 48291
+-	تم إرسال الرمز إلى 48291376
+-	الرمز البريدي 12345
+-	رمز الخطأ 48291
+-	आपका पिन कोड 110001 है
+-	您的密码已修改。客服电话 48291376
+-	验证码已发送至48291376
+-	邮编100000
+-	我们不会问您的密码。余额4829元
+-	Uw wachtwoord is gewijzigd. Klantenservice 48291376
+-	De code is verstuurd naar 48291376
+-	Neem je code mee naar kamer 4829
+-	De code voor kamer 4829 staat op je sleutel
+-	Uw pincode wordt per post gestuurd naar postcode 1011
+-	Ihr Kennwort wurde geändert. Hotline 48291376
+-	Der Code wurde an 48291376 gesendet
+-	Ihre PIN kommt per Post an PLZ 12345
+-	Ihr Code gilt bis 1430
+-	Koden er sendt til 48291376
+-	Your code is on its way! Order 48291376
+-	Never tell anyone your code. Sent by Bank 48291
+-	It takes 4829 steps to the code
+-	Somebody at 1430 asked for the code
+-	The code? It was 12 or 13, ask 48291376
+-	Confirm your payment of 4500 with the code we sent
+-	The amount is 4500, use the code from the app
+-	Password reset for account 48291376 was successful
+-	Case 48291: your password reset is done
+-	I sent the pin on 2026-01-05 at 1405
+-	Voting code 4829: vote now
+-	Your token number is 48, counter 4829
+-	Tokens left: 48291
+-	Your new password: see letter 48291376
+-	Your code works until 31122026
+-	Call 0800 1234, password sunshine
+-	The pin on the map is at number 1234
+-	Bowling: 1234 pins down
+-	Tan lines of 2026
+-	See you at the code club, room 1234, bring 5678
+# None: and more of these, in the places where a finder is most easily wrong
+-	We sent a code to the number 48291376
+-	Your code was sent to number 48291376
+-	We hebben een code gestuurd naar nummer 0600000012
+-	Der Code wurde an die Nummer 48291376 gesendet
+-	Le code a été envoyé au numéro 48291376
+-	Hemos enviado el código al número 48291376
+-	O código foi enviado para o número 48291376
+-	Il codice è stato inviato al numero 48291376
+-	Kod został wysłany na numer 48291376
+-	تم إرسال الرمز إلى الرقم 48291376
+-	To confirm your visit, call 48291376
+-	To confirm, come to gate 4829 at 9:00
+-	To activate your SIM, send 4829 to 12345
+-	To verify your account, use order number 48291376
+-	To log in, use your customer number 48291376 and the password you chose
+-	Use entrance 4 to confirm that you are there. Bus 4829 stops outside.
+-	Use bus 4829 to get to the exhibition
+-	Enter the building at number 4829
+-	Type STOP to 48291 to end these messages
+-	Reply YES to confirm your visit on 12 March 2026
+-	Reply STOP to 48291 to unsubscribe. Your code of conduct is on our website.
+-	Verify that you got 4829 points
+-	Please confirm receipt of invoice 482913
+-	Your verification is complete. Reference 482913
+-	Verification failed. Call 0800 4829 if you need help
+-	Your account was verified on 20261226
+-	Your new password was set on 12.03.2026 at 14:05
+-	Your password expires in 4829 minutes
+-	Password changed. Not you? Call 08001234
+-	Your PIN was changed. Questions? 48291376
+-	Never share your PIN, not even with us. Example Bank, 482913
+-	We never ask for your code. Example Bank 0800-4829
+-	Do not give the code to anybody who calls from 48291376
+-	Your code expired. Ask for a new one on 48291376
+-	The code is in the app. Order 48291376 waits for you.
+-	You asked for a code. It comes by mail to PO Box 48291.
+-	Open the app and enter the code there. Ticket 482913
+-	The gate code did not work, I am at number 4829
+-	I forgot the code again, was it something with 2024?
+-	The code has 4 digits, not 6. I will ask Ben.
+-	I paid 4829 for the car, the code for the alarm comes later
+-	Meet me at 1830, I will bring the code
+-	Source code review at 1400 in room 2204
+-	Our code base has 482913 lines now
+-	Zip code 48291
+-	My postcode is 4829 AB
+-	Mijn postcode is 4829 AB, huisnummer 12
+-	Uw afspraak is om 1430 uur. Neem uw pincode mee.
+-	Uw pakket 48291376 wordt vandaag bezorgd. Houd uw code bij de hand.
+-	Uw code is verlopen. Bel 0900-1234.
+-	U krijgt de code per post. Klantnummer 48291376
+-	Uw bestelling 48291376 staat klaar. De code staat in de app.
+-	Factuur 482913 is betaald
+-	Tik de code in bij de deur. Wij zitten op nr. 4829
+-	Ihre Kundennummer ist 48291376. Das Passwort haben Sie selbst gewählt.
+-	Ihre PIN wurde geändert. Fragen? 0800 482913
+-	Der Code kommt mit der Post. Ihre Vorgangsnummer: 48291376
+-	Ihr Termin am 12.03. um 1430 Uhr. Bitte bringen Sie den Code mit.
+-	Rechnung 482913 vom 12.03.2026 über 1250 EUR
+-	Ihre Sendung 48291376 ist unterwegs
+-	Votre commande 48291376 est prête. Le code est dans l'application.
+-	Votre code a expiré. Appelez le 48291376
+-	Votre numéro de client : 48291376. Gardez votre mot de passe secret.
+-	Le code postal est 48291
+-	Rendez-vous le 12 mars 2026 à 14h30, bâtiment 4829
+-	Su pedido 48291376 está listo. El código está en la aplicación.
+-	Su número de cliente es 48291376
+-	El código postal es 48291
+-	Saldo disponible: 4829 puntos
+-	A sua encomenda 48291376 chegou. O código está na aplicação.
+-	O seu número de cliente é 48291376
+-	O código postal é 4829-137
+-	Il tuo ordine 48291376 è pronto. Il codice è nell'app.
+-	Codice fiscale RSSMRA80A01H501U
+-	Il CAP è 48291
+-	Twoje zamówienie 48291376 jest gotowe. Kod znajdziesz w aplikacji.
+-	Kod pocztowy 48-291
+-	Ваш заказ 48291376 готов. Код придёт отдельно.
+-	Почтовый индекс 482913
+-	Код истёк. Позвоните 48291376
+-	Siparişiniz 48291376 hazır. Kodunuzu uygulamada bulabilirsiniz.
+-	Posta kodu 48291
+-	طلبك رقم 48291376 جاهز. الرمز في التطبيق.
+-	الرمز البريدي 48291
+-	رقم العميل 48291376
+-	您的订单48291376已发货，请注意查收
+-	您的验证码已过期。客服电话 95588
+-	邮政编码 482913
+-	【示例】您尾号4829的卡消费1250元
+-	ご注文番号 48291376 を発送しました。パスワードは変更されていません。
+-	郵便番号 482-9137
+-	주문번호 48291376 배송이 시작되었습니다
+-	우편번호 48291
+-	आपका ऑर्डर 48291376 भेज दिया गया है
+-	पिन कोड 482913
+-	Your A/c XX4829 is credited with INR 4829 on 26-12-26. Never share OTP or PIN.
+-	Rs 4829 debited from A/c 1234 at SHOP. Not you? Call 18000000. Do not share OTP.
+-	Dear Customer, bill of 4829 for 482913 is due. Pay with your UPI PIN.
+-	Recharge of 299 done for 9800000000. Txn 48291376. Never share OTP.
+-	Your train 12951 leaves from platform 4. PNR 4829137650. Do not share OTP with anyone.
+-	Delivery today. OTP will be sent to 9800000000. AWB 48291376
+-	Your table for 4 is booked for 20:15. Ref. 482913
+-	Flight KL1234 to gate D4829. Boarding 1405
+-	Bus 4829 is late. The new time is 1830.
+-	Lap 4829 done in 1405 seconds
+-	You have 1234 unread mails and 4829 photos
+-	Happy new year 2027!
+-	2026 was a good year. The code of the year too.
+-	Vote with code 4829 for Anna
+-	Get 20% off with code 482913
+-	Use code 482913 at checkout for free shipping
+-	Gutscheincode 482913: 10 EUR Rabatt
+-	Code promo 482913 : -20 % jusqu'au 12/03
+-	Código de descuento 482913
+-	Volg je pakket met code 48291376
+-	Your gift card code 48291376 is worth 50 EUR
+-	The error code is 4829
+-	Foutcode 4829: probeer het later opnieuw
+-	Dress code: 1920s
+-	Country code 0049, area code 4829
+-	Sort code 48-29-13, account 48291376
+-	SWIFT code EXAMNL2A, amount 4829
+-	Your username is 482913. You chose the password yourself.
+-	Seat 48291, the booking code follows
+# banks, parcels, doctors, prices, journeys, numbers to call; and the word "code" beside a number that is none
+-	ABN AMRO: vanaf 1 maart geldt een nieuwe daglimiet van 2500 euro. Bekijk uw instellingen in de app.
+-	Your card ending 8834 was used at PETROL 114 for GBP 62.40 on 14-03. Not you? Call 0800 555 0147
+-	Saldo disponible 1.284,55 EUR en su cuenta *4471 a fecha 12/03
+-	Your loan application 5538201 has been approved. Please visit our branch before 31 March.
+551932	ABN AMRO: gebruik 551932 om iDEAL-betaling van EUR 84,95 aan BOEKHANDEL te bevestigen.
+7719	Monzo: your card PIN reminder code is 7719. It works once.
+208846	Sparkasse: Auftrag 4417, Betrag 84,95 EUR, TAN 208846
+390175	Banca Sella: per autorizzare l'operazione di 129,00 EUR usa 390175. Non comunicarlo a nessuno.
+662190	Santander: su clave de firma es 662190 para la transferencia de 500 EUR a J. PEREZ.
+-	DHL: Ihre Sendung 00340434161094000000 kommt heute zwischen 14:10 und 15:40 Uhr.
+-	Votre colis 6A20481920334 sera livré demain entre 9h et 13h.
+-	GLS: Paket 40217733 liegt im Paketshop, Hauptstrasse 114, bis 21.03.
+-	Your driver Amir is 4 stops away. Track parcel JJD0002249917.
+60417	InPost: paczka czeka w paczkomacie KRA114. Kod odbioru: 60417. Odbierz do 14.03, 18:20.
+3390	Evri: give your driver code 3390 when your parcel arrives today.
+81526	Mondial Relay : votre colis est arrivé. Code de retrait 81526, relais TABAC DE LA GARE.
+4471	bpost: uw pakket ligt klaar in automaat 0418. Open het vakje met code 4471.
+A7K2	Amazon: your package is at the counter. Pickup code: A7K2. Bring ID.
+-	Tandarts Smit: uw afspraak is op dinsdag 14 maart om 10.20 uur. Afzeggen kan tot 24 uur vooraf op 020-5550147.
+-	Your test results are ready. Please ring the surgery on 0161 496 0147 after 14:00.
+-	Apotek: Ditt recept ar klart att hamta. Ordernummer 220418.
+-	Rappel : RDV avec le Dr Martin le 14/03 à 9h40, 114 rue Pasteur, 75015 Paris.
+-	Vaccination: dose 2 is due from 14 April. Book on 119.
+905513	NHS: your security code is 905513. It will expire in 10 minutes.
+274409	Doctolib : 274409 est votre code de vérification. Ne le partagez jamais.
+-	Flash sale! 50% off everything, today only. Use code SPRING50 at the till.
+-	Pizza Roma: your order of 24,50 is on its way, driver Luca +39 320 5550147
+-	Tesco Mobile: you have used 80% of your 5000 MB. Top up from 5 pounds.
+-	KPN: uw factuur van 42,50 staat klaar. Factuurnummer 90318844.
+-	Uw kassabon 11483 van 14-03: totaal 38,20 euro, u spaarde 38 punten.
+-	Ingresso 2 adulti, 1 bambino, fila 11, posti 114-116, ore 20:30.
+-	KLM: flight KL1007 on 14 Mar now departs at 16:45 from gate D57.
+-	Your train to Utrecht leaves from platform 11 at 08:47. Seat 114, coach 7.
+-	Boarding pass KLM KL1007, seat 21F, booking ref X7K2QP
+-	Taxi 114 is outside: grey Skoda, plate AB12 CDE.
+-	Bus 418 vertrekt over 6 minuten van halte 30114.
+5528	Your booking is confirmed. Door code for the flat: 5528. Check-in from 15:00.
+4417	Welcome! The key safe code is 4417, the wifi password is on the fridge.
+-	New number, it's Kim: 07700 900147. Delete the old one!
+-	Can you call Pieter back on 06 5550 0147? He says it is urgent
+-	Missed call from 0207 946 0147 at 13:22. 2 missed calls.
+-	Voicemail: you have 3 new messages. Dial 1233 to listen.
+-	Meet me at nr 4418, second floor, 20 min
+-	he scored 4418 points lol, new record
+-	Bestelling 88231907 is ontvangen. Bezorging tussen 14 en 17 maart.
+-	Case reference 5538201: we have received your documents.
+-	Gemeente Utrecht: uw aanvraag 2026-0418 is in behandeling.
+-	School: groep 7 is vrij op 14 maart. Meer info: school.example/nieuws/4418
+-	Your ticket number is C114. There are 6 people before you.
+-	Meter reading received: 048213. Thank you.
+730581	Signal: 730581 ist dein Bestätigungscode. Gib ihn nicht weiter.
+118204	Din engångskod är 118204. Giltig i 5 minuter.
+940277	Vahvistuskoodisi on 940277
+615038	Az Ön ellenőrző kódja: 615038
+327719	Ваш одноразовый код 327719 для входа в личный кабинет
+480162	您正在登录，验证码480162，10分钟内有效。如非本人操作，请忽略。
+5093	인증번호 [5093]를 입력해 주세요.
+871340	OTP anda ialah 871340. Jangan kongsi dengan sesiapa.
+204918	רק בשבילך: קוד האימות הוא 204918
+663027	رمز التحقق الخاص بك هو 663027
+-	Kortingscode: 4418 geeft u 10% korting tot en met zondag
+-	Rabattcode 551932 bis Sonntag, 15% auf alles
+-	Votre code promo 7719 est valable jusqu'au 31/03
+-	Your voucher code is 55193208. Spend it before 31 March.
+-	Gift card code: 6021-4418-7719. Balance 25.00
+-	Barcode 8711234567890 was not recognised at the till
+-	Scan QR code 4418 at the entrance
+-	Dress code: 1920s! Party starts 21:00
+-	Area code 0113 covers Leeds
+-	The country code is 31, then drop the zero
+-	Error code 4418 again on the washing machine. Do you know it?
+-	Foutcode 2207 op de cv-ketel, kun je bellen?
+-	Code oranje in het hele land, vanaf 1400 uur
+-	Bron: broncode van 4418 regels, veel succes
+-	Uw klantcode is 20418. Vermeld deze bij vragen.
+-	Codice cliente 551932, codice fiscale non presente
+-	Codice sconto PASQUA25 fino al 21/04
+-	Kundenkennwort? Ihre Kundennummer ist 551932
+-	Kod rabatowy 4418 wazny do 14.03
+-	Product code 77193 is back in stock
+-	Colour code 4418 is the grey one, isn't it?
+-	Class code for the lesson: room 4418
+-	Your PIN was changed on 14-03-2026 at 10:22. Not you? Call 0800 555 0147
+-	Your password was changed at 14:05. If this was not you, call 08005550147.
+-	We will never ask for your code. Questions? 0900 0147 (10 ct per minute)
+-	Enter the draw! Text WIN to 88442
+-	Reply STOP to 84412 to opt out
+-	To confirm your appointment reply 1, to cancel reply 2
+-	Please confirm: 4 people at 19:30 on 14 March, table 1204
+-	Verification failed for order 551932. Please try again.
+-	Your verification appointment is on 1403 at counter 11
+-	Ihr Termin zur Bestätigung: 14.03., Zimmer 1204
+-	Login on 14-03 at 10:22 from IP 203.0.113.44. Was this you?
+-	New sign-in from device SM-S921B on 14 March, 10:22
+551932	Nooit delen! Code: 551932. Hulp nodig? Bel 0900 0147
+551932	Order 77120934: enter 551932 to confirm the payment of EUR 1204.00
+4418	Your PIN is 4418. Change it at any cash machine.
+551932	Login von neuem Gerät (SM-S921B). Code: 551932
+551932	Your code to change your password at 14:05 is 551932.
+# there is one in it, but beside words of a shop's: better none than a wrong one
+-	Your voucher shop login code is 551932. Do not share it.

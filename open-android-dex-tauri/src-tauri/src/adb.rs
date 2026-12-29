@@ -18,6 +18,9 @@ pub fn resources_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
         .path()
         .resource_dir()
         .map_err(|e| format!("cannot resolve resource dir: {e}"))?;
+    // Tests run from a folder inside the one the app is built into.
+    #[cfg(test)]
+    let dir = dir.parent().map_or_else(|| dir.clone(), std::path::Path::to_path_buf);
     Ok(plain_path(dir).join("resources"))
 }
 
@@ -641,6 +644,8 @@ static LEFT_ALONE: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::ne
 pub fn adb_list_devices(app: tauri::AppHandle) -> Result<Vec<DeviceInfo>, String> {
     let raw = run_adb_quiet(&app, &["devices", "-l"])?;
     let mut devices = Vec::new();
+    // What adb's server numbers each connection with, by serial.
+    let mut numbers = HashMap::new();
     for line in raw.lines().skip_while(|l| !l.starts_with("List of")).skip(1) {
         let line = line.trim();
         if line.is_empty() || line.starts_with('*') {
@@ -671,6 +676,9 @@ pub fn adb_list_devices(app: tauri::AppHandle) -> Result<Vec<DeviceInfo>, String
                 match key {
                     "model" => model = value.replace('_', " "),
                     "product" => product = value.to_string(),
+                    "transport_id" => {
+                        numbers.insert(serial.to_string(), value.to_string());
+                    }
                     _ => {}
                 }
             }
@@ -755,7 +763,7 @@ pub fn adb_list_devices(app: tauri::AppHandle) -> Result<Vec<DeviceInfo>, String
         log::info!("devices: {summary}");
         *last = Some(summary);
     }
-    note_attached(&devices);
+    note_attached(&devices, &numbers);
     // "Every time the app runs": each phone, once per plug-in.
     see_to_child_process_limits(&app, &devices);
     // A phone an earlier run of the app left in airplane mode (tether/every.rs): once per plug-in too.
@@ -785,27 +793,42 @@ pub fn recent_devices(app: &tauri::AppHandle, fresh: Duration) -> Vec<DeviceInfo
 
 /// Since when each serial has been ready ("device") without a break: how long
 /// a cable has been in. One already there when this app first looked counts as
-/// in for long — nothing says otherwise.
-fn attached_since() -> &'static std::sync::Mutex<HashMap<String, Instant>> {
-    static SINCE: std::sync::OnceLock<std::sync::Mutex<HashMap<String, Instant>>> = std::sync::OnceLock::new();
+/// in for long — nothing says otherwise. Beside the time is adb's number for
+/// that connection. Each time a cable goes in it is another one, so a phone
+/// that was out and in again between two looks at the list was out all the same.
+type Attached = HashMap<String, (String, Instant)>;
+
+fn attached_since() -> &'static std::sync::Mutex<Attached> {
+    static SINCE: std::sync::OnceLock<std::sync::Mutex<Attached>> = std::sync::OnceLock::new();
     SINCE.get_or_init(Default::default)
 }
 
-fn note_attached(devices: &[DeviceInfo]) {
+fn note_attached(devices: &[DeviceInfo], numbers: &HashMap<String, String>) {
     static LOOKED: AtomicBool = AtomicBool::new(false);
     let first = !LOOKED.swap(true, Ordering::SeqCst);
     let now = Instant::now();
     let long_ago = now.checked_sub(Duration::from_secs(3600)).unwrap_or(now);
-    let mut since = attached_since().lock().unwrap();
-    since.retain(|serial, _| devices.iter().any(|d| d.serial == *serial && d.state == "device"));
-    for d in devices.iter().filter(|d| d.state == "device") {
-        since.entry(d.serial.clone()).or_insert(if first { long_ago } else { now });
+    let ready = devices.iter().filter(|d| d.state == "device");
+    let ready = ready.map(|d| (d.serial.as_str(), numbers.get(&d.serial).map_or("", String::as_str))).collect();
+    keep_attached(&mut attached_since().lock().unwrap(), &ready, if first { long_ago } else { now });
+}
+
+/// `ready`: the serials that are ready now, each with adb's number for it.
+fn keep_attached(since: &mut Attached, ready: &HashMap<&str, &str>, now: Instant) {
+    since.retain(|serial, (number, _)| ready.get(serial.as_str()) == Some(&number.as_str()));
+    for (serial, number) in ready {
+        since.entry(serial.to_string()).or_insert_with(|| (number.to_string(), now));
     }
 }
 
-/// How long `serial` has been ready without a break, if it is.
+/// Since when `serial` has been ready without a break, if it is.
+pub fn attached_at(serial: &str) -> Option<Instant> {
+    attached_since().lock().unwrap().get(serial).map(|(_, at)| *at)
+}
+
+/// How long that is.
 pub fn attached_for(serial: &str) -> Option<Duration> {
-    attached_since().lock().unwrap().get(serial).map(|t| t.elapsed())
+    attached_at(serial).map(|at| at.elapsed())
 }
 
 // ── Android's child-process limit ─────────────────────────────────────────
@@ -1287,23 +1310,47 @@ fn restore_store_path(app: &tauri::AppHandle) -> Option<PathBuf> {
 }
 
 /// phone ([`restore_key`]) → the values [`DESKTOP_GLOBALS`] held before we touched them.
-fn load_restore_map(app: &tauri::AppHandle) -> HashMap<String, HashMap<String, String>> {
-    restore_store_path(app)
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+type RestoreMap = HashMap<String, HashMap<String, String>>;
+
+fn load_restore_map(app: &tauri::AppHandle) -> RestoreMap {
+    restore_store_path(app).map(|p| read_records(&p)).unwrap_or_default()
 }
 
-fn save_restore_map(app: &tauri::AppHandle, map: &HashMap<String, HashMap<String, String>>) {
-    let Some(path) = restore_store_path(app) else {
-        return;
-    };
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
+fn read_records(path: &std::path::Path) -> RestoreMap {
+    std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+}
+
+/// Change what is on record, and return what `change` does. Nothing slow in
+/// it: what has to be asked of a phone is asked before.
+fn change_restore_map<T>(app: &tauri::AppHandle, change: impl FnOnce(&mut RestoreMap) -> T) -> T {
+    match restore_store_path(app) {
+        Some(path) => change_records(&path, change),
+        None => change(&mut RestoreMap::new()),
     }
-    if let Ok(json) = serde_json::to_string(map) {
-        let _ = std::fs::write(path, json);
+}
+
+/// One change at a time, each made to what the file says at that moment. With a
+/// copy each, a desktop that starts and the end of the texts in Linux on
+/// another thread would undo what the other had just written down, and with it
+/// the only word of what is to go back to a phone. Written beside the file and
+/// put in its place, so that an app that ends in the middle leaves one of the two.
+fn change_records<T>(path: &std::path::Path, change: impl FnOnce(&mut RestoreMap) -> T) -> T {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let before = read_records(path);
+    let mut map = before.clone();
+    let done = change(&mut map);
+    if map != before {
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let beside = path.with_extension("json.tmp");
+        let written = serde_json::to_vec(&map).map_err(std::io::Error::from).and_then(|json| std::fs::write(&beside, json));
+        if let Err(e) = written.and_then(|()| std::fs::rename(&beside, path)) {
+            log::warn!("what goes back to the phones could not be written down: {e}");
+        }
     }
+    done
 }
 
 /// Where each adb serial's phone identity is remembered: see [`restore_key`].
@@ -1376,14 +1423,14 @@ pub(crate) fn restore_key(app: &tauri::AppHandle, serial: &str) -> String {
     // A record kept under the route's serial, from before records were kept
     // by phone: it becomes the phone's, unless the phone already has one.
     if id != serial {
-        let mut map = load_restore_map(app);
-        if !map.contains_key(&id) {
-            if let Some(entry) = map.remove(serial) {
-                log::info!("the restore record for {serial} is now {id}'s, whichever way adb reaches it");
-                map.insert(id.clone(), entry);
-                save_restore_map(app, &map);
+        change_restore_map(app, |map| {
+            if !map.contains_key(&id) {
+                if let Some(entry) = map.remove(serial) {
+                    log::info!("the restore record for {serial} is now {id}'s, whichever way adb reaches it");
+                    map.insert(id.clone(), entry);
+                }
             }
-        }
+        });
     }
     known.lock().unwrap().insert(serial.to_string(), id.clone());
     id
@@ -1403,12 +1450,11 @@ pub(crate) fn restore_key(app: &tauri::AppHandle, serial: &str) -> String {
 /// alternative — waiting for a reading — is what records our own values later.
 fn snapshot_desktop_globals(app: &tauri::AppHandle, serial: &str, before: &HashMap<String, String>) {
     let key = restore_key(app, serial);
-    let mut map = load_restore_map(app);
     // Asked of the KEYS, not of the serial: `arm_perf_globals` can put an entry
     // on file holding nothing but the animation scales, and that entry says
     // nothing about the four below — treating it as "already snapshotted"
     // would leave the display profile with no recorded original values.
-    if map
+    if load_restore_map(app)
         .get(&key)
         .is_some_and(|saved| DESKTOP_GLOBALS.iter().all(|k| saved.contains_key(*k)))
     {
@@ -1427,11 +1473,12 @@ fn snapshot_desktop_globals(app: &tauri::AppHandle, serial: &str, before: &HashM
     // `arm_perf_globals` already recorded holds a value from BEFORE the mode
     // was switched on, and `before` here is a reading taken after it — writing
     // over it would record our own zero as the value to restore.
-    let entry = map.entry(key).or_default();
-    for (name, value) in before {
-        entry.entry(name.clone()).or_insert_with(|| value.clone());
-    }
-    save_restore_map(app, &map);
+    change_restore_map(app, |map| {
+        let entry = map.entry(key).or_default();
+        for (name, value) in before {
+            entry.entry(name.clone()).or_insert_with(|| value.clone());
+        }
+    });
 }
 
 /// Flip the switches for a freeform desktop display. `samsung_desktop`
@@ -1500,6 +1547,7 @@ pub fn adb_prepare_desktop(
 #[tauri::command(async)]
 pub fn adb_end_desktop(app: tauri::AppHandle, serial: String) -> Result<(), String> {
     restore_phone(&app, &serial);
+    crate::phonelink::look_again(&app, &serial);
     // Over for good, so the next desktop opens its window fresh.
     crate::scrcpy::forget_window(&app, &serial);
     Ok(())
@@ -1665,8 +1713,7 @@ fn undo_pointer_speed_script(saved: &HashMap<String, String>) -> String {
 /// it back is worse than the setting not taking.
 fn arm_pointer_speed(app: &tauri::AppHandle, serial: &str) -> bool {
     let key = restore_key(app, serial);
-    let mut map = load_restore_map(app);
-    if map
+    if load_restore_map(app)
         .get(&key)
         .is_some_and(|e| e.contains_key(&pointer_speed_slot()))
     {
@@ -1680,8 +1727,9 @@ fn arm_pointer_speed(app: &tauri::AppHandle, serial: &str) -> bool {
         return false;
     };
     log::info!("remembering system/{POINTER_SPEED}={before} on {serial} before the pointer speed");
-    map.entry(key).or_default().insert(pointer_speed_slot(), before);
-    save_restore_map(app, &map);
+    change_restore_map(app, |map| {
+        map.entry(key).or_default().entry(pointer_speed_slot()).or_insert(before);
+    });
     true
 }
 
@@ -1804,19 +1852,20 @@ pub fn undo_perf_globals(app: &tauri::AppHandle, serial: &str) -> String {
 /// permanent change.
 pub fn arm_perf_globals(app: &tauri::AppHandle, serial: &str) -> String {
     let key = restore_key(app, serial);
-    let mut map = load_restore_map(app);
-    let entry = map.entry(key).or_default();
-    if PERF_GLOBALS.iter().any(|k| !entry.contains_key(*k)) {
+    let saved = load_restore_map(app).remove(&key).unwrap_or_default();
+    if PERF_GLOBALS.iter().any(|k| !saved.contains_key(*k)) {
         let now = read_desktop_globals(app, serial);
-        for key in PERF_GLOBALS {
-            if entry.contains_key(key) {
-                continue;
+        change_restore_map(app, |map| {
+            let entry = map.entry(key).or_default();
+            for key in PERF_GLOBALS {
+                if entry.contains_key(key) {
+                    continue;
+                }
+                let before = now.get(key).cloned().unwrap_or_default();
+                log::info!("remembering {key}={before} on {serial} before Reduce quality");
+                entry.insert(key.to_string(), before);
             }
-            let before = now.get(key).cloned().unwrap_or_default();
-            log::info!("remembering {key}={before} on {serial} before Reduce quality");
-            entry.insert(key.to_string(), before);
-        }
-        save_restore_map(app, &map);
+        });
     }
     perf_globals_script()
 }
@@ -1920,30 +1969,28 @@ pub fn restore_phone(app: &tauri::AppHandle, serial: &str) {
          appops set {LAUNCHER_PACKAGE} ACCESS_RESTRICTED_SETTINGS default; \
          cmd appwidget revokebind --package {LAUNCHER_PACKAGE} --user 0; "
     ));
-    //    Remote access as the phone reports it, read once for the three things
-    //    below that remote access needs. Unreadable counts as on: each of them
-    //    then stays one session longer, while taking one away from a phone
-    //    whose remote access IS on would cut it off — and the next exit that
-    //    can read it tidies up.
-    let remote = crate::remote::phone_remote_status(app, serial);
-    let remote_on = remote.as_ref().map_or(true, |a| a.enabled);
-    if remote.is_none() {
+    //    What goes on on the phone without this computer, remote access and
+    //    the phone's texts in its Linux, as the phone reports it: read once for
+    //    the three things below that they need ([`taken_back`]).
+    let phone = crate::remote::phone_remote_status(app, serial);
+    let stays_on = phone.as_ref().map_or(true, |a| a.enabled || a.texts);
+    if phone.is_none() {
         log::warn!("{serial}: could not read remote access — keeping what it needs");
     }
-    //    WRITE_SECURE_SETTINGS stays while the launcher needs it — see
-    //    launcher_keeps_secure_settings.
-    if launcher_keeps_secure_settings(remote.as_ref()) {
-        log::info!("{serial}: the launcher keeps WRITE_SECURE_SETTINGS for Samsung's background slowdown switch");
-    } else {
+    let power_ours = power_exemption_is_ours(app, serial);
+    let taken = taken_back(phone.as_ref(), post_notifications_grant_is_ours(app, serial), power_ours);
+    if taken.secure_settings {
         script.push_str(&format!(
             "pm revoke {LAUNCHER_PACKAGE} android.permission.WRITE_SECURE_SETTINGS; "
         ));
+    } else {
+        log::info!("{serial}: the launcher keeps WRITE_SECURE_SETTINGS, which it needs without a computer");
     }
 
     // 3a. the touchpad notification's permission, Android 13 and later — but only
     //     when it was ours to give (grant_post_notifications). A runtime permission's
     //     revoke may end the app's processes; step 5 force-stops them anyway.
-    if post_notifications_grant_is_ours(app, serial) {
+    if taken.notifications {
         script.push_str(&format!(
             "pm revoke {LAUNCHER_PACKAGE} android.permission.POST_NOTIFICATIONS; "
         ));
@@ -1956,24 +2003,25 @@ pub fn restore_phone(app: &tauri::AppHandle, serial: &str) {
     //     the platform re-evaluates it on its own and there is no "unset".
     //     Collected here but run LAST, after step 5's broadcast — see there.
     let mut power_undo = String::new();
-    for (op, mode) in background_ops_undo(app, serial, remote_on) {
+    for (op, mode) in background_ops_undo(app, serial, stays_on) {
         power_undo.push_str(&format!("appops set {LAUNCHER_PACKAGE} {op} {mode}; "));
     }
     // …but only when it was ours to remove. "Unrestricted" battery that the
     // user chose on the phone is what keeps Remote access alive with no PC
     // around, and taking it away because a cable came out would end that.
-    // Remote access being ON counts as that choice too: switching it on during
-    // a session never shows the phone's own battery prompt (the session's
-    // exemption is already in place), so without this the first unplug would
-    // quietly take away what the user had just asked for.
-    if !power_exemption_is_ours(app, serial) {
-        log::info!("{serial}: battery exemption was the user's own — left in place");
-    } else if remote_on {
-        log::info!("{serial}: remote access is on — keeping the battery exemption it needs");
-    } else {
+    // Remote access being ON counts as that choice too, and so do the texts in
+    // Linux: switching remote access on during a session never shows the
+    // phone's own battery prompt (the session's exemption is already in
+    // place), so without this the first unplug would quietly take away what
+    // the user had just asked for.
+    if taken.power {
         power_undo.push_str(&format!(
             "dumpsys deviceidle whitelist -{LAUNCHER_PACKAGE}; "
         ));
+    } else if power_ours {
+        log::info!("{serial}: remote access or the texts in Linux are on — keeping the battery exemption they need");
+    } else {
+        log::info!("{serial}: battery exemption was the user's own — left in place");
     }
 
     // 4. the shell-uid window daemon. `[W]mDaemon` and not `WmDaemon`: -f
@@ -2053,16 +2101,18 @@ pub fn restore_phone(app: &tauri::AppHandle, serial: &str) {
     // phone with nothing left that knows how to take it off.
     if undone {
         let key = restore_key(app, serial);
-        let mut map = load_restore_map(app);
-        // The phone's record, and any left under another of its serials from
-        // before records were kept by phone: it is back to how it was, and
-        // none of them describes it any more.
         let identities = load_identities(app);
-        let before = map.len();
-        map.retain(|k, _| k != &key && k != serial && identities.get(k) != Some(&key));
-        if map.len() != before {
-            save_restore_map(app, &map);
-        }
+        change_restore_map(app, |map| {
+            // The phone's record, and any left under another of its serials from
+            // before records were kept by phone: it is back to how it was, and
+            // none of them describes it any more. But for what was left on the
+            // phone on purpose, which is still to be taken back one day.
+            let left = map.get(&key).map(|saved| records_left(saved, taken, !stays_on)).unwrap_or_default();
+            map.retain(|k, _| k != &key && k != serial && identities.get(k) != Some(&key));
+            if !left.is_empty() {
+                map.insert(key, left);
+            }
+        });
     }
 
     let forward = format!("tcp:{}", crate::wm::host_port(serial));
@@ -2253,6 +2303,8 @@ fn install_launcher(app: &tauri::AppHandle, serial: &str, apk: &str) -> Result<(
     if installed.is_ok() {
         // "Send to computer" looks at the new launcher once: its share entry may be had now.
         crate::send::launcher_installed(serial);
+        // And so does the card of the texts, which may have found one there that is none of this computer's.
+        crate::phonelink::look_again(app, serial);
     }
     installed
 }
@@ -2331,7 +2383,7 @@ fn install_launcher_once(app: &tauri::AppHandle, serial: &str, apk: &str) -> Res
 }
 
 /// The bundled launcher's SHA-256, hex, worked out once per build of it.
-fn bundled_apk_sha256(apk: &std::path::Path) -> Option<String> {
+pub(crate) fn bundled_apk_sha256(apk: &std::path::Path) -> Option<String> {
     use sha2::{Digest, Sha256};
     static CACHE: std::sync::Mutex<Option<(u64, std::time::SystemTime, String)>> = std::sync::Mutex::new(None);
     let meta = std::fs::metadata(apk).ok()?;
@@ -2388,6 +2440,33 @@ pub(crate) fn ensure_launcher_for_send(app: &tauri::AppHandle, serial: &str) -> 
     )
 }
 
+/// The same, for the phone's texts in its Linux (phonelink), pressed by a
+/// person. Its card has words of its own for each way this can go, so it gets
+/// the reason and not a sentence, and `asks` when the phone asks its owner.
+///
+/// Two things are done only after the person has said yes to them there.
+/// `linux_may_end`: the update goes on over a running Linux. `other_copy_goes`:
+/// a copy an update cannot replace is taken off first, as the desktop's start
+/// does ([`install_launcher`]), and a Linux inside it goes with it. Without
+/// that yes, such a copy stays and the reason is [`InstallNo::OtherCopy`].
+pub(crate) fn ensure_launcher_for_texts(
+    app: &tauri::AppHandle,
+    serial: &str,
+    linux_may_end: bool,
+    other_copy_goes: bool,
+    asks: impl FnOnce() + Send + 'static,
+) -> Result<(), NotPut> {
+    let install = if other_copy_goes { install_launcher } else { install_launcher_over_ours };
+    put_launcher_when(app, serial, "text messages in Linux", linux_may_end, install, asks)
+}
+
+/// The bundled launcher over any copy an update can replace, and otherwise nothing.
+fn install_launcher_over_ours(app: &tauri::AppHandle, serial: &str, apk: &str) -> Result<(), String> {
+    install_apk(app, serial, &ITS_PLACE, apk)?;
+    crate::send::launcher_installed(serial);
+    Ok(())
+}
+
 /// [`ensure_launcher`]'s body: `what` it is for, in the log; `linux`, the
 /// sentence while the phone's Linux runs; `failed`, how a failure starts.
 fn ensure_launcher_with(app: &tauri::AppHandle, serial: &str, what: &str, linux: &str, failed: &str) -> Result<(), String> {
@@ -2439,22 +2518,99 @@ pub(crate) fn put_launcher<A: HasAdb>(
     install: impl Fn(&A, &str, &str) -> Result<(), String>,
     asks: impl FnOnce() + Send + 'static,
 ) -> Result<(), NotPut> {
+    put_launcher_when(app, serial, what, false, install, asks)
+}
+
+/// Putting the launcher on a phone, and starting it anew there, one at a time:
+/// a desktop opens by itself as a phone is plugged in, and somebody switches
+/// its texts on in Linux a few seconds later. Side by side, the second install
+/// ends what the first had just started, and the desktop's start ends a setup
+/// of Linux that has just begun. One after the other, the second finds the
+/// launcher there and leaves it alone.
+#[derive(Default)]
+struct LauncherTurn {
+    held: std::sync::Mutex<()>,
+    /// Whether the phone has asked its owner about the install whoever holds it is at.
+    asked: std::sync::Mutex<Arc<AtomicBool>>,
+}
+
+impl LauncherTurn {
+    /// Waits for it. An install in front of this one may be waiting for the
+    /// phone's owner, minutes on end, and says so only where it was started: a
+    /// desktop that opens says nothing on the card of the texts, and the other
+    /// way round. So whoever waits calls its own `asks` as well.
+    fn wait(&self, asks: impl FnOnce()) -> std::sync::MutexGuard<'_, ()> {
+        let mut asks = Some(asks);
+        loop {
+            match self.held.try_lock() {
+                Ok(turn) => return turn,
+                Err(std::sync::TryLockError::Poisoned(e)) => return e.into_inner(),
+                Err(std::sync::TryLockError::WouldBlock) => {}
+            }
+            if self.asked.lock().unwrap().load(Ordering::SeqCst) {
+                if let Some(asks) = asks.take() {
+                    asks();
+                }
+            }
+            thread::sleep(Duration::from_millis(200));
+        }
+    }
+
+    /// For the one that holds it, before its install: what its watch sets. A
+    /// new one each time, so that a watch that comes late says nothing of the next.
+    fn asks_nothing_yet(&self) -> Arc<AtomicBool> {
+        let asked = Arc::new(AtomicBool::new(false));
+        *self.asked.lock().unwrap() = asked.clone();
+        asked
+    }
+}
+
+fn launcher_turn(serial: &str) -> Arc<LauncherTurn> {
+    static TURNS: std::sync::Mutex<Option<HashMap<String, Arc<LauncherTurn>>>> = std::sync::Mutex::new(None);
+    // The phone itself, where the list knows it: it may be here by its cable and over Wi-Fi at once.
+    let known = props_cache().lock().unwrap().get(serial).and_then(|p| p.hardware_serial.clone());
+    let phone = known.unwrap_or_else(|| serial.to_string());
+    TURNS.lock().unwrap().get_or_insert_with(HashMap::new).entry(phone).or_default().clone()
+}
+
+/// [`put_launcher`], which with `linux_may_end` goes on over a running Linux:
+/// somebody was asked, and said that it may close.
+fn put_launcher_when<A: HasAdb>(
+    app: &A,
+    serial: &str,
+    what: &str,
+    linux_may_end: bool,
+    install: impl Fn(&A, &str, &str) -> Result<(), String>,
+    asks: impl FnOnce() + Send + 'static,
+) -> Result<(), NotPut> {
     let apk = app.adb_folder().map_err(NotPut::Failed)?.join("openandroiddex-launcher.apk");
     if !apk.exists() {
         return Err(NotPut::NoApk);
     }
+    let turn = launcher_turn(serial);
+    let mut asks = Some(asks);
+    let _turn = turn.wait(|| {
+        if let Some(asks) = asks.take() {
+            asks();
+        }
+    });
     let (this_build, linux_running) = installed_launcher(app, serial, &apk);
     if this_build {
         return Ok(());
     }
-    if linux_running {
+    if linux_running && !linux_may_end {
         return Err(NotPut::LinuxRuns);
     }
     log::info!("installing {} for {what}", apk.display());
-    let (done, asked) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
-    watch_for_install_prompt(app, serial, done.clone(), asked.clone(), asks);
+    let (done, asked) = (Arc::new(AtomicBool::new(false)), turn.asks_nothing_yet());
+    watch_for_install_prompt(app, serial, done.clone(), asked.clone(), move || {
+        if let Some(asks) = asks {
+            asks();
+        }
+    });
     let installed = install(app, serial, &apk.to_string_lossy());
     done.store(true, Ordering::SeqCst);
+    turn.asks_nothing_yet();
     installed.map_err(|e| {
         log::warn!("{LAUNCHER_PACKAGE} did not install for {what}: {e}");
         if asked.load(Ordering::SeqCst) { NotPut::Asked } else { NotPut::Failed(e) }
@@ -2478,13 +2634,58 @@ pub(crate) fn install_over(app: &impl HasAdb, serial: &str, apk: &str) -> Result
 #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 pub(crate) fn launcher_at_work(app: &impl HasAdb, serial: &str) -> bool {
     let ask = format!(
-        "pidof {LAUNCHER_PACKAGE}:linux >/dev/null && echo busy; \
-         pgrep -f '[W]mDaemon' >/dev/null && echo busy; \
+        "{}; pgrep -f '[W]mDaemon' >/dev/null && echo busy; \
          dumpsys activity services {LAUNCHER_PACKAGE} | grep -q isForeground=true && echo busy; \
          dumpsys activity activities | grep ResumedActivity | grep -q {LAUNCHER_PACKAGE}/ && echo busy; \
-         echo asked"
+         echo asked",
+        linux_runs()
     );
-    !run_adb_quiet(app, &["-s", serial, "shell", &ask]).is_ok_and(|said| said.contains("asked") && !said.contains("busy"))
+    let quiet = |said: String| said.contains("asked") && !said.contains("busy") && !said.contains(LINUX_RUNS);
+    !run_adb_quiet(app, &["-s", serial, "shell", &ask]).is_ok_and(quiet)
+}
+
+/// What [`linux_runs`] prints.
+const LINUX_RUNS: &str = "linux-running";
+
+/// For the phone's shell: says so where the launcher's Linux is running, or is
+/// being set up. Its service is started then. That its process is there says
+/// less: the launcher's end of the texts lives in it as well, and it stays for a
+/// while after Linux has ended. Whoever has none was asked to close it. Where
+/// Android does not answer about the service, the process counts.
+fn linux_runs() -> String {
+    format!(
+        "pidof {LAUNCHER_PACKAGE}:linux >/dev/null && case \"$(dumpsys activity services {LAUNCHER_PACKAGE}/.LinuxService)\" in \
+         *startRequested=true*) echo {LINUX_RUNS};; *'ACTIVITY MANAGER SERVICES'*) ;; *) echo {LINUX_RUNS};; esac"
+    )
+}
+
+/// What an install failed on, as far as adb's words tell.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum InstallNo {
+    /// The phone takes no apps from a computer until its owner allows it ([`is_install_restricted`]).
+    Restricted,
+    /// The phone has no room for it.
+    NoRoom,
+    /// The copy on the phone is signed with another key: it would have to be taken off first.
+    OtherCopy,
+    /// It is a newer one, on a phone that does not go back to an older.
+    Newer,
+    /// Something else.
+    Else,
+}
+
+pub(crate) fn install_no(err: &str) -> InstallNo {
+    if is_install_restricted(err) {
+        InstallNo::Restricted
+    } else if err.contains("INSUFFICIENT_STORAGE") || err.contains("not enough space") {
+        InstallNo::NoRoom
+    } else if is_signature_conflict(err) {
+        InstallNo::OtherCopy
+    } else if is_version_downgrade(err) {
+        InstallNo::Newer
+    } else {
+        InstallNo::Else
+    }
 }
 
 /// Why the launcher did not install, as the one line a window's note has —
@@ -2492,14 +2693,14 @@ pub(crate) fn launcher_at_work(app: &impl HasAdb, serial: &str) -> bool {
 /// APK is in it, and a phone's stack trace, and the desktop's own words for it
 /// run to a paragraph.
 fn not_installed(err: &str, failed: &str) -> String {
-    let why = if is_install_restricted(err) {
-        "your phone doesn't allow installs from a computer (on Xiaomi: Developer options → Install via USB)"
-    } else if err.contains("INSUFFICIENT_STORAGE") || err.contains("not enough space") {
-        "your phone is out of space"
-    } else if is_signature_conflict(err) {
-        "uninstall Open Android DeX on your phone, then try again"
-    } else {
-        return if failed.ends_with("on your phone") { failed.to_string() } else { format!("{failed} on your phone") };
+    let why = match install_no(err) {
+        InstallNo::Restricted => "your phone doesn't allow installs from a computer (on Xiaomi: Developer options → Install via USB)",
+        InstallNo::NoRoom => "your phone is out of space",
+        InstallNo::OtherCopy => "uninstall Open Android DeX on your phone, then try again",
+        // Not "uninstall it" for a newer one: Linux would go with it, and nothing is wrong with it.
+        InstallNo::Newer | InstallNo::Else => {
+            return if failed.ends_with("on your phone") { failed.to_string() } else { format!("{failed} on your phone") };
+        }
     };
     format!("{failed}: {why}")
 }
@@ -2516,20 +2717,28 @@ fn installed_launcher(app: &impl HasAdb, serial: &str, apk: &std::path::Path) ->
             "shell",
             // `; true`: a Linux that is not running fails the `pidof`, and a
             // shell that exits 1 hands back no answer at all.
-            &format!(
-                "p=$(pm path {LAUNCHER_PACKAGE} | head -n 1) && sha256sum \"${{p#package:}}\"; \
-                 pidof {LAUNCHER_PACKAGE}:linux >/dev/null && echo linux-running; true"
-            ),
+            &format!("p=$(pm path {LAUNCHER_PACKAGE} | head -n 1) && sha256sum \"${{p#package:}}\"; {}; true", linux_runs()),
         ],
     )
     .unwrap_or_default();
-    (same_build(&out, bundled_apk_sha256(apk).as_deref()), out.contains("linux-running"))
+    (same_build(&out, bundled_apk_sha256(apk).as_deref()), out.contains(LINUX_RUNS))
 }
 
 /// Whether `sha256sum`'s answer about the installed APK is `bundled`.
 fn same_build(sha256sum: &str, bundled: Option<&str>) -> bool {
     let installed = sha256sum.split_whitespace().next().unwrap_or("");
     installed.len() == 64 && bundled == Some(installed)
+}
+
+/// The launcher this app brings, by its SHA-256: a phone's texts are started
+/// only in a build of it that this computer knows (phonelink).
+pub(crate) fn bundled_launcher_sha256(app: &tauri::AppHandle) -> Option<String> {
+    bundled_apk_sha256(&app.adb_folder().ok()?.join("openandroiddex-launcher.apk"))
+}
+
+/// The launcher's Linux is running on the phone.
+pub(crate) fn phone_linux_runs(app: &tauri::AppHandle, serial: &str) -> bool {
+    run_adb_quiet(app, &["-s", serial, "shell", &format!("{}; true", linux_runs())]).is_ok_and(|out| out.contains(LINUX_RUNS))
 }
 
 /// Packages whose window in front, while the launcher installs, means the
@@ -2607,6 +2816,8 @@ pub fn adb_start_launcher(
         log::error!("launcher APK missing from the bundle: {}", apk.display());
         return Err("bundled openandroiddex-launcher.apk not found".into());
     }
+    let turn = launcher_turn(&serial);
+    let _turn = turn.wait(phone_asks(&app, &serial));
     let (this_build, linux_running) = if resume { (false, false) } else { installed_launcher(&app, &serial, &apk) };
     // Installing the same APK again would stop the package — `install -r`
     // does — and its Linux with it, for nothing: a dev app restarting, or a
@@ -2625,10 +2836,11 @@ pub fn adb_start_launcher(
     } else if !resume {
         let apk_str = apk.to_string_lossy().to_string();
         log::info!("installing {}", apk.display());
-        let (done, asked) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        let (done, asked) = (Arc::new(AtomicBool::new(false)), turn.asks_nothing_yet());
         watch_for_install_prompt(&app, &serial, done.clone(), asked.clone(), phone_asks(&app, &serial));
         let installed = install_launcher(&app, &serial, &apk_str);
         done.store(true, Ordering::SeqCst);
+        turn.asks_nothing_yet();
         installed.map_err(|e| {
             if asked.load(Ordering::SeqCst) {
                 format!(
@@ -2734,26 +2946,7 @@ pub fn adb_start_launcher(
              bar that app windows can cover, and the desktop's escape bar will not appear"
         );
     }
-    // The cable-pulled undo's permission. A restarting adbd kills the window
-    // daemon with everything else adb started — measured on SM-S938B, adbd
-    // restarts three seconds after every unplug, before the daemon's switch
-    // trips — so the launcher keeps a copy of that switch and puts the
-    // settings back itself (UnplugWatch). A development permission, so neither
-    // this grant nor restore_phone's revoke stops the app. A launcher too old
-    // to declare it is refused, and the undo stays the daemon's alone.
-    match run_adb(
-        &app,
-        &[
-            "-s",
-            &serial,
-            "shell",
-            &format!("pm grant {LAUNCHER_PACKAGE} android.permission.WRITE_SECURE_SETTINGS"),
-        ],
-    ) {
-        Ok(_) => log::info!("WRITE_SECURE_SETTINGS granted — the launcher can undo the session if the cable is pulled"),
-        Err(e) => log::warn!("WRITE_SECURE_SETTINGS not granted ({e}) — a pulled cable leaves the undo to the window daemon"),
-    }
-    grant_post_notifications(&app, &serial);
+    let_launcher_run_alone(&app, &serial);
     // Shared-folder permission, for the Linux feature's /sdcard/LinuxOnDeX.
     //
     // MediaProvider gates TOP-LEVEL names on shared storage, so the launcher
@@ -2837,7 +3030,6 @@ pub fn adb_start_launcher(
              system's bind-confirmation dialog"
         ),
     }
-    exempt_from_power_saving(&app, &serial);
     start_wmd(&app, &serial);
 
     // fresh task, pinned fullscreen (windowingMode 1): the launcher IS the
@@ -2903,6 +3095,7 @@ pub fn adb_start_launcher(
     // prunes the package's services out of `enabled_notification_listeners`
     // too, so granting first would be wiped microseconds later.
     enable_notification_listener(&app, &serial);
+    crate::phonelink::look_again(&app, &serial);
     log::info!(
         "── launcher deployed in {}ms ──",
         deploy_started.elapsed().as_millis()
@@ -2910,6 +3103,80 @@ pub fn adb_start_launcher(
 
     Ok(started_out)
 }
+
+/// What the launcher needs to go on by itself, with nobody looking at it and
+/// the cable out: for a desktop, and for the phone's texts in its Linux
+/// (phonelink), which this is called for before they are switched on. Android
+/// refuses an app in the background the service that carries them unless it is
+/// exempt from battery optimisation.
+///
+/// Whose each grant was is recorded. What this app gave, the end of a desktop
+/// session takes back, or the texts going off, once nothing on the phone lives
+/// on it any more ([`taken_back`]).
+pub(crate) fn let_launcher_run_alone(app: &tauri::AppHandle, serial: &str) {
+    grant_secure_settings(app, serial);
+    grant_post_notifications(app, serial);
+    exempt_from_power_saving(app, serial);
+}
+
+/// [`let_launcher_run_alone`] for the phone's texts, with no desktop around it:
+/// in its turn, so that somebody who is just taking the same back
+/// ([`take_back_after_texts`]) is through with that first.
+pub(crate) fn let_texts_run_alone(app: &tauri::AppHandle, serial: &str) {
+    let turn = launcher_turn(serial);
+    let _turn = turn.wait(|| {});
+    let_launcher_run_alone(app, serial);
+}
+
+/// WRITE_SECURE_SETTINGS, for two things the launcher does without a computer.
+///
+/// The cable-pulled undo. A restarting adbd kills the window daemon with
+/// everything else adb started — measured on SM-S938B, adbd restarts three
+/// seconds after every unplug, before the daemon's switch trips — so the
+/// launcher keeps a copy of that switch and puts the settings back itself
+/// (UnplugWatch). And its helper: after a restart of the phone the launcher
+/// starts that itself over the phone's own Wireless debugging, which it has to
+/// switch on for the moment (PhoneHelperStart).
+///
+/// A development permission, so neither this grant nor taking it back stops
+/// the app. A launcher too old to declare it is refused, and the undo stays
+/// the daemon's alone.
+fn grant_secure_settings(app: &tauri::AppHandle, serial: &str) {
+    const PERMISSION: &str = "android.permission.WRITE_SECURE_SETTINGS";
+    let not_granted = |e: String| {
+        log::warn!(
+            "WRITE_SECURE_SETTINGS not granted ({e}) — a pulled cable leaves the undo to the window daemon, \
+             and the launcher's helper needs a computer after each restart of the phone"
+        )
+    };
+    // How it was is written down before anything is given. The cable can go out, or this app be
+    // closed, between a grant and its answer, and a grant that stands in no record is never taken
+    // back. So without an answer nothing is given either.
+    let state = format!("dumpsys package {LAUNCHER_PACKAGE} | grep -m1 '{PERMISSION}: granted=' || true");
+    let had_it = match run_adb_quiet(app, &["-s", serial, "shell", &state]) {
+        Ok(before) => before.contains("granted=true"),
+        Err(e) => return not_granted(e),
+    };
+    remember_grant(app, serial, SECURE_SETTINGS_GRANT_KEY, !had_it);
+    if had_it {
+        log::info!("the launcher has WRITE_SECURE_SETTINGS already");
+        return;
+    }
+    match run_adb(app, &["-s", serial, "shell", &format!("pm grant {LAUNCHER_PACKAGE} {PERMISSION}")]) {
+        Ok(_) => log::info!("WRITE_SECURE_SETTINGS granted — the launcher can undo a session if the cable is pulled, and start its helper by itself"),
+        Err(e) => {
+            // The phone's own no, and not a way to it that broke: there is nothing to take back.
+            if e.contains("Exception") {
+                forget_grant(app, serial, SECURE_SETTINGS_GRANT_KEY);
+            }
+            not_granted(e);
+        }
+    }
+}
+
+/// Key in the per-serial restore map: "1" when THIS app gave the launcher
+/// WRITE_SECURE_SETTINGS, "0" when it had it already.
+const SECURE_SETTINGS_GRANT_KEY: &str = "secure_settings_granted_by_us";
 
 /// The app-ops that decide whether the launcher may do anything while it is not
 /// the foreground app. Granted on deploy, put back on exit by
@@ -2923,9 +3190,146 @@ const BACKGROUND_OPS: [&str; 2] = ["RUN_IN_BACKGROUND", "RUN_ANY_IN_BACKGROUND"]
 /// (SamsungSlowdown). So it stays while remote access is on, while the
 /// slowdown is still the launcher's to switch back on (`slowdown_ours`), and
 /// when remote access could not be read at all. WmDaemon's unplug clean-up
-/// follows the same rule.
+/// follows the same rule. It stays with the phone's texts on in its Linux,
+/// too: after a restart of the phone the launcher starts the part that reads
+/// them with it.
 fn launcher_keeps_secure_settings(remote: Option<&dexremote::usb::PhoneAnswer>) -> bool {
-    remote.map_or(true, |a| a.enabled || a.slowdown_ours)
+    remote.map_or(true, |a| a.enabled || a.slowdown_ours || a.texts)
+}
+
+/// What goes back of what [`let_launcher_run_alone`] gave.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct TakenBack {
+    secure_settings: bool,
+    notifications: bool,
+    /// The exemption from battery optimisation; and the background use its
+    /// owner had restricted is restricted again.
+    power: bool,
+}
+
+/// The rule for it. `phone` is what the launcher says of itself, read once for
+/// all three; the other two, whether that grant was this app's own.
+///
+/// Each stays while something on the phone lives on it with the computer gone:
+/// remote access, and the phone's texts in its Linux. Unreadable counts as on.
+/// The phone can be pulled off the cable before the question is asked, or
+/// between the question and the undo, and what is taken away from a phone whose
+/// texts ARE on would end them at its next restart with nobody there to see
+/// why. So each then stays, with the record of whose it was ([`records_left`]),
+/// and the next end of a session that can read it tidies up.
+fn taken_back(phone: Option<&dexremote::usb::PhoneAnswer>, notifications_ours: bool, power_ours: bool) -> TakenBack {
+    let remote = phone.map_or(true, |a| a.enabled);
+    let texts = phone.map_or(true, |a| a.texts);
+    TakenBack {
+        secure_settings: !launcher_keeps_secure_settings(phone),
+        notifications: notifications_ours && !texts,
+        power: power_ours && !remote && !texts,
+    }
+}
+
+/// Of a phone's record, the grants of this app's that `taken` left on the
+/// phone: they are still this app's to take back, at a later end. Without this
+/// the next deploy reads them as the owner's own, and they stay for good.
+/// `ops_restricted`: the owner's restriction of the background use was put back.
+fn records_left(saved: &HashMap<String, String>, taken: TakenBack, ops_restricted: bool) -> HashMap<String, String> {
+    saved
+        .iter()
+        .filter(|(key, value)| match key.as_str() {
+            SECURE_SETTINGS_GRANT_KEY => !taken.secure_settings && *value == "1",
+            POST_NOTIFICATIONS_GRANT_KEY => !taken.notifications && *value == "1",
+            POWER_EXEMPTION_KEY => !taken.power && *value == "1",
+            key => key.starts_with(BACKGROUND_OP_KEY) && !ops_restricted,
+        })
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect()
+}
+
+/// What the phone's part (the launcher's LinkShell) takes away itself when it
+/// hears that the texts are off, for the case that it did not run just then: the
+/// app-op that let it mark texts as read goes back to Android's own value
+/// ("default" would be kept as one more mode), and its list of what was sent
+/// from Linux, ids and times, goes. After the launcher's "off": a part that still
+/// serves would set the op again.
+fn left_by_the_texts_part() -> String {
+    let sent = format!("/data/local/tmp/{LAUNCHER_PACKAGE}.texts-sent");
+    format!("cmd appops set com.android.shell WRITE_SMS ignore; rm -f {sent} {sent}.new")
+}
+
+/// The phone's texts were switched off in its Linux (phonelink): what the
+/// launcher was given for them goes back, by the rule a session's end follows.
+///
+/// Not while a desktop is open there (`desktop_open`): it lives on the same
+/// grants, and its own end does this. A desktop that is just being started has
+/// its turn first, or comes after this and finds what it gives not given yet.
+/// POST_NOTIFICATIONS waits for such an end in any case. Taking it back can end
+/// the launcher's processes, and Linux, which stays, is one of them. Only what
+/// a record says this app gave: a phone whose texts another computer switched
+/// on has none here.
+///
+/// False when the phone did not hear it, and it is still to be done. Also while
+/// the launcher counts the texts as on: they are again, or it has something of
+/// its own to put back. The phone's Wireless debugging, which it had switched on
+/// to start its part, it can switch off only with what it was given. And with a
+/// click at work by now (`clicked`): that has given the same anew, and the phone
+/// is about to hear "on".
+pub(crate) fn take_back_after_texts(
+    app: &tauri::AppHandle,
+    serial: &str,
+    clicked: impl Fn() -> bool,
+    desktop_open: impl Fn() -> bool,
+) -> bool {
+    let turn = launcher_turn(serial);
+    let _turn = turn.wait(|| {});
+    let phone = crate::remote::phone_remote_status(app, serial);
+    if phone.as_ref().is_some_and(|a| a.texts) || clicked() {
+        return false;
+    }
+    if let Err(e) = run_adb_timeout(app, &["-s", serial, "shell", &left_by_the_texts_part()], RESTORE_TIMEOUT) {
+        log::warn!("{serial}: what the part that read the texts may have left could not be tidied up ({e})");
+        return false;
+    }
+    if desktop_open() {
+        return true;
+    }
+    let key = restore_key(app, serial);
+    let saved = load_restore_map(app).remove(&key).unwrap_or_default();
+    let ours = |key: &str| saved.get(key).is_some_and(|v| v == "1");
+    let stays_on = phone.as_ref().map_or(true, |a| a.enabled || a.texts);
+    let taken = taken_back(phone.as_ref(), false, ours(POWER_EXEMPTION_KEY));
+    let taken = TakenBack { secure_settings: taken.secure_settings && ours(SECURE_SETTINGS_GRANT_KEY), ..taken };
+    let mut script = String::new();
+    if taken.secure_settings {
+        script.push_str(&format!("pm revoke {LAUNCHER_PACKAGE} android.permission.WRITE_SECURE_SETTINGS; "));
+    }
+    if saved.keys().any(|k| k.starts_with(BACKGROUND_OP_KEY)) {
+        for (op, mode) in background_ops_undo(app, serial, stays_on) {
+            script.push_str(&format!("appops set {LAUNCHER_PACKAGE} {op} {mode}; "));
+        }
+    }
+    if taken.power {
+        script.push_str(&format!("dumpsys deviceidle whitelist -{LAUNCHER_PACKAGE}; "));
+    }
+    if script.is_empty() {
+        // Without the phone's word for its remote access nothing is taken, and that is not the end of it.
+        return phone.is_some();
+    }
+    if let Err(e) = run_adb_timeout(app, &["-s", serial, "shell", &script], RESTORE_TIMEOUT) {
+        log::warn!("{serial}: what the texts in Linux were given could not be taken back ({e}) — it is when the phone is connected again, or at the next desktop's end");
+        return false;
+    }
+    let left = records_left(&saved, taken, !stays_on);
+    // Beside the grants, the record may hold a session's settings that are
+    // still to be put back (one that ended badly): those stay as they are.
+    change_restore_map(app, |map| {
+        if let Some(entry) = map.get_mut(&key) {
+            let grants = [SECURE_SETTINGS_GRANT_KEY, POST_NOTIFICATIONS_GRANT_KEY, POWER_EXEMPTION_KEY];
+            entry.retain(|k, _| !(grants.contains(&k.as_str()) || k.starts_with(BACKGROUND_OP_KEY)) || left.contains_key(k));
+            if entry.is_empty() {
+                map.remove(&key);
+            }
+        }
+    });
+    true
 }
 
 /// Key prefix in the per-serial restore map: how the user had restricted one of
@@ -2969,9 +3373,8 @@ fn remember_background_restrictions(app: &tauri::AppHandle, serial: &str, out: &
         return;
     }
     log::info!("{serial}: the launcher's background use was restricted on the phone — put back on exit");
-    let mut map = load_restore_map(app);
-    map.entry(restore_key(app, serial)).or_default().extend(found);
-    save_restore_map(app, &map);
+    let key = restore_key(app, serial);
+    change_restore_map(app, |map| map.entry(key).or_default().extend(found));
 }
 
 /// What the exit sets each of [`BACKGROUND_OPS`] to: the user's own restriction
@@ -2986,9 +3389,10 @@ fn remember_background_restrictions(app: &tauri::AppHandle, serial: &str, out: &
 /// a Galaxy S24, four small cores of ten, 5–6x slower (2026-11-12). Writing
 /// `allow` also heals a phone those builds left like that.
 ///
-/// A recorded restriction loses to Remote access being on, the rule the doze
-/// whitelist follows too: remote access cannot run under it.
-fn background_ops_undo(app: &tauri::AppHandle, serial: &str, remote_on: bool) -> Vec<(&'static str, String)> {
+/// A recorded restriction loses to Remote access being on, or the texts in
+/// Linux (`stays_on`), the rule the doze whitelist follows too: neither can
+/// run under it.
+fn background_ops_undo(app: &tauri::AppHandle, serial: &str, stays_on: bool) -> Vec<(&'static str, String)> {
     let saved = load_restore_map(app).remove(&restore_key(app, serial)).unwrap_or_default();
     let mut undo: Vec<(&'static str, String)> = BACKGROUND_OPS
         .iter()
@@ -3003,8 +3407,8 @@ fn background_ops_undo(app: &tauri::AppHandle, serial: &str, remote_on: bool) ->
         })
         .collect();
     if undo.iter().any(|(_, mode)| mode != "allow") {
-        if remote_on {
-            log::info!("{serial}: remote access is on — the launcher keeps its background use");
+        if stays_on {
+            log::info!("{serial}: remote access or the texts in Linux are on — the launcher keeps its background use");
             for (_, mode) in &mut undo {
                 *mode = "allow".to_string();
             }
@@ -3046,8 +3450,11 @@ fn exempt_from_power_saving(app: &tauri::AppHandle, serial: &str) {
     // Was the launcher exempt BEFORE we touched it? Then the user granted it on
     // the phone — Remote access asks for exactly this, so that the phone stays
     // reachable with no PC anywhere — and the exit path must leave it alone.
-    // The same "only undo what we did" rule notification access follows.
-    let already = run_adb_quiet(
+    // The same "only undo what we did" rule notification access follows. And
+    // where adb brings no answer, nothing is given either: it would count as
+    // ours, and be taken from somebody who had allowed it. The phone has gone
+    // then, as a rule.
+    let Ok(before) = run_adb_quiet(
         app,
         &[
             "-s",
@@ -3055,9 +3462,10 @@ fn exempt_from_power_saving(app: &tauri::AppHandle, serial: &str) {
             "shell",
             &format!("dumpsys deviceidle whitelist | grep -c {LAUNCHER_PACKAGE} || true"),
         ],
-    )
-    .map(|o| o.trim() != "0" && !o.trim().is_empty())
-    .unwrap_or(false);
+    ) else {
+        return;
+    };
+    let already = !matches!(before.trim(), "" | "0");
     remember_power_exemption(app, serial, !already);
 
     // `+package` adds; the list survives reboots, which is why exit removes it.
@@ -3431,16 +3839,29 @@ fn remember_notification_grant(app: &tauri::AppHandle, serial: &str, ours: bool)
 /// killed app ended before its exit could run — and read there as the user's own
 /// it was left behind for good. Seen on the Galaxy A13: one reconnect, and a
 /// clean exit kept the launcher on the doze whitelist. A successful exit clears
-/// the record, so a "1" is always a grant not yet taken back.
+/// the record, so a "1" is always a grant not yet taken back, or one that was
+/// about to be made when the phone or this app went away.
 fn remember_grant(app: &tauri::AppHandle, serial: &str, key: &str, ours: bool) {
     let id = restore_key(app, serial);
-    let mut map = load_restore_map(app);
-    let entry = map.entry(id).or_default();
-    if !ours && entry.contains_key(key) {
-        return;
-    }
-    entry.insert(key.to_string(), if ours { "1" } else { "0" }.to_string());
-    save_restore_map(app, &map);
+    change_restore_map(app, |map| {
+        let entry = map.entry(id).or_default();
+        if ours || !entry.contains_key(key) {
+            entry.insert(key.to_string(), if ours { "1" } else { "0" }.to_string());
+        }
+    });
+}
+
+/// The phone refused it, and what is on it is as it was.
+fn forget_grant(app: &tauri::AppHandle, serial: &str, key: &str) {
+    let id = restore_key(app, serial);
+    change_restore_map(app, |map| {
+        if let Some(entry) = map.get_mut(&id) {
+            entry.remove(key);
+            if entry.is_empty() {
+                map.remove(&id);
+            }
+        }
+    });
 }
 
 fn notification_grant_is_ours(app: &tauri::AppHandle, serial: &str) -> bool {
@@ -3659,6 +4080,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_cable_out_for_a_moment_was_out() {
+        let start = Instant::now();
+        let at = |s| start + Duration::from_secs(s);
+        let mut since = Attached::new();
+        let mut look = |ready: &[(&'static str, &'static str)], s| {
+            keep_attached(&mut since, &ready.iter().copied().collect(), at(s));
+            let mut all: Vec<_> = since.iter().map(|(serial, (_, t))| (serial.clone(), (*t - start).as_secs())).collect();
+            all.sort();
+            all
+        };
+        assert_eq!(look(&[("R5", "4"), ("N5", "9")], 0), [("N5".into(), 0), ("R5".into(), 0)]);
+        // The same connections: the time stays.
+        assert_eq!(look(&[("R5", "4"), ("N5", "9")], 3), [("N5".into(), 0), ("R5".into(), 0)]);
+        // There at both looks, by another connection: out in between.
+        assert_eq!(look(&[("R5", "11"), ("N5", "9")], 6), [("N5".into(), 0), ("R5".into(), 6)]);
+        assert_eq!(look(&[("N5", "9")], 9), [("N5".into(), 0)]);
+        assert_eq!(look(&[("R5", "12"), ("N5", "9")], 12), [("N5".into(), 0), ("R5".into(), 12)]);
+        // An adb that gives no numbers: what the list shows is all there is.
+        assert_eq!(look(&[("R5", ""), ("N5", "")], 15), [("N5".into(), 15), ("R5".into(), 15)]);
+        assert_eq!(look(&[("R5", ""), ("N5", "")], 18), [("N5".into(), 15), ("R5".into(), 15)]);
+    }
+
+    #[test]
     fn only_phones_names_a_phone_every_way_adb_lists_it() {
         let only = parse_only_phones(" RFCY10FRKBK, 192.168.1.20:5555  pmos ");
         assert_eq!(only, ["RFCY10FRKBK", "192.168.1.20:5555", "pmos"]);
@@ -3730,6 +4174,89 @@ mod tests {
         // A launcher too old to say: off is off.
         let old: PhoneAnswer = serde_json::from_str(r#"{"ok":true,"enabled":false}"#).unwrap();
         assert!(!launcher_keeps_secure_settings(Some(&old)));
+    }
+
+    /// What the launcher was given over adb, at the end of a desktop session: it stays for texts
+    /// that are on in the phone's Linux, which nobody is there to switch on again.
+    #[test]
+    fn texts_in_linux_keep_what_they_were_given() {
+        use dexremote::usb::PhoneAnswer;
+        let ours = |phone: Option<&PhoneAnswer>| taken_back(phone, true, true);
+        let off = PhoneAnswer { ok: true, ..Default::default() };
+        let all = TakenBack { secure_settings: true, notifications: true, power: true };
+        let none = TakenBack { secure_settings: false, notifications: false, power: false };
+        assert_eq!(ours(Some(&off)), all, "no texts, no remote access: it all goes, as ever");
+        assert_eq!(ours(Some(&PhoneAnswer { texts: true, ..off.clone() })), none);
+        // Remote access has the rule it always had: the notifications go.
+        let remote = PhoneAnswer { enabled: true, ..off.clone() };
+        assert_eq!(ours(Some(&remote)), TakenBack { notifications: true, ..none });
+        assert_eq!(ours(Some(&PhoneAnswer { texts: true, ..remote })), none);
+        // What was the owner's own is never taken, whatever is on.
+        assert_eq!(taken_back(Some(&off), false, false), TakenBack { secure_settings: true, ..none });
+        // Pulled off the cable before it could be asked: nothing is taken from a phone whose texts may be on.
+        assert_eq!(ours(None), none);
+    }
+
+    /// …and it is still known for this app's own afterwards, so a later end can take it back.
+    #[test]
+    fn a_grant_left_on_the_phone_keeps_its_record() {
+        let saved: HashMap<String, String> = [
+            ("enable_freeform_support", "null"),
+            (SECURE_SETTINGS_GRANT_KEY, "1"),
+            (POST_NOTIFICATIONS_GRANT_KEY, "0"),
+            (POWER_EXEMPTION_KEY, "1"),
+            ("background_op_before:RUN_IN_BACKGROUND", "ignore"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+        let left = |taken: TakenBack, restricted: bool| {
+            let mut keys: Vec<String> = records_left(&saved, taken, restricted).into_keys().collect();
+            keys.sort();
+            keys
+        };
+        let nothing = TakenBack { secure_settings: false, notifications: false, power: false };
+        // Not the session's settings, which were put back, nor the notifications its owner had allowed.
+        assert_eq!(left(nothing, false), ["background_op_before:RUN_IN_BACKGROUND", POWER_EXEMPTION_KEY, SECURE_SETTINGS_GRANT_KEY]);
+        assert!(left(TakenBack { secure_settings: true, notifications: true, power: true }, true).is_empty());
+    }
+
+    #[test]
+    fn records_changed_side_by_side_are_all_kept() {
+        let dir = std::env::temp_dir().join(format!("oadx-records-{}", std::process::id()));
+        let path = dir.join("desktop-restore.json");
+        // A desktop that starts, and texts switched off, each with ten things to write down.
+        std::thread::scope(|s| {
+            for who in ["desktop", "texts"] {
+                let path = &path;
+                s.spawn(move || {
+                    for n in 0..10 {
+                        change_records(path, |map| {
+                            std::thread::sleep(Duration::from_millis(2));
+                            map.entry("R5".into()).or_default().insert(format!("{who}{n}"), "1".into());
+                        });
+                    }
+                });
+            }
+        });
+        assert_eq!(read_records(&path)["R5"].len(), 20);
+        // Nothing beside it is left, and a change that changes nothing writes nothing.
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::write(&path, r#"{ "R5": {"a": "1"} }"#).unwrap();
+        change_records(&path, |map| map.len());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), r#"{ "R5": {"a": "1"} }"#);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_install_that_failed_says_what_stood_in_the_way() {
+        assert_eq!(install_no("Failure [INSTALL_FAILED_USER_RESTRICTED: Install canceled by user]"), InstallNo::Restricted);
+        assert_eq!(install_no("Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]"), InstallNo::NoRoom);
+        assert_eq!(install_no("INSTALL_FAILED_UPDATE_INCOMPATIBLE: signatures do not match"), InstallNo::OtherCopy);
+        assert_eq!(install_no("Failure [INSTALL_FAILED_VERSION_DOWNGRADE]"), InstallNo::Newer);
+        assert_eq!(not_installed("Failure [INSTALL_FAILED_VERSION_DOWNGRADE]", "It couldn't be set up"), "It couldn't be set up on your phone");
+        assert_eq!(install_no("error: device 'X' not found"), InstallNo::Else);
+        assert_eq!(not_installed("INSTALL_FAILED_INSUFFICIENT_STORAGE", "It couldn't be put on your phone"), "It couldn't be put on your phone: your phone is out of space");
     }
 
     #[test]
@@ -4150,6 +4677,36 @@ unrelated_key=7
             without_component(&both, NOTIFICATION_LISTENER_COMPONENT),
             theirs
         );
+    }
+
+    /// The desktop's start and the click on the texts may each wait behind the
+    /// other's install: the one that waits says too that the phone asks, once.
+    #[test]
+    fn a_question_is_told_to_whoever_waits_behind_it() {
+        let turn = LauncherTurn::default();
+        let told = std::sync::atomic::AtomicU32::new(0);
+        thread::scope(|both| {
+            let held = turn.wait(|| unreachable!("nobody is in front"));
+            let asked = turn.asks_nothing_yet();
+            let waits = both.spawn(|| {
+                drop(turn.wait(|| {
+                    told.fetch_add(1, Ordering::SeqCst);
+                }))
+            });
+            thread::sleep(Duration::from_millis(500));
+            assert_eq!(told.load(Ordering::SeqCst), 0, "it has asked nothing yet");
+            asked.store(true, Ordering::SeqCst);
+            thread::sleep(Duration::from_millis(1500));
+            assert_eq!(told.load(Ordering::SeqCst), 1);
+            drop(held);
+            waits.join().unwrap();
+        });
+        assert_eq!(told.load(Ordering::SeqCst), 1);
+        // A watch that comes late says nothing about the install after its own.
+        let late = turn.asks_nothing_yet();
+        turn.asks_nothing_yet();
+        late.store(true, Ordering::SeqCst);
+        assert!(!turn.asked.lock().unwrap().load(Ordering::SeqCst));
     }
 
     /// The restore writes these values straight into `settings put global`, so

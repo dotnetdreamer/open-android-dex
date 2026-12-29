@@ -1,0 +1,286 @@
+# gu
+Messages	Messages
+Airplane mode is on.	એરપ્લેન મોડ ચાલુ છે.
+Your phone has no signal.	તમારા ફોનમાં સિગ્નલ નથી.
+Your phone could not reach the network.	તમારો ફોન નેટવર્ક સાથે જોડાઈ શક્યો નહીં.
+Too many text messages in a short time. Wait a little.	ઓછા સમયમાં ઘણા બધા SMS મોકલાયા. થોડી રાહ જુઓ.
+This SIM card is not in your phone. Choose another SIM card.	આ SIM કાર્ડ તમારા ફોનમાં નથી. બીજું SIM કાર્ડ પસંદ કરો.
+Your phone does not allow text messages to this number.	તમારો ફોન આ નંબર પર SMS મોકલવા દેતો નથી.
+Text messages to this number may cost extra. Send this text message on your phone.	આ નંબર પર SMS મોકલવાના વધારાના પૈસા લાગી શકે છે. આ SMS તમારા ફોનમાંથી મોકલો.
+This number cannot receive text messages.	આ નંબર પર SMS મોકલી શકાતા નથી.
+This text message is too long.	આ SMS બહુ લાંબો છે.
+This text message is empty.	આ SMS ખાલી છે.
+Your phone does not let Messages send text messages.	તમારો ફોન Messages ને SMS મોકલવા દેતો નથી.
+The other phone may be switched off or have no signal.	કદાચ સામેની વ્યક્તિનો ફોન બંધ હશે અથવા ફોનમાં સિગ્નલ નહીં હોય.
+Your phone may be asking whether to send this text message. Look at your phone.	કદાચ તમારો ફોન પૂછી રહ્યો છે કે આ SMS મોકલવો કે નહીં. તમારો ફોન જુઓ.
+Your phone has no space left. Free some space on your phone, and this text message goes out.	તમારા ફોનમાં જગ્યા બચી નથી. તમારા ફોનમાં થોડી જગ્યા ખાલી કરો, પછી આ SMS મોકલાશે.
+Your phone was not connected for a day. Choose “Try again” to send this text message.	તમારો ફોન એક દિવસ સુધી જોડાયેલો ન હતો. આ SMS મોકલવા માટે “ફરી પ્રયાસ કરો” પસંદ કરો.
+Text messages were turned off. Choose “Try again” to send this text message.	SMS બંધ હતા. આ SMS મોકલવા માટે “ફરી પ્રયાસ કરો” પસંદ કરો.
+Your phone has not confirmed whether this text message was sent. Look on your phone before you choose “Try again”.	તમારા ફોને જણાવ્યું નથી કે આ SMS મોકલાયો છે કે નહીં. “ફરી પ્રયાસ કરો” પસંદ કરતાં પહેલાં તમારા ફોનમાં જુઓ.
+Your phone did not send this text message. Choose “Try again”.	તમારા ફોને આ SMS મોકલ્યો નથી. “ફરી પ્રયાસ કરો” પસંદ કરો.
+Unknown sender	અજાણી વ્યક્તિ
+Your phone did not delete the conversation.	તમારા ફોને વાતચીત કાઢી નાખી નથી.
+Your phone did not delete the text message.	તમારા ફોને SMS કાઢી નાખ્યો નથી.
+%d text messages are locked on your phone and were not deleted.	%d SMS તમારા ફોનમાં લૉક છે, તેથી કાઢી નખાયા નથી.
+%d text messages are locked on your phone and were not deleted.|one	%d SMS તમારા ફોનમાં લૉક છે, તેથી કાઢી નખાયો નથી.
+Messages can only delete text messages while your phone is connected.	તમારો ફોન જોડાયેલો હોય ત્યારે જ Messages માં SMS કાઢી નાખી શકાય છે.
+default:LTR	default:LTR
+Delete	કાઢી નાખો
+Cancel	રદ કરો
+There is no mail program in Linux on your phone. The mail address was copied.	તમારા ફોનના Linux માં કોઈ ઈમેલ પ્રોગ્રામ નથી. ઈમેલ સરનામું કૉપિ થયું છે.
+There is no web browser in Linux on your phone. The web address was copied.	તમારા ફોનના Linux માં કોઈ વેબ બ્રાઉઝર નથી. વેબ સરનામું કૉપિ થયું છે.
+Code copied	કોડ કૉપિ થયો
+Text copied	લખાણ કૉપિ થયું
+Text message	SMS
+Copy text	લખાણ કૉપિ કરો
+Close	બંધ કરો
+Phone number copied	ફોન નંબર કૉપિ થયો
+Copy %s	%s કૉપિ કરો
+Copy number	નંબર કૉપિ કરો
+Write to %s	%s ને SMS લખો
+Write to this number	આ નંબર પર SMS લખો
+Show the whole text message	આખો SMS બતાવો
+Try again	ફરી પ્રયાસ કરો
+Waiting for your phone	તમારા ફોનની રાહ જોવાય છે
+Sending…	મોકલાઈ રહ્યો છે…
+Sent	મોકલાયો
+Delivered	પહોંચી ગયો
+Did not arrive	પહોંચ્યો નહીં
+Not sent	મોકલાયો નથી
+%s. %s	%s. %s
+Sent again	ફરી મોકલાયો
+Open %s	%s ખોલો
+%s, %s	%s, %s
+You	તમે
+Received	મળ્યો
+ (with a file)	 (ફાઇલ સાથે)
+This text message has not been sent yet.	આ SMS હજી મોકલાયો નથી.
+Messages deletes this text message only here. Your phone keeps this text message.	Messages આ SMS ફક્ત અહીંથી કાઢી નાખશે. તમારા ફોનમાં આ SMS રહેશે.
+This text message is deleted on your phone too. You cannot get a deleted text message back.	આ SMS તમારા ફોનમાંથી પણ કાઢી નખાશે. કાઢી નાખેલો SMS પાછો નહીં મળે.
+Delete this text message?	આ SMS કાઢી નાખીએ?
+Your phone is sending this text message now. You can delete this text message later.	તમારો ફોન હમણાં આ SMS મોકલી રહ્યો છે. તમે આ SMS પછીથી કાઢી નાખી શકો છો.
+Details	વિગતો
+To	કોને
+From	કોણે મોકલ્યો
+Written	લખાયો
+SIM card	SIM કાર્ડ
+State	સ્થિતિ
+Being sent	મોકલાઈ રહ્યો છે
+Sent and delivered	મોકલાયો અને પહોંચી ગયો
+Sent, but did not arrive	મોકલાયો, પણ પહોંચ્યો નહીં
+Perhaps not sent	કદાચ મોકલાયો નથી
+Why	કારણ
+Kind	પ્રકાર
+Multimedia message	મલ્ટિમીડિયા મેસેજ
+Text message in %d parts	%d ભાગનો SMS
+Text message in %d parts|one	%d ભાગનો SMS
+Copy the marked words	પસંદ કરેલા શબ્દો કૉપિ કરો
+Open the picture	ફોટો ખોલો
+Save the picture…	ફોટો સેવ કરો…
+Save the file…	ફાઇલ સેવ કરો…
+Delete…	કાઢી નાખો…
+Loading your text messages…	તમારા SMS આવી રહ્યા છે…
+Your text messages show up in a moment.	તમારા SMS થોડી જ વારમાં દેખાશે.
+No text messages yet	હજી કોઈ SMS નથી
+There is no SIM card in your phone.	તમારા ફોનમાં કોઈ SIM કાર્ડ નથી.
+Text messages sent to your phone show up here.	તમારા ફોન પર આવતા SMS અહીં દેખાશે.
+There is no SIM card in your phone. You can read your text messages here, but you cannot send text messages.	તમારા ફોનમાં કોઈ SIM કાર્ડ નથી. તમે અહીં તમારા SMS વાંચી શકો છો, પણ SMS મોકલી શકતા નથી.
+Connect your phone to your computer once, with Open Android DeX open. Then new text messages come in again.	તમારા કમ્પ્યુટર પર Open Android DeX ખોલો અને તમારા ફોનને એક વાર કમ્પ્યુટર સાથે જોડો. પછી નવા SMS ફરી આવવા લાગશે.
+Connect your phone once	તમારા ફોનને એક વાર જોડો
+Connect your phone to your computer, with Open Android DeX open. Then your text messages show up here, with or without the computer.	તમારા કમ્પ્યુટર પર Open Android DeX ખોલો અને તમારા ફોનને કમ્પ્યુટર સાથે જોડો. પછી તમારા SMS અહીં દેખાશે, કમ્પ્યુટર જોડાયેલું હોય કે ન હોય.
+Waiting for Wi-Fi… New text messages come in as soon as your phone is on Wi-Fi.	Wi-Fi ની રાહ જોવાય છે… તમારો ફોન Wi-Fi સાથે જોડાય કે તરત નવા SMS આવી જશે.
+Waiting for Wi-Fi…	Wi-Fi ની રાહ જોવાય છે…
+Your text messages show up as soon as your phone is on Wi-Fi.	તમારો ફોન Wi-Fi સાથે જોડાય કે તરત તમારા SMS અહીં દેખાશે.
+Your phone asks you a question. Please answer the question on your phone.	તમારો ફોન તમને એક પ્રશ્ન પૂછી રહ્યો છે. કૃપા કરીને તમારા ફોન પર પ્રશ્નનો જવાબ આપો.
+Look at your phone	તમારો ફોન જુઓ
+Your phone asks you a question. Your text messages show up as soon as you have answered the question. If there is no question on your phone, choose “Try again”.	તમારો ફોન તમને એક પ્રશ્ન પૂછી રહ્યો છે. પ્રશ્નનો જવાબ આપતાં જ તમારા SMS અહીં દેખાશે. જો તમારા ફોન પર કોઈ પ્રશ્ન ન હોય, તો “ફરી પ્રયાસ કરો” પસંદ કરો.
+USB debugging is off on your phone. Switch USB debugging on again, or connect your phone to your computer with Open Android DeX open.	તમારા ફોન પર USB ડિબગીંગ બંધ છે. USB ડિબગીંગ ફરી ચાલુ કરો, અથવા તમારા કમ્પ્યુટર પર Open Android DeX ખોલો અને તમારા ફોનને કમ્પ્યુટર સાથે જોડો.
+USB debugging is off	USB ડિબગીંગ બંધ છે
+Messages needs USB debugging. Switch USB debugging on again in the settings of your phone, or connect your phone to your computer with Open Android DeX open.	Messages ને USB ડિબગીંગની જરૂર છે. તમારા ફોનના સેટિંગમાં USB ડિબગીંગ ફરી ચાલુ કરો, અથવા તમારા કમ્પ્યુટર પર Open Android DeX ખોલો અને તમારા ફોનને કમ્પ્યુટર સાથે જોડો.
+Text messages are turned off. Turn on text messages in Open Android DeX on your computer, on the Linux tab.	SMS બંધ છે. તમારા કમ્પ્યુટર પર Open Android DeX ખોલો, Linux ટૅબ પર જાઓ અને SMS ચાલુ કરો.
+Text messages are turned off	SMS બંધ છે
+Turn on text messages in Open Android DeX on your computer, on the Linux tab.	તમારા કમ્પ્યુટર પર Open Android DeX ખોલો, Linux ટૅબ પર જાઓ અને SMS ચાલુ કરો.
+Messages cannot reach your phone. Choose “Try again”, or connect your phone to your computer with Open Android DeX open.	Messages તમારા ફોન સાથે જોડાઈ શકતું નથી. “ફરી પ્રયાસ કરો” પસંદ કરો, અથવા તમારા કમ્પ્યુટર પર Open Android DeX ખોલો અને તમારા ફોનને કમ્પ્યુટર સાથે જોડો.
+Messages cannot reach your phone	Messages તમારા ફોન સાથે જોડાઈ શકતું નથી
+Choose “Try again”, or connect your phone to your computer with Open Android DeX open.	“ફરી પ્રયાસ કરો” પસંદ કરો, અથવા તમારા કમ્પ્યુટર પર Open Android DeX ખોલો અને તમારા ફોનને કમ્પ્યુટર સાથે જોડો.
+Connecting to your phone…	તમારા ફોન સાથે જોડાઈ રહ્યું છે…
+The first time takes a little longer.	પહેલી વાર થોડો વધુ સમય લાગે છે.
+Write a text message	SMS લખો
+Picture	ફોટો
+Video	વીડિયો
+Sound	ઑડિયો
+Contact	સંપર્ક
+File	ફાઇલ
+%d KB	%d KB
+%d.%d MB	%d.%d MB
+Draft:	ડ્રાફ્ટ:
+Did not arrive: %s	પહોંચ્યો નહીં: %s
+Perhaps not sent: %s	કદાચ મોકલાયો નથી: %s
+Not sent: %s	મોકલાયો નથી: %s
+You: %s	તમે: %s
+%s, %s, %s, %d unread	%s, %s, %s, %d ન વાંચેલા SMS
+%s, %s, %s, %d unread|one	%s, %s, %s, %d ન વાંચેલો SMS
+%s, %s, %s	%s, %s, %s
+Conversations	વાતચીત
+People	લોકો
+Text messages	SMS
+Looking…	શોધ ચાલુ છે…
+Nothing found	કંઈ મળ્યું નહીં
+Your phone is not connected. Messages looked only through the newest text messages.	તમારો ફોન જોડાયેલો નથી. Messages ફક્ત સૌથી નવા SMS માં શોધી શક્યું.
+No name, number or text message contains “%s”.	કોઈ નામ, નંબર કે SMS માં “%s” નથી.
+No unread text messages	ન વાંચેલો કોઈ SMS નથી
+Delete the conversation with %s?	%s સાથેની વાતચીત કાઢી નાખીએ?
+The text messages in this conversation are deleted here and on your phone. The text messages in this conversation that you sent from Linux stay on your phone. You cannot get deleted text messages back.	આ વાતચીતના SMS અહીંથી અને તમારા ફોનમાંથી કાઢી નખાશે. આ વાતચીતમાં તમે Linux માંથી મોકલેલા SMS તમારા ફોનમાં રહેશે. કાઢી નાખેલા SMS પાછા નહીં મળે.
+The text messages in this conversation are deleted on your phone too. You cannot get deleted text messages back.	આ વાતચીતના SMS તમારા ફોનમાંથી પણ કાઢી નખાશે. કાઢી નાખેલા SMS પાછા નહીં મળે.
+Mark as read	વાંચેલું માર્ક કરો
+Mark as unread	ન વાંચેલું માર્ક કરો
+Delete conversation…	વાતચીત કાઢી નાખો…
+New message	નવો SMS લખો
+Mark all conversations as read	બધી વાતચીતને વાંચેલી માર્ક કરો
+Settings	સેટિંગ
+Search	શોધો
+Search names and text messages	નામ અને SMS શોધો
+Menu	મેનૂ
+All	બધા
+Unread	ન વાંચેલા
+Not one of your contacts	તમારા સંપર્કોમાં નથી
+Type a name or a phone number.	કોઈ નામ કે ફોન નંબર ટાઇપ કરો.
+Nobody found with this name or number.	આ નામ કે નંબરથી કોઈ મળ્યું નહીં.
+Your phone is not connected. Type the whole phone number to write to somebody.	તમારો ફોન જોડાયેલો નથી. કોઈને SMS લખવા માટે પૂરો ફોન નંબર ટાઇપ કરો.
+Back	પાછળ
+Name or phone number	નામ કે ફોન નંબર
+To whom: a name or a phone number	કોને મોકલવો છે: નામ કે ફોન નંબર
+and %d more text messages	અને બીજા %d SMS
+and %d more text messages|one	અને બીજો %d SMS
+Copied	કૉપિ થયું
+New text message	નવો SMS
+Copy code	કોડ કૉપિ કરો
+Open	ખોલો
+Reply	જવાબ આપો
+Your reply	તમારો જવાબ
+Send	મોકલો
+%s: %s	%s: %s
+%d new text messages	%d નવા SMS
+%d new text messages|one	%d નવો SMS
+Received in %d conversations while Messages could not reach your phone.	Messages તમારા ફોન સાથે જોડાયેલું ન હતું ત્યારે %d વાતચીતમાં આવ્યા.
+Received in %d conversations while Messages could not reach your phone.|one	Messages તમારા ફોન સાથે જોડાયેલું ન હતું ત્યારે %d વાતચીતમાં આવ્યા.
+Received while Messages could not reach your phone.	SMS આવતી વખતે Messages તમારા ફોન સાથે જોડાયેલું ન હતું.
+Received while Messages could not reach your phone.|one	SMS આવતી વખતે Messages તમારા ફોન સાથે જોડાયેલું ન હતું.
+Save “%s”	“%s” સેવ કરો
+the LinuxOnDeX folder on your phone	તમારા ફોનના LinuxOnDeX
+the Downloads folder in Linux	Linux ના Downloads
+your home folder	તમારા હોમ
+“%s” was saved in %s. Your phone made the picture smaller.	“%s” ફાઇલ %s ફોલ્ડરમાં સેવ થઈ ગઈ. તમારા ફોને ફોટો નાનો કર્યો છે.
+“%s” was saved in %s	“%s” ફાઇલ %s ફોલ્ડરમાં સેવ થઈ ગઈ
+“%s” was not saved. There is not enough space in %s.	“%s” ફાઇલ સેવ થઈ નથી. %s ફોલ્ડરમાં પૂરતી જગ્યા નથી.
+“%s” could not be saved in %s	“%s” ફાઇલ %s ફોલ્ડરમાં સેવ થઈ શકી નહીં
+Your phone could not send “%s”	તમારો ફોન “%s” મોકલી શક્યો નહીં
+“%s” was not saved. Messages cannot reach your phone.	“%s” ફાઇલ સેવ થઈ નથી. Messages તમારા ફોન સાથે જોડાઈ શકતું નથી.
+Saving “%s”…	“%s” ફાઇલ સેવ થઈ રહી છે…
+Save the picture	ફોટો સેવ કરો
+Save the file	ફાઇલ સેવ કરો
+Save	સેવ કરો
+This picture could not be loaded from your phone.	આ ફોટો તમારા ફોનમાંથી લાવી શકાયો નહીં.
+Loading the picture…	ફોટો આવી રહ્યો છે…
+Close the picture	ફોટો બંધ કરો
+Previous picture	પહેલાંનો ફોટો
+Next picture	પછીનો ફોટો
+Shift+Enter begins a new line.	Shift+Enter થી નવી લાઇન શરૂ થાય છે.
+Enter begins a new line. Ctrl+Enter sends the text message.	Enter થી નવી લાઇન શરૂ થાય છે. Ctrl+Enter થી SMS મોકલાય છે.
+Automatic	આપોઆપ
+Light	લાઇટ
+Dark	ડાર્ક
+Small	નાનું
+Normal	સામાન્ય
+Large	મોટું
+When a text message comes in	SMS આવે ત્યારે
+Show a notice	સૂચના બતાવો
+At the top right of the desktop, also when Messages is closed.	ડેસ્કટોપ પર ઉપર જમણા ખૂણામાં, Messages બંધ હોય ત્યારે પણ.
+Show the text message in the notice	સૂચનામાં SMS બતાવો
+When this setting is off, a notice only shows who wrote.	આ સેટિંગ બંધ હોય ત્યારે સૂચનામાં ફક્ત મોકલનારનું નામ કે નંબર દેખાય છે.
+Play a sound	અવાજ વગાડો
+When you send a text message	SMS મોકલતી વખતે
+Enter sends the text message	Enter થી SMS મોકલો
+Show whether a text message has arrived	બતાવો કે SMS પહોંચ્યો છે કે નહીં
+“Delivered” appears under a text message that has arrived. Your mobile operator may charge for delivery reports.	SMS પહોંચે ત્યારે SMS ની નીચે “પહોંચી ગયો” લખેલું દેખાશે. તમારી મોબાઇલ કંપની ડિલિવરી રિપોર્ટના પૈસા લઈ શકે છે.
+Appearance	દેખાવ
+Colors	રંગ
+Text size	લખાણનું કદ
+Your text messages stay on your phone. When you delete a text message here, your phone deletes the text message too.	તમારા SMS તમારા ફોનમાં જ રહે છે. અહીં કાઢી નાખેલો SMS તમારા ફોનમાંથી પણ કાઢી નખાય છે.
+New	નવા SMS
+Loading older text messages…	જૂના SMS આવી રહ્યા છે…
+Older text messages are on your phone	જૂના SMS તમારા ફોનમાં છે
+%d people	%d લોકો
+%d people|one	%d વ્યક્તિ
+Back to all conversations	બધી વાતચીત પર પાછા જાઓ
+More options for this conversation	આ વાતચીતના વધુ વિકલ્પો
+Down to the newest text message	નીચે સૌથી નવા SMS પર જાઓ
+Choose a conversation or write a new message.	કોઈ વાતચીત પસંદ કરો અથવા નવો SMS લખો.
+This text message goes out with %s. Click to choose the other SIM card	આ SMS %s વડે મોકલાશે. બીજું SIM કાર્ડ પસંદ કરવા ક્લિક કરો
+%d texts	%d SMS
+%d texts|one	%d SMS
+This sender has no phone number, so you cannot reply.	મોકલનારનો કોઈ ફોન નંબર નથી, તેથી તમે જવાબ આપી શકતા નથી.
+You can read this group conversation here. Use your phone to reply.	તમે આ ગ્રૂપની વાતચીત અહીં વાંચી શકો છો. જવાબ તમારા ફોનમાંથી આપો.
+There is no SIM card in your phone, so you cannot send text messages.	તમારા ફોનમાં કોઈ SIM કાર્ડ નથી, તેથી તમે SMS મોકલી શકતા નથી.
+Emoji	ઇમોજી
+Recently used	તાજેતરમાં વપરાયેલા
+Smileys	સ્માઇલી
+People and gestures	લોકો અને હાવભાવ
+Animals and nature	પ્રાણીઓ અને પ્રકૃતિ
+Food and drink	ખોરાક અને પીણાં
+Travel and places	મુસાફરી અને સ્થળો
+Activities	પ્રવૃત્તિઓ
+Objects	વસ્તુઓ
+Symbols	ચિહ્નો
+Flags	ધ્વજ
+language:en	language:gu
+A long text message is sent in parts. The other person sees one text message.	લાંબો SMS ભાગોમાં મોકલાય છે. સામેની વ્યક્તિને એક જ SMS દેખાય છે.
+Monday	સોમવાર
+Tuesday	મંગળવાર
+Wednesday	બુધવાર
+Thursday	ગુરુવાર
+Friday	શુક્રવાર
+Saturday	શનિવાર
+Sunday	રવિવાર
+Mon	સોમ
+Tue	મંગળ
+Wed	બુધ
+Thu	ગુરુ
+Fri	શુક્ર
+Sat	શનિ
+Sun	રવિ
+January	જાન્યુઆરી
+February	ફેબ્રુઆરી
+March	માર્ચ
+April	એપ્રિલ
+May	મે
+June	જૂન
+July	જુલાઈ
+August	ઑગસ્ટ
+September	સપ્ટેમ્બર
+October	ઑક્ટોબર
+November	નવેમ્બર
+December	ડિસેમ્બર
+Jan	જાન્યુ
+Feb	ફેબ્રુ
+Mar	માર્ચ
+Apr	એપ્રિલ
+May (short)	મે
+Jun	જૂન
+Jul	જુલાઈ
+Aug	ઑગસ્ટ
+Sep	સપ્ટે
+Oct	ઑક્ટો
+Nov	નવે
+Dec	ડિસે
+1 (first day)	1
+am	AM
+pm	PM
+{hh}:{min}	{hh}:{min}
+{h12}:{min} {ampm}	{h12}:{min} {ampm}
+Yesterday	ગઈકાલે
+{d} {mon}	{d} {mon}
+{d} {mon} {y}	{d} {mon}, {y}
+Today	આજે
+{weekday} {d} {month}	{weekday}, {d} {month}
+{weekday} {d} {month} {y}	{weekday}, {d} {month}, {y}

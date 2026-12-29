@@ -104,6 +104,9 @@ public class RemoteResumeReceiver extends BroadcastReceiver {
         // meant to end; LinuxBoot also tells a real boot from the
         // BOOT_COMPLETED Android 15 sends to an app opened after a force-stop.
         if (Intent.ACTION_BOOT_COMPLETED.equals(action)) LinuxBoot.onBoot(ctx);
+        // What the launcher keeps of Linux besides, on all three: files to wait
+        // for, so not on this thread.
+        if (PhoneLinkHook.here()) PhoneLinkHook.resume(ctx, action, goAsync());
         // The program kept running in a Linux without a desktop: up again when
         // an update or the desktop app ended it. It was started in this boot
         // and never stopped; a new boot is LinuxBoot's, above.
@@ -129,7 +132,7 @@ public class RemoteResumeReceiver extends BroadcastReceiver {
         // went off without the permission to: the desktop app keeps it in place
         // until the switch is back, and sends this right after its exit.
         SamsungSlowdown.sync(ctx, LinuxRemote.tunnelOn(ctx) && LinuxRemote.available(ctx)
-                || LinuxHeadless.wanted(ctx));
+                || LinuxHeadless.wanted(ctx) || PhoneLinkHook.unattended(ctx));
         if (!LinuxRemote.tunnelOn(ctx) || !LinuxRemote.available(ctx)) return;
         DexLog.step("remote", "resuming remote access after " + action);
         if (!LinuxService.remoteResume(ctx)) offerResume(ctx);

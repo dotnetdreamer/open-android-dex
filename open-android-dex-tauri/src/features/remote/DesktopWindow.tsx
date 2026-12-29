@@ -50,7 +50,18 @@ type View =
   | { kind: "stopped" }
   | { kind: "failed"; message: string };
 
-export function DesktopWindow({ phoneId, name, host }: { phoneId: string; name: string; host: DesktopHost }) {
+export function DesktopWindow({
+  phoneId,
+  name,
+  shows,
+  host,
+}: {
+  phoneId: string;
+  name: string;
+  /** The phone's Linux has no desktop: the program that the page shows, by name. */
+  shows: string | null;
+  host: DesktopHost;
+}) {
   const [view, setView] = useState<View>({ kind: "connecting" });
   /** The viewer page, and a key that gives each comeback a fresh frame. */
   const [frame, setFrame] = useState<{ url: string; key: number } | null>(null);
@@ -282,7 +293,7 @@ export function DesktopWindow({ phoneId, name, host }: { phoneId: string; name: 
           key={frame.key}
           ref={frameRef}
           src={frame.url}
-          title={`The Linux desktop on ${name}`}
+          title={`${shows ?? "The Linux desktop"} on ${name}`}
           className="absolute inset-0 h-full w-full border-0"
           // Scripts, and its own origin for its modules and its WebSocket.
           // Nothing else: no popups, and never this window's navigation.
@@ -293,6 +304,7 @@ export function DesktopWindow({ phoneId, name, host }: { phoneId: string; name: 
       {view.kind !== "up" && (
         <DesktopCover
           name={name}
+          shows={shows}
           state={view.kind}
           message={view.kind === "failed" ? view.message : undefined}
           onAgain={() => actions.current.begin()}

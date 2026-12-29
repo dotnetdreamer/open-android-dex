@@ -76,6 +76,11 @@ fi
 PCI_BIND=
 mkdir -p "$ROOT/pci/devices" 2>/dev/null
 [ -d "$ROOT/pci/devices" ] && PCI_BIND="-b $ROOT/pci:/sys/bus/pci"
+# The phone's own fonts, for the program that has a folder for them: see
+# linux-rt.sh.
+FONTS_BIND=
+[ -d "$ROOT/rootfs/usr/local/lib/oadx-phone/fonts" ] && [ -r /system/fonts ] \
+  && FONTS_BIND="-b /system/fonts:/usr/local/lib/oadx-phone/fonts"
 
 # The request sets the whole environment of whoever asked, so this starts from
 # nothing but enough to run it.
@@ -87,7 +92,7 @@ mkdir -p "$ROOT/pci/devices" 2>/dev/null
 # starts twice.
 exec "$PROOT" ${LINUX_KERNEL:+-k "$LINUX_KERNEL"} -0 --link2symlink -r "$ROOT/rootfs" \
   -b /dev -b /proc -b /sys -b "$ROOT/tmp:/tmp" -b "$ROOT/shm:/dev/shm" \
-  $STORAGE_BIND $SHARED_BIND $PCI_BIND \
+  $STORAGE_BIND $SHARED_BIND $PCI_BIND $FONTS_BIND \
   -w /root /usr/bin/env -i HOME=/root \
   PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
   /bin/sh -c 'mv -f -- "$1" "$2" 2>/dev/null || exit 75; exec /bin/sh "$2"' \

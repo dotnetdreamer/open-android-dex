@@ -296,6 +296,66 @@ export interface RemoteUsbStatus {
   pairedHere: boolean;
 }
 
+// ── Text messages in the phone's own Linux (src-tauri/src/phonelink) ─────
+
+/** The three parts of the way there, in the order they happen. */
+export type TextsPart = "app" | "linux" | "texts";
+
+/** Where a phone is with its text messages in Linux: phonelink/view.rs, which says what each stage means. */
+export interface PhoneTexts {
+  /** The phone by its own id, the same whichever way it is attached. */
+  phone: string;
+  name: string;
+  /** Attached now. */
+  here: boolean;
+  stage: "looking" | "off" | "cannot" | "otherLinux" | "working" | "stuck" | "silent" | "on" | "leaving" | "away";
+  /** Working, stuck or away: the part it is at. */
+  at: TextsPart | null;
+  /** What stopped it, or what it waits for: one word, put into sentences by the page. */
+  why: string | null;
+  /** What the setup of Linux is at, and how far the whole of it is. */
+  step: "download" | "unpack" | "update" | "desktop" | "finish" | null;
+  pct: number;
+  /** Room the setup of Linux needs, and has. */
+  needMb: number;
+  freeMb: number;
+  /** What the setup still has to download, 0 when the phone does not say. */
+  loadMb: number;
+  /** The phone has only mobile data for that. */
+  metered: boolean;
+  /** The Linux on the phone: "void", "ubuntu"… */
+  distro: string | null;
+  /** That Linux has no desktop: Messages fills its screen. Before there is one: the setup would make such a one. */
+  small: boolean;
+  /** "Turn off" takes that Linux off the phone, with everything in it. */
+  goes: boolean;
+  hasLinux: boolean;
+  linuxUp: boolean;
+  /** SIM cards; none while the phone has not said. */
+  sims: number | null;
+  /** This app brings a newer phone app than the one on the phone. */
+  update: boolean;
+  /** This computer is at it, and the phone does not go on by itself yet. */
+  busy: boolean;
+  /** The phone needs no computer for its texts, not even after a restart… */
+  alone: boolean;
+  /** …but for a switch of its maker that keeps the app from starting then. */
+  noAutostart: boolean;
+  /** It would need none, had the phone not refused the app the right for it. */
+  refused: boolean;
+  /** The app there is too old to be asked whether it has a Linux, and which. */
+  linuxUnknown: boolean;
+}
+
+/** A phone for its desktop window (remote.rs, remote_desktop_phone). */
+export interface DesktopPhone {
+  name: string;
+  /** There is a way to it besides adb: remote access. */
+  remote: boolean;
+  /** Its Linux has no desktop: the name of the program that is all the window shows. */
+  shows: string | null;
+}
+
 /** A postmarketOS phone on the USB cable (pmos.rs, pmos_status). */
 export interface PmosPhone {
   /** Which phone, by its SSH host key; empty while its SSH is not answering. */

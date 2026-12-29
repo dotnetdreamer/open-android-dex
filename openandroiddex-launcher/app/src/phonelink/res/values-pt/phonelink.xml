@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pl_notice_channel">Mensagens de texto no Linux</string>
+    <string name="pl_notice_title">As novas mensagens de texto não chegam ao Linux</string>
+    <string name="pl_notice_pc">Abra o Open Android DeX no seu computador e ligue uma vez o telemóvel ao computador. Depois, as novas mensagens de texto voltam a chegar.</string>
+    <string name="pl_notice_wifi">As novas mensagens de texto chegam assim que o telemóvel estiver ligado ao Wi-Fi.</string>
+    <string name="pl_notice_ask">O Android pergunta primeiro por esta rede Wi-Fi. Toque aqui e escolha Permitir.</string>
+    <string name="pl_notice_usb">A depuração USB está desativada no telemóvel. Toque aqui para abrir as definições e ative a Depuração USB.</string>
+    <string name="pl_notice_linux">O Linux está fechado no telemóvel. Toque aqui para abrir o Linux.</string>
+    <string name="pl_notice_messages">O Messages está fechado no Linux. Toque aqui para abrir o Linux.</string>
+</resources>
