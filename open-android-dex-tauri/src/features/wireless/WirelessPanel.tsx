@@ -144,13 +144,26 @@ export function WirelessPanel({
 
   /** A phone on the cable, ready to be sent wireless. */
   const usbDevice = devices.find((d) => d.connection === "usb" && d.state === "device");
-  /** …and whether that same phone is already reachable without the cable. */
-  const alreadyWireless = devices.some(
+  /** …and that same phone where it is reachable without the cable already. */
+  const onWifi = devices.filter(
     (d) =>
       d.connection === "wifi" &&
       d.state === "device" &&
       !!d.hardwareSerial &&
       d.hardwareSerial === usbDevice?.hardwareSerial,
+  );
+  /**
+   * …and whether this app finds it there next time too. A phone whose app
+   * windows go over the cable is on Wi-Fi beside it until this app closes, and
+   * nothing is kept of that (doc/apps-on-pc.md). One set up with the cable
+   * (no guid) is found at its address alone, and only until it restarts.
+   */
+  const setUpForWifi = onWifi.some((d) =>
+    known.some(
+      (k) =>
+        k.address === d.serial ||
+        (!!k.guid && (d.serial.startsWith(k.guid) || k.hardwareSerial === d.hardwareSerial)),
+    ),
   );
 
   const refreshKnown = useCallback(() => {
@@ -426,10 +439,20 @@ export function WirelessPanel({
 
         <div key={way} className="card fade-in mt-2.5 px-4 py-4">
           {way === "usb" &&
-            (alreadyWireless ? (
+            (setUpForWifi ? (
               <div className="callout callout-ok">
                 <Icon name="check" size={16} />
                 <p>This phone is already set up for Wi‑Fi — you can unplug the cable.</p>
+              </div>
+            ) : onWifi.length > 0 ? (
+              <div className="callout callout-ok">
+                <Icon name="check" size={16} />
+                <div>
+                  <p>This phone is on Wi‑Fi now, so you can unplug the cable</p>
+                  <p className="mt-1">
+                    To use this phone without the cable next time too, choose Scan a code or Type a code above
+                  </p>
+                </div>
               </div>
             ) : usbDevice ? (
               <div className="flex flex-col items-start gap-3">

@@ -515,6 +515,13 @@ waits for the cable as before.
   The switch is turned on once a run: turned off on the phone, or not allowed,
   it stays off. Allowed only after the cable went, the phone is found by its
   mDNS name while its windows wait for it.
+- **Found on, and off later in the run**, it depends on who did it. The phone
+  keeps who wrote each setting last (`dumpsys settings`, `pkg:`). `android` is
+  the system itself, as the phone's Wi‑Fi moves to another band or access point
+  (a DOOGEE N55 with Android 16, a Galaxy A13 with Android 12): the switch is
+  turned on again, that once. Anybody else, `com.android.settings` for its owner,
+  meant it, and it stays off. A phone that does not say is taken as before, for
+  the system.
 - **Its port** is read off the phone's socket table: a listener of the shell's
   (adbd's) uid bound to every address, in `/proc/net/tcp6` — the touchpad's,
   also the shell's, is on loopback. Else from mDNS, where the phone announces
@@ -522,20 +529,29 @@ waits for the cable as before.
   let the shell read `service.adb.tls.port`, and a Redmi 9A does not announce
   itself.
 - **For this run only.** Never remembered with the phones set up for Wi‑Fi: a
-  remembered phone is taken over Wi‑Fi at the next start, its cable in.
-  Wireless debugging this app switched on goes off again as it exits, and the
-  links it made are let go; one its owner had on stays on. A link to a port
-  the phone has since left (adbd restarted) is let go as the next is made, or
-  as soon as the phone is up over Wi‑Fi another way: left offline in adb's
-  list, the Desktop page would read it as a phone that left the network.
+  remembered phone is taken over Wi‑Fi at the next start, its cable in, and the
+  Wi‑Fi panel calls a phone set up only when it is one of those. The links the
+  run made are let go as it exits. A link adb had already is somebody else's
+  (`adb connect` in a terminal, another program) and stays. A link to a port the
+  phone has since left (adbd restarted) is let go as the next is made, or as soon
+  as the phone is up over Wi‑Fi another way: left offline in adb's list, the
+  Desktop page would read it as a phone that left the network.
+- **Wireless debugging stays on as the app exits**, whoever switched it on, until
+  its owner or Android switches it off. Up to 0.3.41 the exit switched it off
+  where the run had switched it on, and took away what the phone's owner had
+  switched on: Android switches it off by itself when the phone's Wi‑Fi moves to
+  another band or access point ("Detected wifi network change. Disabling
+  adbwifi." in a Galaxy A13's log), its owner switches it on again, and the app
+  went on counting it as its own. Seen on a DOOGEE N55 (Android 16) on
+  2026-12-29: off a second after the app was closed.
 - **The exit** (`wireless::let_wifi_go`) first stops any new try and waits up
   to 4 s for those under way, which check every half second and record
-  nothing once it has begun — a link one makes after, it lets go itself; a
-  switch it is about to turn on is recorded before it is turned. Then it
-  switches off over a device list made then, not the last poll's (the cable
-  may have been pulled a moment before), trying the cable first, then each
-  way over Wi‑Fi. An `adb connect` under way is not cut short: one that
-  outlasts the 4 s may leave a link adb lists offline after the app has gone.
+  nothing once it has begun — a link one makes after, it lets go itself, and
+  none switches Wireless debugging on any more. Then it lets the links go. An
+  address adb was asked for and that never answered is let go too where adb
+  lists it as anything but `device`: left behind, it was a phone that "isn't
+  answering" at the next start. Up by then, its owner may have connected it
+  since, and it stays.
 - After a Samsung phone's adbd restarts as the cable goes, Wireless debugging
   listens on a new port; a waiting window has the link made again by the
   phone's mDNS name.

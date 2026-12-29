@@ -228,6 +228,11 @@ fn connect(app: &tauri::AppHandle, address: &str, timeout: Duration) -> Result<S
     }
 }
 
+/// Whether adb had the link it was asked for already, by what it `said`.
+fn had_already(said: &str) -> bool {
+    said.to_lowercase().contains("already")
+}
+
 // ── mDNS discovery ──────────────────────────────────────────────────────
 
 /// Parse `adb mdns services`.
@@ -612,8 +617,8 @@ pub enum WifiReady {
     /// "USB debugging (Security settings)" is on. Its owner can, on the phone.
     Refused,
     /// Wireless debugging is off: its owner has not allowed it on this
-    /// network (yet), or turned it off after this app switched it on. It is
-    /// switched on once a run, never again behind their back.
+    /// network (yet), or turned it off since this app switched it on or found
+    /// it on. It is switched on once a run, never again behind their back.
     Off,
     /// Not now, and why: the phone is not on Wi-Fi, or did not answer there.
     No(String),
@@ -628,7 +633,7 @@ const WIFI_ON_WAIT: Duration = Duration::from_secs(6);
 /// A Galaxy A13's first connection over Wi-Fi took 7.6 s; later ones 0.5–1.4 s.
 const WIFI_CONNECT_TIMEOUT: Duration = Duration::from_secs(12);
 
-/// Switching Wireless debugging on or off is one `settings` call.
+/// Switching Wireless debugging on is one `settings` call.
 const SWITCH_TIMEOUT: Duration = Duration::from_secs(4);
 
 /// How long the exit waits for tries under way ([`let_wifi_go`]): each looks
@@ -640,16 +645,24 @@ const TRIES_FINISH: Duration = Duration::from_secs(4);
 const EXITING: &str = "Open Android DeX is closing";
 
 /// What this run did to make phones reachable over Wi-Fi beside their cables
-/// ([`ready_wifi`]), for the exit to undo ([`let_wifi_go`]).
+/// ([`ready_wifi`]).
 #[derive(Default)]
 struct Beside {
     /// Each phone's link made: its `ro.serialno`, and the serial adb calls it
     /// by there. For this run only, never remembered: a remembered phone is
     /// taken over Wi-Fi at the next start, its cable in or not.
     made: HashMap<String, String>,
-    /// The phones whose Wireless debugging this run switched on. One that had
-    /// it on already keeps it.
+    /// The addresses this run had adb connect to and adb did not have already,
+    /// for the exit to let go ([`to_let_go`]). Each is said before adb is
+    /// asked, so that one that never answers is known as well. A link the
+    /// phone's owner made, or another program, is none of them.
+    asked: HashMap<String, Asked>,
+    /// The phones whose Wireless debugging this run switched on: once, so that
+    /// their owner is asked once. It is not for the exit to switch off again
+    /// ([`let_wifi_go`]).
     switched: HashSet<String>,
+    /// The phones whose Wireless debugging was on without this run's doing.
+    theirs: HashMap<String, Theirs>,
     /// The phones that would not let this run switch it on ([`WifiReady::Refused`]).
     refused: HashSet<String>,
     /// Tries under way ([`Trying`]): the exit waits for them.
@@ -659,13 +672,31 @@ struct Beside {
     exiting: bool,
 }
 
+/// An address this run had adb connect to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Asked {
+    /// No answer so far.
+    Waiting,
+    /// adb connected to it then: this run's link.
+    Ours,
+}
+
+/// Wireless debugging this run found on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Theirs {
+    /// It was on, as this run last looked.
+    On,
+    /// Somebody has switched it off since, and it stays off.
+    Off,
+}
+
 /// The app is exiting: what a try did is not kept for the exit to undo.
 #[derive(Debug, PartialEq, Eq)]
 struct Exiting;
 
 impl Beside {
-    /// `phone` about to be switched on — said before it is done, so that an
-    /// exit meanwhile switches it off again.
+    /// `phone` about to be switched on, the one time this run does it — not any
+    /// more once the app is exiting.
     fn switching_on(&mut self, phone: &str) -> Result<(), Exiting> {
         if self.exiting {
             return Err(Exiting);
@@ -674,7 +705,31 @@ impl Beside {
         Ok(())
     }
 
-    /// `way`, a link made to `phone`, kept for the exit to let go: the link it
+    /// adb about to be asked to connect to `way`: whether this run asks for it
+    /// the first time. Not any more once the app is exiting.
+    fn asking(&mut self, way: &str) -> Result<bool, Exiting> {
+        if self.exiting {
+            return Err(Exiting);
+        }
+        let first = !self.asked.contains_key(way);
+        self.asked.entry(way.to_string()).or_insert(Asked::Waiting);
+        Ok(first)
+    }
+
+    /// What adb `said` of `way`, asked for by this run ([`Beside::asking`]) the
+    /// `first` time or again. Had adb it already the first time, somebody else
+    /// made it. Later, after no answer, nobody can say who did: it stays as it
+    /// was.
+    fn answered(&mut self, way: &str, first: bool, said: &str) {
+        let Some(asked) = self.asked.get_mut(way) else { return };
+        if !had_already(said) {
+            *asked = Asked::Ours;
+        } else if first {
+            self.asked.remove(way);
+        }
+    }
+
+    /// `way`, a link to `phone`, kept for the rest of the run: the link it
     /// replaces, if one was kept.
     fn keep_link(&mut self, phone: &str, way: &str) -> Result<Option<String>, Exiting> {
         if self.exiting {
@@ -713,9 +768,9 @@ impl Drop for Trying {
 }
 
 /// No try starts from here on, and those under way are waited for, up to
-/// `most`: one could switch Wireless debugging on, or make a link, just after
-/// the exit undid them. What the run did, to undo.
-fn wind_up(on: &(Mutex<Beside>, Condvar), most: Duration) -> (HashSet<String>, HashMap<String, String>) {
+/// `most`: one could make a link just after the exit let them go. The addresses
+/// the run had adb connect to, to let go.
+fn wind_up(on: &(Mutex<Beside>, Condvar), most: Duration) -> HashMap<String, Asked> {
     let (b, done) = on;
     let mut b = b.lock().unwrap();
     b.exiting = true;
@@ -728,7 +783,7 @@ fn wind_up(on: &(Mutex<Beside>, Condvar), most: Duration) -> (HashSet<String>, H
         }
         b = done.wait_timeout(b, left).unwrap().0;
     }
-    (std::mem::take(&mut b.switched), std::mem::take(&mut b.made))
+    std::mem::take(&mut b.asked)
 }
 
 /// Make `phone`, on the cable as `cable`, reachable over Wi-Fi as well — so
@@ -759,8 +814,10 @@ pub fn ready_wifi(app: &tauri::AppHandle, cable: &str, phone: &str) -> WifiReady
             .is_ok_and(|v| v.trim() == "1")
     };
     let was_on = on();
-    if !was_on {
-        {
+    if was_on {
+        found_on(phone);
+    } else {
+        let theirs = {
             let b = beside().0.lock().unwrap();
             if b.switched.contains(phone) {
                 return WifiReady::Off;
@@ -768,6 +825,18 @@ pub fn ready_wifi(app: &tauri::AppHandle, cable: &str, phone: &str) -> WifiReady
             if b.refused.contains(phone) {
                 return WifiReady::Refused;
             }
+            b.theirs.get(phone).copied()
+        };
+        // It was on, and is off now. Android does that by itself as the
+        // phone's Wi-Fi moves to another band or access point: then it goes on
+        // again. Switched off by somebody, it stays off.
+        match theirs {
+            Some(Theirs::Off) => return WifiReady::Off,
+            Some(Theirs::On) if switched_off_by_somebody(app, cable) => {
+                beside().0.lock().unwrap().theirs.insert(phone.to_string(), Theirs::Off);
+                return WifiReady::Off;
+            }
+            _ => {}
         }
         match getprop(app, cable, "ro.build.version.sdk").parse::<u32>() {
             Ok(sdk) if sdk < 30 => return WifiReady::Never,
@@ -794,8 +863,8 @@ pub fn ready_wifi(app: &tauri::AppHandle, cable: &str, phone: &str) -> WifiReady
                 b.refused.insert(phone.to_string());
                 return WifiReady::Refused;
             }
-            // Still counted as switched on: it may have landed all the same,
-            // and the exit then switches it off.
+            // Still counted as switched on, and not tried again this run: it
+            // may have landed all the same.
             Err(e) => return WifiReady::No(format!("Wireless debugging would not switch on: {e}")),
         }
     }
@@ -810,6 +879,9 @@ pub fn ready_wifi(app: &tauri::AppHandle, cable: &str, phone: &str) -> WifiReady
             return WifiReady::Asking;
         }
         for way in wifi_ways(app, cable, phone, &ip) {
+            let Ok(first) = beside().0.lock().unwrap().asking(&way) else {
+                return WifiReady::No(EXITING.into());
+            };
             let said = match connect(app, &way, WIFI_CONNECT_TIMEOUT) {
                 Ok(said) => said,
                 Err(e) => {
@@ -817,8 +889,9 @@ pub fn ready_wifi(app: &tauri::AppHandle, cable: &str, phone: &str) -> WifiReady
                     continue;
                 }
             };
+            beside().0.lock().unwrap().answered(&way, first, &said);
             // Ours to let go, unless adb had it already.
-            let ours = !said.to_lowercase().contains("already");
+            let ours = !had_already(&said);
             let serial = getprop(app, &way, "ro.serialno");
             if serial == phone {
                 let kept = beside().0.lock().unwrap().keep_link(phone, &way);
@@ -832,7 +905,7 @@ pub fn ready_wifi(app: &tauri::AppHandle, cable: &str, phone: &str) -> WifiReady
                 log::info!("wireless: {said}");
                 // A link made earlier to a port the phone has since left.
                 if let Some(old) = was.filter(|old| *old != way) {
-                    let _ = run_adb_timeout(app, &["disconnect", &old], RECONNECT_TIMEOUT);
+                    drop_link(app, &old);
                 }
                 return WifiReady::Yes(way);
             }
@@ -844,7 +917,7 @@ pub fn ready_wifi(app: &tauri::AppHandle, cable: &str, phone: &str) -> WifiReady
                 log::warn!("wireless: {way} is {serial}, not {phone}");
             }
             if ours {
-                let _ = run_adb_timeout(app, &["disconnect", &way], RECONNECT_TIMEOUT);
+                drop_link(app, &way);
             }
         }
         if Instant::now() >= until {
@@ -855,6 +928,45 @@ pub fn ready_wifi(app: &tauri::AppHandle, cable: &str, phone: &str) -> WifiReady
         }
         thread::sleep(Duration::from_millis(500));
     }
+}
+
+/// `way` let go while the app runs on: no longer this run's either.
+fn drop_link(app: &tauri::AppHandle, way: &str) {
+    let _ = run_adb_timeout(app, &["disconnect", way], RECONNECT_TIMEOUT);
+    beside().0.lock().unwrap().asked.remove(way);
+}
+
+/// `phone`'s Wireless debugging is on, and this run need not switch it on.
+fn found_on(phone: &str) {
+    beside().0.lock().unwrap().theirs.insert(phone.to_string(), Theirs::On);
+}
+
+/// `phone`, on the cable, is on Wi-Fi as well already, as `serial`, and needs
+/// no [`ready_wifi`]. Its Wireless debugging is on then, except behind the port
+/// of `adb tcpip` ([`wireless_go_wireless`]), which does without.
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+pub fn on_wifi_already(phone: &str, serial: &str) {
+    if !serial.ends_with(&format!(":{TCPIP_PORT}")) {
+        found_on(phone);
+    }
+}
+
+/// Whether somebody switched off the Wireless debugging of the phone on
+/// `cable` — its owner in Settings, or a program over adb — and not Android by
+/// itself. The phone keeps who wrote each setting last. False where it does not
+/// say, or not soon: a window waits for its way over Wi-Fi.
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+fn switched_off_by_somebody(app: &tauri::AppHandle, cable: &str) -> bool {
+    let look = "dumpsys settings | grep -m1 'name:adb_wifi_enabled '";
+    run_adb_timeout(app, &["-s", cable, "shell", look], SWITCH_TIMEOUT).is_ok_and(|line| is_off_by_somebody(&line))
+}
+
+/// `_id:8546 name:adb_wifi_enabled pkg:android value:0 default:0 …`: off, and
+/// who wrote it. `android` is the system itself.
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+fn is_off_by_somebody(line: &str) -> bool {
+    let field = |key: &str| line.split_whitespace().find_map(|word| word.strip_prefix(key));
+    field("value:") == Some("0") && field("pkg:").is_some_and(|who| who != "android" && who != "null")
 }
 
 /// Where `phone`'s Wireless debugging may be listening: the ports adbd
@@ -951,9 +1063,7 @@ pub fn drop_stale(app: &tauri::AppHandle, phone: &str, devices: &[crate::adb::De
     }
     log::info!("wireless: letting {made} go: {phone} is reached over Wi-Fi another way now");
     let app = app.clone();
-    thread::spawn(move || {
-        let _ = run_adb_timeout(&app, &["disconnect", &made], RECONNECT_TIMEOUT);
-    });
+    thread::spawn(move || drop_link(&app, &made));
 }
 
 /// Whether `made`, the link to `phone` made beside its cable, is offline in
@@ -967,57 +1077,50 @@ fn is_stale(made: &str, phone: &str, devices: &[crate::adb::DeviceInfo]) -> bool
         })
 }
 
-/// This app is exiting: what [`ready_wifi`] did is undone — Wireless debugging
-/// off again where it switched it on, over whichever way still reaches the
-/// phone, and the Wi-Fi links it made let go. Tries under way finish first
-/// ([`wind_up`]).
+/// This app is exiting: the Wi-Fi links this run made beside the cables are let
+/// go ([`to_let_go`]). Tries under way finish first ([`wind_up`]).
+///
+/// Wireless debugging stays as it is, whoever switched it on. Up to 0.3.41 the
+/// exit switched it off where the run had switched it on, and with that took
+/// away what the phone's owner had switched on: Android switches it off by
+/// itself whenever the phone's Wi-Fi moves to another band or access point, its
+/// owner switches it on again, and this app went on counting it as its own
+/// (doc/apps-on-pc.md).
 pub fn let_wifi_go(app: &tauri::AppHandle) {
-    let (switched, made) = wind_up(beside(), TRIES_FINISH);
-    if switched.is_empty() && made.is_empty() {
-        return;
-    }
-    // A fresh look, not the last poll's: the cable may have gone a moment ago.
-    let devices = crate::adb::adb_list_devices(app.clone()).unwrap_or_default();
-    let handles: Vec<_> = switched
+    let asked = wind_up(beside(), TRIES_FINISH);
+    let listed = match asked.values().any(|a| *a == Asked::Waiting) {
+        true => run_adb_timeout(app, &["devices"], Duration::from_secs(2)).unwrap_or_default(),
+        false => String::new(),
+    };
+    // At once: an adb that is slow to answer holds the exit up once, not once
+    // for each.
+    let handles: Vec<_> = to_let_go(&asked, &listed)
         .into_iter()
-        .map(|phone| {
-            let ways = ways_to_switch_off(&phone, &devices, made.get(&phone));
+        .map(|way| {
             let app = app.clone();
             thread::spawn(move || {
-                let off = |way: &str| {
-                    let switch = ["-s", way, "shell", "settings put global adb_wifi_enabled 0"];
-                    run_adb_timeout(&app, &switch, SWITCH_TIMEOUT).is_ok()
-                };
-                match ways.iter().find(|way| off(way)) {
-                    Some(way) => log::info!("wireless: Wireless debugging switched off again on {phone}, over {way}"),
-                    None => log::warn!(
-                        "wireless: Wireless debugging could not be switched off again on {phone} — no way to it \
-                         answered ({ways:?}); the phone switches it off as it leaves this network"
-                    ),
-                }
+                let _ = run_adb_timeout(&app, &["disconnect", &way], Duration::from_secs(2));
             })
         })
         .collect();
     for h in handles {
         let _ = h.join();
     }
-    for serial in made.values() {
-        let _ = run_adb_timeout(app, &["disconnect", serial], Duration::from_secs(2));
-    }
 }
 
-/// The ways to switch `phone`'s Wireless debugging off over, in turn: the cable
-/// first — switched off over Wi-Fi, the link goes as it is — then each way over
-/// Wi-Fi adb has, and the link this run made if adb's list did not name it.
-fn ways_to_switch_off(phone: &str, devices: &[crate::adb::DeviceInfo], made: Option<&String>) -> Vec<String> {
-    let mut found: Vec<&crate::adb::DeviceInfo> =
-        devices.iter().filter(|d| d.state == "device" && d.hardware_serial.as_deref() == Some(phone)).collect();
-    found.sort_by_key(|d| d.connection != "usb");
-    let mut ways: Vec<String> = found.into_iter().map(|d| d.serial.clone()).collect();
-    if let Some(made) = made.filter(|m| !ways.contains(m)) {
-        ways.push(made.clone());
-    }
-    ways
+/// Which addresses of those `asked` for the exit lets go: this run's links, and
+/// what adb's list `listed` has of the others that is dead. Left there, it is a
+/// phone that "isn't answering" at the next start. One that never answered this
+/// run and is up all the same stays: its owner may have connected it since. So
+/// does a link adb had before this run asked, which is not in `asked` at all.
+fn to_let_go(asked: &HashMap<String, Asked>, listed: &str) -> Vec<String> {
+    let dead = |way: &str| {
+        listed
+            .lines()
+            .filter_map(|line| line.split_once('\t'))
+            .any(|(serial, state)| serial == way && state.trim() != "device")
+    };
+    asked.iter().filter(|(way, a)| **a == Asked::Ours || dead(way)).map(|(way, _)| way.clone()).collect()
 }
 
 // ── Pairing ─────────────────────────────────────────────────────────────
@@ -1563,7 +1666,7 @@ pub fn reconnect_phone(app: &tauri::AppHandle, phone: &str) -> Vec<String> {
         guid: Some(format!("adb-{phone}-")),
         hardware_serial: Some(phone.to_string()),
     };
-    let back = reconnect_these(app, vec![device], moved_beside);
+    let back = reconnect_these(app, vec![device], moved_beside, true);
     // Connected by this app, so let go as it exits; one adb made itself is
     // named after its mDNS service.
     if let Some(made) = back.iter().find(|s| s.contains(':')) {
@@ -1582,7 +1685,7 @@ pub fn reconnect_phone(app: &tauri::AppHandle, phone: &str) -> Vec<String> {
 /// The remembered phones `keep` says, connected again: [`wireless_reconnect_known`].
 fn reconnect_where(app: &tauri::AppHandle, keep: impl Fn(&KnownDevice) -> bool) -> Vec<String> {
     let known: Vec<KnownDevice> = load(app).into_iter().filter(|d| keep(d)).collect();
-    reconnect_these(app, known, moved_saved)
+    reconnect_these(app, known, moved_saved, false)
 }
 
 /// A remembered phone answered somewhere other than its saved address: the
@@ -1604,12 +1707,18 @@ fn moved_beside(app: &tauri::AppHandle, saved: &str, now: &str) {
             *address = now.to_string();
         }
     }
-    let _ = run_adb_timeout(app, &["disconnect", saved], RECONNECT_TIMEOUT);
+    drop_link(app, saved);
 }
 
 /// `known` connected again, at once: the serials they are attached as now.
 /// `moved` is told of one that answered at another address than it had.
-fn reconnect_these(app: &tauri::AppHandle, known: Vec<KnownDevice>, moved: fn(&tauri::AppHandle, &str, &str)) -> Vec<String> {
+/// `this_run`: links beside a cable, which the exit lets go ([`let_wifi_go`]).
+fn reconnect_these(
+    app: &tauri::AppHandle,
+    known: Vec<KnownDevice>,
+    moved: fn(&tauri::AppHandle, &str, &str),
+    this_run: bool,
+) -> Vec<String> {
     let app = app.clone();
     // A test run's phones only (OADX_ONLY_PHONES): another phone is not called back.
     let known: Vec<KnownDevice> = known
@@ -1647,8 +1756,12 @@ fn reconnect_these(app: &tauri::AppHandle, known: Vec<KnownDevice>, moved: fn(&t
         let app = app.clone();
         let saved = device.address.clone();
         handles.push(thread::spawn(move || {
+            let first = this_run && beside().0.lock().unwrap().asking(&address).ok()?;
             match connect(&app, &address, RECONNECT_TIMEOUT) {
                 Ok(msg) => {
+                    if this_run {
+                        beside().0.lock().unwrap().answered(&address, first, &msg);
+                    }
                     log::info!("wireless: remembered phone is back — {msg}");
                     // The address it answered on may not be the one on file.
                     if address != saved {
@@ -1793,6 +1906,8 @@ mod tests {
         // A try that switched a phone on and made a link before the exit…
         let trying = Trying::start(on).unwrap();
         on.0.lock().unwrap().switching_on("R58T51N3G2X").unwrap();
+        assert_eq!(on.0.lock().unwrap().asking("192.168.2.10:42761"), Ok(true));
+        on.0.lock().unwrap().answered("192.168.2.10:42761", true, "connected to 192.168.2.10:42761");
         on.0.lock().unwrap().keep_link("R58T51N3G2X", "192.168.2.10:42761").unwrap();
         let started = Instant::now();
         let finishing = thread::spawn(move || {
@@ -1802,13 +1917,13 @@ mod tests {
             assert_eq!(on.0.lock().unwrap().keep_link("R58T51N3G2X", "192.168.2.10:37011"), Err(Exiting));
             drop(trying);
         });
-        let (switched, made) = wind_up(on, Duration::from_secs(5));
+        let asked = wind_up(on, Duration::from_secs(5));
         assert!(started.elapsed() >= Duration::from_millis(150), "the exit waited for the try");
         finishing.join().unwrap();
-        assert!(switched.contains("R58T51N3G2X"));
-        assert_eq!(made.get("R58T51N3G2X").map(String::as_str), Some("192.168.2.10:42761"));
-        // None starts after, and none records.
+        assert_eq!(asked, HashMap::from([("192.168.2.10:42761".to_string(), Asked::Ours)]));
+        // None starts after, none records, and none asks adb for a link.
         assert!(Trying::start(on).is_none());
+        assert_eq!(on.0.lock().unwrap().asking("192.168.2.10:37011"), Err(Exiting));
         assert_eq!(on.0.lock().unwrap().switching_on("YPKRA6VS754L6XTO"), Err(Exiting));
     }
 
@@ -1823,29 +1938,60 @@ mod tests {
         assert!(waited >= Duration::from_millis(50) && waited < Duration::from_secs(2), "{waited:?}");
     }
 
-    /// The cable, then Wi-Fi, then the link this run made — and from a list
-    /// made at the exit: a cable pulled a moment before is not tried.
+    /// The exit lets go this run's links and what is dead of its tries, and
+    /// leaves the links the phone's owner made, before this run asked or after.
     #[test]
-    fn wireless_debugging_is_switched_off_over_any_way_left() {
-        let phone = "YPKRA6VS754L6XTO";
-        let made = "192.168.2.24:34719".to_string();
-        let cable = device(phone, "device", Some(phone));
-        let adbs_own = device("adb-YPKRA6VS754L6XTO-g2Hl70._adb-tls-connect._tcp", "device", Some(phone));
-        let another = device("R58T51N3G2X", "device", Some("R58T51N3G2X"));
-        let offline = device("192.168.2.24:39551", "offline", None);
-        let list = [adbs_own.clone(), another.clone(), offline.clone(), cable];
-        assert_eq!(
-            ways_to_switch_off(phone, &list, Some(&made)),
-            vec![phone.to_string(), adbs_own.serial.clone(), made.clone()]
-        );
-        // The cable just pulled: Wi-Fi only.
-        assert_eq!(
-            ways_to_switch_off(phone, &[another, offline, adbs_own.clone()], Some(&made)),
-            vec![adbs_own.serial.clone(), made.clone()]
-        );
-        // The link this run made, already in the list, is not tried twice.
-        let listed = device(&made, "device", Some(phone));
-        assert_eq!(ways_to_switch_off(phone, &[listed], Some(&made)), vec![made]);
+    fn the_exit_leaves_a_link_somebody_else_made() {
+        let on = <(Mutex<Beside>, Condvar)>::default();
+        {
+            let mut b = on.0.lock().unwrap();
+            let ask = |b: &mut Beside, way: &str, said: Option<&str>| {
+                let first = b.asking(way).unwrap();
+                if let Some(said) = said {
+                    b.answered(way, first, said);
+                }
+            };
+            ask(&mut b, "192.168.2.39:41025", Some("connected to 192.168.2.39:41025"));
+            // Its own from before, asked for again.
+            ask(&mut b, "192.168.2.39:41025", Some("already connected to 192.168.2.39:41025"));
+            // No answer in time: adb still lists it, offline (a DOOGEE N55, 2026-12-29)…
+            ask(&mut b, "192.168.2.39:33451", None);
+            // …or it left no trace…
+            ask(&mut b, "192.168.2.39:42179", None);
+            // …or its owner connected it since.
+            ask(&mut b, "192.168.2.39:38547", None);
+            ask(&mut b, "192.168.2.39:38547", Some("already connected to 192.168.2.39:38547"));
+            // The owner's `adb connect` from before, up or not.
+            ask(&mut b, "192.168.2.10:37011", Some("already connected to 192.168.2.10:37011"));
+            ask(&mut b, "192.168.2.24:39551", Some("already connected to 192.168.2.24:39551"));
+            // A phone set up for Wi-Fi, connected at the start: not asked for as a link beside a cable, and it stays.
+            b.answered("192.168.2.130:5555", false, "connected to 192.168.2.130:5555");
+        }
+        let asked = wind_up(&on, Duration::ZERO);
+        let listed = "List of devices attached\nN550000000000121890\tdevice\n192.168.2.39:41025\tdevice\n\
+                      192.168.2.39:33451\toffline\n192.168.2.39:38547\tdevice\n192.168.2.10:37011\tdevice\n\
+                      192.168.2.24:39551\toffline\n192.168.2.130:5555\tdevice\n";
+        let mut go = to_let_go(&asked, listed);
+        go.sort();
+        assert_eq!(go, ["192.168.2.39:33451", "192.168.2.39:41025"]);
+        // No list to be had: its own links all the same, and nothing else.
+        assert_eq!(to_let_go(&asked, ""), ["192.168.2.39:41025"]);
+    }
+
+    /// Who switched it off, as phones said it on 2026-12-29: Android by itself
+    /// as the Wi-Fi moved (a DOOGEE N55, a Galaxy A13), or somebody.
+    #[test]
+    fn android_switching_it_off_is_told_from_somebody_doing_it() {
+        let said = |who: &str, value: &str| {
+            format!("_id:8546 name:adb_wifi_enabled pkg:{who} value:{value} default:0 defaultSystemSet:true\r\n")
+        };
+        assert!(!is_off_by_somebody(&said("android", "0")));
+        assert!(is_off_by_somebody(&said("com.android.settings", "0")));
+        assert!(is_off_by_somebody(&said("com.android.shell", "0")));
+        // On again by now, or a phone that does not say: as before, not somebody's off.
+        assert!(!is_off_by_somebody(&said("com.android.settings", "1")));
+        assert!(!is_off_by_somebody(&said("null", "0")));
+        assert!(!is_off_by_somebody(""));
     }
 
     /// As adb listed a Redmi 9A after its adbd restarted (2026-10-27): the

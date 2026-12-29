@@ -1006,8 +1006,12 @@ fn wifi_beside(app: &tauri::AppHandle, phone: &str, cable: &str, devices: &[crat
     }
     let mut tries = wifi_tries().lock().unwrap();
     let t = tries.entry(phone.to_string()).or_default();
-    let has_wifi = devices.iter().any(|d| d.state == "device" && !on_cable(&d.serial) && phone_id(d) == phone);
-    if has_wifi || t.busy {
+    let on_wifi = devices.iter().find(|d| d.state == "device" && !on_cable(&d.serial) && phone_id(d) == phone);
+    if let Some(d) = on_wifi {
+        crate::wireless::on_wifi_already(phone, &d.serial);
+        return;
+    }
+    if t.busy {
         return;
     }
     if let Some((at, last)) = &t.last {
@@ -1948,8 +1952,8 @@ pub fn apps_paste(app: tauri::AppHandle, serial: String, events: Channel<Note>) 
 }
 
 /// This app is exiting: every window closes, and every phone's server stops —
-/// which puts every app back on its phone. Wireless debugging switched on for
-/// the windows goes off again.
+/// which puts every app back on its phone. The links over Wi-Fi made for the
+/// windows are let go; Wireless debugging stays as it is on the phone.
 pub fn shutdown(app: &tauri::AppHandle) {
     apps_close(None);
     host::stop_all();
